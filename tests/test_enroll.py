@@ -41,6 +41,7 @@ class Enroll(unittest.TestCase):
         p = subprocess.run([BIN, "enroll", *args, "--local"], env=self.env, capture_output=True, timeout=90)
         data = json.loads(p.stdout)
         self.assertEqual((p.returncode == 0, data["ok"]), (not fail, not fail), data)
+        self.told = data
         return data["reason" if fail else "result"]
 
     def test_local_bootstrap_and_replay(self):
@@ -158,6 +159,100 @@ class Enroll(unittest.TestCase):
         # A project that only names a folder on the controller has no source to enroll from.
         ctl("project.adopt", id="plain", repos={"web": str(self.src)}, policy=dict(static_only=True))
         self.assertEqual(self.command("--add", tools, "--project", "plain", fail=True), "enrolled_project_required")
+
+    def joined(self, **files):
+        """The project `web` is here, and `tools` with these files may join it."""
+        tools = self.repo("tools", {"name": "tools"})
+        for name, text in files.items():
+            (tools / name).write_text(text)
+        self.git(tools, "add", ".")
+        self.git(tools, "commit", "--allow-empty", "-qm", "more")
+        self.command(self.src, "--approve", self.command(self.src)["plan_sha256"])
+        return tools, ["--add", tools, "--project", "web"], Factory(self.home)
+
+    def test_a_repository_that_would_stop_every_ticket_leaves_nothing_behind(self):
+        tools, add, ctl = self.joined(**{"app.js": "let a = 1; \n"})
+        before = ctl("record", kind="project", id="web")
+        folder = self.home / "projects/web"
+        here = lambda: sorted(p.name for p in folder.iterdir())
+        kept, plan = here(), self.command(*add)
+        self.assertIn("A repository that would stop every ticket is refused", plan["plan"]["effect"])
+        # The controller sees the files only after the approval.
+        self.assertEqual(self.command(*add, "--approve", plan["plan_sha256"], fail=True), "would_stop_every_ticket")
+        self.assertEqual((self.told["count"], self.told["stops"]),
+                         (1, [dict(why="format", what="tools/app.js:1 trailing whitespace")]))
+        self.assertIn("It cannot be added like this", self.told["effect"])
+        self.assertEqual((ctl("record", kind="project", id="web"), here()), (before, kept))
+        self.assertEqual([p.name for p in (self.home / "repos/web").iterdir()], ["web.git"])
+        (tools / "app.js").write_text("let a = 1;\n")
+        self.git(tools, "commit", "-qam", "clean")
+        self.assertEqual(self.command(*add, "--approve", self.command(*add)["plan_sha256"])["state"], "enrolled")
+
+    def test_what_a_repository_needs_comes_with_it(self):
+        tools, add, ctl = self.joined(**{"lefthook.yml": "pre-push: {}\n"})
+        policy = self.root / "policy.json"
+        rules = ctl("record", kind="project", id="web")["policy"]
+        allow = lambda **more: policy.write_text(json.dumps(dict(rules, strict_controls=True, **more)))
+        allow()
+        add += ["--policy", policy]
+        self.assertEqual(self.command(self.src, "--policy", policy, fail=True), "policy_requires_add")
+        refused = self.command(*add)["plan_sha256"]
+        self.assertEqual(self.command(*add, "--approve", refused, fail=True), "would_stop_every_ticket")
+        self.assertEqual(self.told["stops"], [dict(why="control_conflict", what="unregistered control lefthook.yml")])
+        allow(known_controls=["lefthook.yml"])
+        # The policy is part of what is approved.
+        self.assertEqual(self.command(*add, "--approve", refused, fail=True), "approval_mismatch")
+        plan = self.command(*add)
+        self.assertEqual(plan["plan"]["policy"]["known_controls"], ["lefthook.yml"])
+        approval = ["--approve", plan["plan_sha256"]]
+        self.assertEqual(self.command(*add, *approval)["state"], "enrolled")
+        self.assertEqual(ctl("record", kind="project", id="web")["policy"]["known_controls"], ["lefthook.yml"])
+        self.assertTrue(self.command(*add, *approval)["replayed"])
+        allow(known_controls=[])
+        self.assertEqual(self.command(*add, "--check", fail=True), "policy_differs")
+
+    def test_an_approval_covers_what_it_does_to_the_work(self):
+        tools, add, ctl = self.joined()
+        seen = self.command(*add)
+        self.assertEqual(seen["plan"]["approved"], dict(open=True, by_hand=[], releases=[]))
+        p = ctl("record", kind="project", id="web")
+        ctl("project.policy", project="web", expected=p["rev"], policy=dict(p["policy"], allowed_scope=["web/**"]))
+        self.assertEqual(self.command(*add, "--approve", seen["plan_sha256"], fail=True), "approval_mismatch")
+        now = self.command(*add)
+        self.assertEqual(now["plan"]["approved"]["open"], False)
+        # Something changes between the last look and the work. The controller compares it once more.
+        host = [sys.executable, "-IB", ROOT / "scripts/enroll_host.py"]
+        for approved in (dict(open=True, by_hand=[], releases=[]), dict(open=False, by_hand=[], releases=[])):
+            asked = dict(target=now["plan"]["target"], mode="extend", project="web", repos=now["plan"]["add"], approved=approved)
+            told = subprocess.run([*host, json.dumps(asked)], env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+            self.assertEqual(json.loads(told.stdout)["reason"] == "project_changed", approved["open"], told.stdout)
+        # The second one got that far, but its source never came.
+        self.assertEqual([p.name for p in (self.home / "projects/web").iterdir()], ["web"])
+        self.assertEqual(self.command(*add, "--approve", now["plan_sha256"])["state"], "enrolled")
+
+    def test_a_check_says_what_is_missing_after_a_repository_joined(self):
+        tools, add, ctl = self.joined()
+        result = self.command(*add, "--approve", self.command(*add)["plan_sha256"])
+        self.assertEqual(self.command(*add, "--check"), result)
+        checkout, mirror = Path(result["references"]["tools"]), Path(result["mirrors"]["tools"])
+        checkout.rename(self.root / "saved")
+        found = self.command(*add, "--check")
+        self.assertEqual((found["state"], found["missing"]), ("incomplete", ["tools"]))
+        plan = self.command(*add)
+        self.assertEqual(self.command(*add, "--approve", plan["plan_sha256"]), result)
+        self.assertEqual(self.git(checkout, "rev-parse", "HEAD"), result["sources"]["tools"])
+        (checkout / "package.json").write_text("changed")
+        self.assertEqual(self.command(*add, "--check", fail=True), "reference_changed")
+        self.git(checkout, "checkout", "-q", "package.json")
+        mirror.rename(self.root / "mirror")
+        self.assertEqual(self.command(*add, "--check", fail=True), "mirror_changed")
+        (self.root / "mirror").rename(mirror)
+        # Its source goes on. That is no other repository with the same name.
+        self.git(tools, "commit", "--allow-empty", "-qm", "next")
+        self.assertEqual(self.command(*add, "--check", fail=True), "reference_changed")
+        # A missing checkout is not made again from another commit than the one the project got.
+        checkout.rename(self.root / "saved again")
+        self.assertEqual(self.command(*add, "--check", fail=True), "reference_changed")
 
     def test_changed_source_and_scope(self):
         plan = self.command(self.src)

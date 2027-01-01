@@ -8,7 +8,6 @@ import stat
 
 import agents
 import delivery
-import delivery_inputs
 import economy
 import workspace_recovery
 from core import digest, require, safe
@@ -22,7 +21,7 @@ def committed(c, w):
     pins = candidate["pins"]
     require(candidate["attempt"] == w["id"] and candidate["ticket"] == w["ticket"]
             and candidate["project"] == w["project"] and candidate["bases"] == w["bases"]
-            and set(pins) == set(w["paths"]) == set(delivery_inputs.spoken(project, pins)), "workspace_changed")
+            and set(pins) == set(w["paths"]) == set(project["mirrors"]), "workspace_changed")
     for repo, path in w["paths"].items():
         root = c.home / "workspaces" / safe(w["id"]) / safe(repo)
         require(str(root) == path and root.resolve() == root and root.is_dir()
@@ -209,6 +208,9 @@ def change(c, a):
     mode = a["mode"]
     require(mode in ("compact", "expanded"), "invalid_mode")
     w = c.need("workspace", key)
+    later = c.need("project", w["project"])["mirrors"].keys() - w["paths"].keys()
+    require(mode != "compact" or not later, "older_than_project", ", ".join(sorted(later)) + " joined the project after this folder was "
+            "made. Compacted, it would keep an older version from backing up the factory. Remove it with git.prune instead.")
     revisions = settled(c, w)
     parent = c.home / "workspaces" / key
     require(parent.resolve() == parent and parent.is_dir(), "workspace_changed")

@@ -418,7 +418,7 @@ CODE_REVIEW = {
 
 PROJECT_EXTEND = {
     "project.extend": "Add one repository to a project. Without approve it only shows what will happen "
-                      "{project,expected,name,path?,source?,approve?}",
+                      "{project,expected,name,path?,source?,policy?,approve?}",
 }
 
 TICKET_START = {

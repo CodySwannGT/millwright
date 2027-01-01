@@ -743,6 +743,35 @@ def decision(c, op, a):
     return curate(c, "decision", obj)
 
 
+def ruled(c, project, policy):
+    """The project with this policy, once everything in it holds."""
+    import delivery_readiness
+    import delivery_rollout
+    import quality
+
+    require(c.role == "owner" and isinstance(policy, dict), "denied")
+    if delivery_rollout.enabled(project["policy"]):
+        deployment = c.get("deployment", project["id"], {})
+        require(not deployment.get("pending"), "pending_release")
+        if active := deployment.get("active"):
+            require(not c.need("release", active).get("restoring"), "pending_release")
+    policy = delivery_readiness.enroll(policy, project["policy"])
+    quality.validate(policy)
+    intent.validate(c, project["id"], policy)
+    if "execution" in policy:
+        import execution
+        execution.require_configured(c)
+    require("quality_retired" not in policy, "use_quality_retire")
+    return dict(project, policy=policy, quality_revision=project.get("quality_revision", 1) + 1)
+
+
+def index_links(c, project):
+    if project["policy"].get("review", {}).get("signals"):
+        # A newly installed mapping may apply to links that predate this controller.
+        import ticket_investigation
+        ticket_investigation.index_links(c)
+
+
 def handle(c, op, a):
     if op == "discover":
         out = {}
@@ -792,34 +821,11 @@ def handle(c, op, a):
         intent.reconcile(c, p)
         return index(c, p)
     if op == "project.policy":
-        project = c.need("project", a["project"])
-        require(c.role == "owner" and isinstance(a["policy"], dict), "denied")
         import quality
-        import delivery_readiness
-        import delivery_rollout
 
-        if delivery_rollout.enabled(project["policy"]):
-            deployment = c.get("deployment", project["id"], {})
-            require(not deployment.get("pending"), "pending_release")
-            if active := deployment.get("active"):
-                require(not c.need("release", active).get("restoring"), "pending_release")
-        a = dict(a, policy=delivery_readiness.enroll(a["policy"], project["policy"]))
-        quality.validate(a["policy"])
-        intent.validate(c, project["id"], a["policy"])
-        if "execution" in a["policy"]:
-            import execution
-            execution.require_configured(c)
-        require("quality_retired" not in a["policy"], "use_quality_retire")
-        new = c.put(
-            "project",
-            project["id"],
-            dict(project, policy=a["policy"], quality_revision=project.get("quality_revision", 1) + 1),
-            a["expected"],
-        )
-        if new["policy"].get("review", {}).get("signals"):
-            # A newly installed mapping may apply to links that predate this controller.
-            import ticket_investigation
-            ticket_investigation.index_links(c)
+        project = c.need("project", a["project"])
+        new = c.put("project", project["id"], ruled(c, project, a["policy"]), a["expected"])
+        index_links(c, new)
         quality.ingest(c, new)
         intent.reconcile(c, new, set(project["policy"].get("intent", {})) | set(new["policy"].get("intent", {})))
         return curate(c, "project", new)

@@ -233,20 +233,46 @@ millwright enroll --add github.com/example/prices --project store --factory forg
 millwright enroll --add github.com/example/prices --project store --factory forge --approve REVIEWED_PLAN_SHA256
 ```
 
-Use `NAME=SOURCE` to choose its name in the project. The preview changes nothing. `result.observed` lists the repositories the project has, the `tickets` that agents are working on, the ones somebody works on `by_hand` and the `effect`. Sending the same approval twice adds the repository once. `result.placement` says whether the same people can open it as the rest.
+Use `NAME=SOURCE` to choose its name in the project. The preview changes nothing. `result.observed` lists the repositories the project has and the `effect` on present work:
+
+| Field | Tickets |
+|---|---|
+| `tickets` | Agents work on them here |
+| `elsewhere` | A worker on another machine has them |
+| `by_hand` | Somebody works on them by hand |
+| `releases` | They ask for a release that has not started |
+
+`open` says whether new tickets may change the new repository. The approval covers `open`, `by_hand` and `releases`. When one of them changes before you approve, read the preview again. Sending the same approval twice adds the repository once. `result.placement` says whether the same people can open it as the rest. `--check` verifies the checkout, the mirror and the index afterwards.
 
 What happens:
 
 * **Everything stays:** written knowledge, decisions, tickets, answers, approvals, settings and releases.
-* **Work in progress** stops once, keeps its draft and goes on by itself. Work by hand has to be started again. What a ticket may change stays as it is.
+* **Work in progress** stops once, keeps its draft and goes on by itself. A worker on another machine loses what it did since it last saved. Work by hand has to be started again, and a release that waits has to be asked for again. What a ticket may change stays as it is.
 * **New tickets** can change the new repository too, under the limits that hold now. Where the project has an `allowed_scope`, they cannot until the owner adds it there.
 * **Readiness answers** are looked at again, also the ones that say a need does not exist. [Intake](intake.md) needs clean rounds that had the new repository.
 * **The next release** contains it for the first time. Its manifest names it under `first_release`, with the commit it came with.
 * **Nothing is published** from it, and no issue list is read. Connect its [issue list](factory-github.md#choose-the-work) and its publication like those of the others. Add its checks to the policy.
+* **Findings of the quality rules** in it stay allowed, as at the first look at a project. New ones are not.
+* **Compacted folders** of finished work are unpacked. An older version could not back up the factory otherwise. Folders from before cannot be compacted afterwards (`older_than_project`). Remove them with `millwright git prune`.
 
-It is refused while a release or a landing is on its way (`pending_release`, `landing_in_progress`). Ask again when that is through. So is a repository that every ticket of the project would stumble over, because it is too large for the project's [limits](delivery.md#qualify-an-enrolled-project) or holds links or submodules (`source_budget`, `unsupported_file`). A project with [delivery lanes](delivery-lanes.md) cannot take in another repository yet (`lane_project`). Preserved archives cannot come with it. Removing or renaming a repository is not possible.
+**When it would stop every ticket.** Each ticket works with all repositories of its project. So the factory first looks at the new one the way it looks at a ticket's work. It does that after the approval, because nothing is sent before. If something would fail, it answers `would_stop_every_ticket`, lists what under `stops`, and keeps nothing of the repository.
 
-Without the operator, for instance for a project that was adopted from a folder on the controller, the owner can use the controller itself. Without `approve` it only shows what will happen and returns the value to approve:
+| `why` | What to do |
+|---|---|
+| `credentials` | Take the private file out of the repository, or name it under [`omit_private`](delivery.md#qualify-an-enrolled-project) |
+| `control_conflict` | Name the hook or workflow under `known_hooks` or `known_controls`. An app or a page needs a verifier for its version and history, or an entry under `non_client_entries` when nobody opens it |
+| `format`, `syntax`, `conflict` and others | Correct the line in the repository |
+| `source_budget`, `unsupported_file` | It is too large for the project's [limits](delivery.md#qualify-an-enrolled-project), or holds links or submodules |
+
+What belongs in the policy can come in the same step, because it may make no sense before the repository is there. Give the whole policy that counts from then on:
+
+```sh
+millwright enroll --add github.com/example/prices --project store --factory forge --policy policy.json
+```
+
+It is refused while a release or a landing is on its way (`pending_release`, `landing_in_progress`). Ask again when that is through. A project with [delivery lanes](delivery-lanes.md) cannot take in another repository yet (`lane_project`). Preserved archives cannot come with it. Removing or renaming a repository is not possible.
+
+Without the operator, for instance for a project that was adopted from a folder on the controller, the owner can use the controller itself. Without `approve` it only shows what will happen and returns the value to approve, or `stops`. It takes a `policy` too:
 
 ```sh
 millwright project extend '{"project":"store","expected":4,"name":"prices","path":"/srv/projects/prices"}'
@@ -254,7 +280,7 @@ millwright project extend '{"project":"store","expected":4,"name":"prices","path
 
 `project.refresh` only fetches the repositories that are there. It refuses anything else by name.
 
-**Going back to an older version.** A version that cannot do this starts nothing in this project: its tickets say `incomplete_inventory`, and the project lists the repository under `gaps` as `needs_a_newer_version`. The other projects work as before. A ticket that was being worked on at that moment ends as `ineligible` with its draft saved. After the next update the project goes on, and that ticket needs a `ticket.revise`.
+**Going back to an older version.** A version that cannot do this starts nothing in this project: its tickets say `incomplete_inventory`, and the project lists the repository under `gaps` as `needs_a_newer_version`. The other projects work as before, and so does the backup. A ticket that was being worked on at that moment ends as `ineligible` with its draft saved. After the next update the project goes on, and that ticket needs a `ticket.revise`.
 
 ### Preserve reviewed archives in Git
 

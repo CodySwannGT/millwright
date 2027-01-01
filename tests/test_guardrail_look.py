@@ -99,6 +99,20 @@ class Look(shared.Case):
         self.assertEqual(self.steps("recheck"), ["running.recovery"])
         self.assertEqual((self.question("security.attack")["state"], self.question("security.attack")["reason"]), ("covered", "recorded"))
 
+    def test_an_agent_that_was_looking_meanwhile_said_nothing_about_a_repository_that_joined(self):
+        self.look()
+        self.assertEqual([x.name for x in (self.folder / "source").iterdir()], ["src"])
+        repo(self.root / "lab", {"scan.yml": "on: nothing\n"})
+        asked = dict(project="p", expected=self.project()["rev"], name="lab", path=str(self.root / "lab"))
+        self.c.call("project.extend", dict(asked, approve=self.c.call("project.extend", asked)["approve"]))
+        self.assertEqual(self.report(self.row(), self.row("behavior.pieces", "not_needed"))["refused"], [])
+        found = [self.question(name) for name in ("security.attack", "behavior.pieces")]
+        self.assertEqual([(q["state"], q["reason"]) for q in found], [("partial", "new_repository"), ("not_needed", "new_repository")])
+        self.assertEqual(sorted(self.steps("recheck")), ["behavior.pieces", "security.attack"])
+        self.look("again")
+        self.report(self.row(), self.row("behavior.pieces", "not_needed"))
+        self.assertEqual((self.steps("recheck"), self.question("security.attack")["state"]), ([], "covered"))
+
     def test_one_bad_answer_does_not_lose_the_others_and_can_be_sent_again(self):
         self.look()
         bad = self.row("load.speed", evidence=[dict(kind="source", repo="src", path="scan.yml", line=99)])

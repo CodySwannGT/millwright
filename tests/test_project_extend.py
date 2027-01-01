@@ -115,8 +115,12 @@ class Adding(Case):
 
     def test_the_preview_says_what_new_tickets_may_do(self):
         self.assertIn("New tickets can change this repository too", self.extend()["effect"])
+        then = dict(self.p["policy"], allowed_scope=["web/**", "api/**"])
         self.policy(allowed_scope=["web/**"])
-        self.assertIn("they cannot change this repository yet", self.extend()["effect"])
+        limited, both = self.extend(), self.extend(policy=then)
+        self.assertEqual((limited["open"], both["open"]), (False, True))
+        self.assertIn("they cannot change this repository yet", limited["effect"])
+        self.assertIn("New tickets can change this repository too", both["effect"])
 
     def test_an_open_question_looks_into_the_new_repository(self):
         fields = dict(days=dict(type="integer", label="How many days?", sources=[dict(repo="api", path="days.json", pointer="/days")]))
@@ -200,21 +204,113 @@ class Adding(Case):
         self.refused("repository_name_taken", path=str(self.root / "other"))
         self.assertEqual(sorted(self.p["repos"]), ["api", "web"])
 
+    def other(self, **files):
+        path = self.root / "other"
+        repo(path, {"x": "x\n"})
+        for name, text in files.items():
+            (path / name).parent.mkdir(parents=True, exist_ok=True)
+            (path / name).write_text(text)
+        git(path, "add", "-f", ".")
+        git(path, "commit", "-q", "--allow-empty", "-m", "more")
+        return dict(name="other", path=str(path))
+
+    def stops(self, asked, *reasons):
+        """It says why, there is nothing to approve, and an approval does not help."""
+        before = self.p
+        shown = self.extend(**asked)
+        self.assertEqual(({(row["why"], row["what"]) for row in shown["stops"]}, shown["applied"], "approve" in shown),
+                         (set(reasons), False, False))
+        self.assertIn("Every ticket of the project works with all its repositories", shown["effect"])
+        self.refused("would_stop_every_ticket", reasons[0][1], approve="0" * 64, **asked)
+        self.assertEqual((self.p, [x.name for x in (self.c.home / "repos/shop").iterdir()]), (before, ["web.git"]))
+
     def test_what_would_stop_every_ticket_is_refused_at_once(self):
-        other = self.root / "other"
-        repo(other, {"x": "x\n"})
-        (other / "link").symlink_to("x")
-        git(other, "add", ".")
-        git(other, "commit", "-qm", "link")
-        self.refused("unsupported_file", "other/link", name="other", path=str(other))
+        asked = self.other()
+        (self.root / "other/link").symlink_to("x")
+        git(self.root / "other", "add", ".")
+        git(self.root / "other", "commit", "-qm", "link")
+        self.stops(asked, ("unsupported_file", "other/link"))
         big = self.root / "big"
         repo(big, {f"f{n}": "x" * (1 << 20) for n in range(2)})
-        p = self.p
-        self.c.call("project.policy", dict(project="shop", expected=p["rev"], policy=dict(static_only=True, source_mib=1)))
-        self.refused("source_budget", name="big", path=str(big))
-        self.extend()
+        self.policy(source_mib=1)
+        shown = self.extend(name="big", path=str(big))
+        self.assertEqual([row["why"] for row in shown["stops"]], ["source_budget"])
+        self.assertIn("approve", self.extend())
         git(self.root / "api", "branch", "-m", "trunk")
         self.refused("git_failed", "branch main")
+
+    def test_a_finding_in_its_files_stops_every_ticket_too(self):
+        self.stops(self.other(**{".env": "MODE=test\n", "a/app.js": "let a = 1; \nlet b = 2;\n", "b.py": "def b(:\n"}),
+                   ("credentials", "other/.env:1 private material"), ("format", "other/a/app.js:1 trailing whitespace"),
+                   ("syntax", "other/b.py:1 invalid syntax (b.py, line 1)"))
+        with mock.patch.object(project_extend, "SHOWN", 2):
+            shown = self.extend(name="other", path=str(self.root / "other"))
+        self.assertEqual((len(shown["stops"]), shown["count"]), (2, 3))
+
+    def test_a_check_it_needs_can_come_with_it(self):
+        self.policy(strict_controls=True)
+        asked = self.other(**{"app/index.html": "<p>hi</p>\n", ".husky/pre-commit": "x\n"})
+        hook = self.root / "other/.git/hooks/pre-push"
+        hook.write_text("#!/bin/sh\n")
+        hook.chmod(0o755)
+        self.stops(asked, ("control_conflict", "unregistered source hook pre-push"), ("control_conflict", "unregistered control .husky/pre-commit"),
+                   ("control_conflict", "missing rendered version/history verifier for other"))
+        then = dict(self.p["policy"], known_hooks=["pre-push"], known_controls=[".husky/pre-commit"])
+        self.assertEqual([row["what"] for row in self.extend(policy=then, **asked)["stops"]],
+                         ["missing rendered version/history verifier for other"])
+        tree = git(self.root / "other", "rev-parse", "HEAD:app")
+        then["non_client_entries"] = {"other/app/index.html": dict(tree=tree, reason="It feeds a test, nobody opens it")}
+        approve = self.extend(policy=then, **asked)["approve"]
+        # The policy is part of what is approved.
+        self.refused("approval_changed", approve=approve, policy=dict(then, source_mib=8), **asked)
+        self.refused("invalid_quality_policy", policy=dict(then, quality=dict(packs="all")), **asked)
+        before = self.p
+        self.assertTrue(self.extend(approve=approve, policy=then, **asked)["applied"])
+        self.assertEqual((self.p["policy"], self.p["quality_revision"]), (then, before.get("quality_revision", 1) + 1))
+        self.assertEqual(self.p["rev"], before["rev"] + 1)
+        self.done("T1", web="page")
+
+    def test_a_conflict_that_is_here_already_is_not_its_fault(self):
+        (self.root / "web/.husky").mkdir()
+        (self.root / "web/.husky/pre-commit").write_text("x\n")
+        git(self.root / "web", "add", ".")
+        git(self.root / "web", "commit", "-qm", "hook")
+        self.c.call("project.refresh", dict(project="shop", expected=self.p["rev"]))
+        self.policy(strict_controls=True)
+        self.assertIn("approve", self.extend())
+
+    def test_a_rule_that_is_protected_stops_it(self):
+        self.policy(quality=dict(packs=["python"], protected=["py.mutable-default"]))
+        shown = self.extend(**self.other(**{"old.py": "def f(x=[]):\n    return x\n"}))
+        self.assertEqual([(row["why"], row["what"].partition(" ")[0]) for row in shown["stops"]],
+                         [("py.mutable-default", "other/old.py:1")])
+
+    def test_what_is_taken_in_does_not_stop_another_ticket(self):
+        self.policy(quality=dict(packs=["python"]))
+        self.done("T1", web="page")
+        allowed = lambda: sum(self.c.need("quality_baseline", "shop")["allowances"].values())
+        self.assertEqual(allowed(), 0)
+        asked = self.other(**{"old.py": "def f(x=[]):\n    return x\n"})
+        self.extend(approve=self.extend(**asked)["approve"], **asked)
+        # What is there already stays allowed, as it does in a project that had this repository from the start.
+        self.assertEqual(allowed(), 1)
+        self.done("T2", web="about")
+        self.done("T3", new="three\n", old="two\n", web="about")
+        self.assertEqual(allowed(), 1)
+        self.policy(source_mib=8)
+        self.assertEqual(allowed(), 1)
+
+    def test_a_repository_that_is_here_gets_no_new_allowance(self):
+        (self.root / "web/new.py").write_text("def f(x=[]):\n    return x\n")
+        self.policy(quality=dict(packs=["python"]))
+        git(self.root / "web", "add", ".")
+        git(self.root / "web", "commit", "-qm", "debt from elsewhere")
+        self.c.call("project.refresh", dict(project="shop", expected=self.p["rev"]))
+        allowed = lambda: self.c.need("quality_baseline", "shop")["allowances"]
+        self.assertEqual(allowed(), {})
+        asked = self.other(**{"old.py": "def g(x=[]):\n    return x\n"})
+        self.extend(approve=self.extend(**asked)["approve"], **asked)
+        self.assertEqual(sum(allowed().values()), 1)
 
     def test_a_request_that_was_cut_off_can_be_sent_again(self):
         asked = self.extend()["approve"]
@@ -225,6 +321,8 @@ class Adding(Case):
         self.c.lock()
         self.assertTrue((self.c.home / "repos/shop/api.git").is_dir())
         self.assertEqual(list(self.p["repos"]), ["web"])
+        # A process that was killed while it copied left its folder.
+        (self.c.home / "repos/.join-killed/api.git").mkdir(parents=True)
         self.assertTrue(self.extend(approve=asked)["applied"])
         self.assertEqual([x.name for x in (self.c.home / "repos").iterdir()], ["shop"])
         self.done("T1", api="list")
@@ -281,6 +379,17 @@ class Delivering(Case):
             self.run_(self.ticket("T2", web="about"))
         self.assertEqual(found.exception.code, "untracked_commit")
 
+    def test_a_release_that_waits_has_to_be_asked_for_again(self):
+        self.done("T1", web="page")
+        self.c.call("release.request", dict(
+            id="SHIP", project="shop", expected=self.p["rev"], pins=delivery.heads(self.p), authorized=True, title="As it is",
+            acceptance=["page"], verification=dict(page=dict(path="web/page", equals="two\n"))))
+        shown = self.extend()
+        self.assertEqual(shown["releases"], ["SHIP"])
+        self.assertIn("The release asked for in SHIP has to be asked for again", shown["effect"])
+        self.join()
+        self.assertEqual(work.blockers(self.c, self.c.need("ticket", "SHIP")), ["stale_policy"])
+
     def test_it_can_go_out_without_a_change(self):
         self.done("T1", web="page")
         self.join()
@@ -325,6 +434,12 @@ class Delivering(Case):
         shown = self.extend()
         self.assertEqual((shown["tickets"], shown["by_hand"]), ([], ["T1"]))
         self.assertIn("Somebody works on T1 by hand", shown["effect"])
+        self.assertEqual((shown["elsewhere"], shown["releases"], shown["open"]), ([], [], True))
+        attempt = self.c.need("attempt", self.c.need("ticket", "T1")["attempt"])
+        with mock.patch.object(self.c, "all", lambda kind, real=self.c.all: [dict(x, worker="far") for x in real(kind)] if kind == "attempt" else real(kind)):
+            away = self.extend()
+        self.assertEqual((attempt["worker"], away["tickets"], away["by_hand"], away["elsewhere"]), ("local", [], [], ["T1"]))
+        self.assertIn("A remote worker has T1. What it did since it last saved is lost", away["effect"])
         self.join()
         for step in (lambda: work.follow(self.c, self.c.need("ticket", "T1")), lambda: work.current(self.c, "T1"),
                      lambda: delivery.land(self.c, dict(candidate=cid))):
@@ -337,15 +452,36 @@ class Delivering(Case):
         self.assertEqual(set(x["bases"]), {"web"})
         self.assertEqual(git(self.p["mirrors"]["web"], "show", "main:page"), "one")
 
-    def test_folders_from_before_can_be_cleaned_up_and_kept_small(self):
-        for n, what in enumerate(("git.prune", "workspace.storage")):
-            self.done(f"T{n}", **{"web": ("page", "about")[n]})
+    def test_folders_from_before_are_whole_and_can_be_cleaned_up(self):
+        """An older version has no backup of the factory with a compacted folder that lacks a repository of its project."""
+        for n in range(3):
+            self.done(f"T{n}", new=f"{n + 2}\n", old="one\n" if n < 2 else "2\n", **{"web": ("page", "about", "page")[n]})
+        gone, small, third = (self.c.need("ticket", f"T{n}")["last_attempt"] for n in range(3))
+
+        def compact(attempt, **a):
+            asked = dict(attempt=attempt, mode="compact", **a)
+            return self.c.call("workspace.storage", dict(asked, approve=self.c.call("workspace.storage", asked)["plan"]))
+
+        self.assertTrue(self.c.call("git.prune", dict(attempt=gone))["removed"])
+        self.assertEqual(compact(small)["state"], "compact")
+        folder = Path(self.c.need("workspace", small)["paths"]["web"])
+        self.assertFalse((folder / "page").exists())
+        shown = self.extend()
+        self.assertIn("1 compacted folders of finished work are unpacked first", shown["effect"])
+        with mock.patch("shutil.disk_usage", return_value=mock.Mock(free=0)):
+            self.refused("storage_pressure", "T1", "cannot be unpacked", approve=shown["approve"])
+        self.assertEqual(list(self.p["repos"]), ["web"])
         self.join()
-        first, second = (self.c.need("ticket", f"T{n}")["last_attempt"] for n in range(2))
-        plan = self.c.call("workspace.storage", dict(attempt=second, mode="compact"))
-        small = self.c.call("workspace.storage", dict(attempt=second, mode="compact", approve=plan["plan"]))
-        self.assertEqual(small["state"], "compact")
-        self.assertTrue(self.c.call("git.prune", dict(attempt=first))["removed"])
+        self.assertEqual((folder / "page").read_text(), "2\n")
+        self.assertEqual([w["id"] for w in self.c.all("workspace") if w.get("storage") and not w.get("removed")], [])
+        with self.assertRaises(Error) as found:
+            compact(third)
+        self.assertEqual(found.exception.code, "older_than_project")
+        self.assertIn("api joined the project after this folder was made", str(found.exception))
+        self.assertTrue(self.c.call("git.prune", dict(attempt=third))["removed"])
+        # A folder that has all of them is as before.
+        self.done("T3", api="list")
+        self.assertEqual(compact(self.c.need("ticket", "T3")["last_attempt"])["state"], "compact")
 
     def test_a_lost_folder_from_before_can_be_made_again(self):
         self.done("T1", web="page")

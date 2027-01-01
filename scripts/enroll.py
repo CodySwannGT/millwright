@@ -25,6 +25,14 @@ HOST = SCRIPTS / "enroll_host.py"
 BRANCH = r"[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,199}"
 
 
+class Stops(Invalid):
+    """The controller read the repository after the approval. It took nothing in, and says why."""
+
+    def __init__(self, found):
+        super().__init__("would_stop_every_ticket")
+        self.found = found
+
+
 def parse():
     p = argparse.ArgumentParser(prog="millwright enroll", description=__doc__, allow_abbrev=False)
     p.add_argument("sources", nargs="*", metavar="[NAME=]SOURCE",
@@ -34,6 +42,8 @@ def parse():
     p.add_argument("--branch", help="Explicit source branch for all selected repositories")
     p.add_argument("--add", action="store_true",
                    help="Add one repository to the project named with --project. What the project knows and did stays")
+    p.add_argument("--policy", type=Path,
+                   help="With --add, private JSON of the whole policy that the project has from then on")
     p.add_argument("--recover-references", action="store_true",
                    help="Recover original managed checkouts from verified mirrors after a paused restore")
     p.add_argument("--preserve-assets", type=Path,
@@ -174,9 +184,9 @@ def packet(folder, repos, assets):
     return stream
 
 
-def host(target, transport, mode, project, repos, stream=None, issue_ownership=None, recovery=None):
+def host(target, transport, mode, project, repos, stream=None, issue_ownership=None, recovery=None, **more):
     payload = encode(dict(target=target, project=project, repos=repos, mode=mode, issue_ownership=issue_ownership,
-                          recovery=recovery)).decode()
+                          recovery=recovery, **more)).decode()
     if transport:
         args = [*transport, shlex.join(["python3", "-IB", "-c", HOST.read_text(), payload])]
     else:
@@ -193,23 +203,36 @@ def extend(a, base):
             or a.recover_references or a.create_private), "add_requires_project_and_one_repository")
     target, transport = destination(a, base)
     project, repos = sources(a)
-    observed = host(target, transport, "inspect-extend", project, repos)
+    policy = read(a.policy) if a.policy else None
+    require(policy is None or isinstance(policy, dict), "invalid_policy")
+    observed = host(target, transport, "inspect-extend", project, repos, policy=policy)
     others = observed.pop("others", {})
     if a.check:
         return observed
     target["controller"] = observed["controller"]
     plan = dict(schema=1, target=target, project=project, add=repos, host_sha256=sha(HOST.read_bytes()),
-                effect="Add a private checkout, a Git mirror and the inventory of this repository. No publishing grants.")
+                effect="Add a private checkout, a Git mirror and the inventory of this repository. No publishing grants. "
+                       "A repository that would stop every ticket is refused, and then nothing of it stays.")
+    if policy is not None:
+        plan["policy"] = policy
+    # A replay comes after the fact, when these no longer say anything.
+    shown = {k: observed[k] for k in ("open", "by_hand", "releases")} if observed["state"] == "new" else None
+    if shown:
+        plan["approved"] = shown
     digest = sha(encode(plan))
     if a.approve is None:
         place = {} if observed["state"] == "enrolled" else dict(
             placement=enroll_placement.advise(next(iter(repos)), repos, others))
         return dict(place, plan=plan, observed=observed, plan_sha256=digest)
-    require(a.approve == digest, "approval_mismatch")
     if observed["state"] == "enrolled":
+        # The controller has exactly this source, so an approval has nothing left to do.
         return dict(observed, replayed=True)
+    require(a.approve == digest, "approval_mismatch")
     with tempfile.TemporaryDirectory(dir=base) as tmp, packet(Path(tmp), repos, {}) as stream:
-        return host(target, transport, "extend", project, repos, stream)
+        result = host(target, transport, "extend", project, repos, stream, policy=policy, approved=shown)
+    if result["state"] == "refused":
+        raise Stops({k: result[k] for k in ("stops", "count", "effect")})
+    return result
 
 
 def enroll(a):
@@ -225,6 +248,7 @@ def enroll(a):
     base = directory()
     if getattr(a, "add", False):
         return extend(a, base)
+    require(not getattr(a, "policy", None), "policy_requires_add")
     require(a.create_private or a.approve_create is None, "creation_requires_create_private")
     if a.recover_references:
         require(valid(ID, a.project) and not (a.sources or a.workspace or a.branch or a.issue_ownership
@@ -281,5 +305,5 @@ if __name__ == "__main__":
     except Exception as exc:
         reason = str(exc) if isinstance(exc, Invalid) else (
             exc.code if isinstance(exc, Error) else "operator_input_or_transport_error")
-        print(json.dumps(dict(schema=1, ok=False, reason=reason)))
+        print(json.dumps(dict(schema=1, ok=False, reason=reason, **getattr(exc, "found", {}))))
         sys.exit(2)

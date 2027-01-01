@@ -604,10 +604,11 @@ def _decision(c, area, state, risks, *records):
     return next(iter(live.values()), None) or (declined[0] if declined and state != "covered" else None)
 
 
-def assess(c, p, a, context, shown=None):
+def assess(c, p, a, context, shown=None, repos=None):
     """Record one answer. Evidence must hold now. The result grants no authority.
 
     `shown` holds the host's settings as the agent saw them. One that was switched on since then is news to it.
+    `repos` names the repositories it was given. The answer says nothing about one that joined the project meanwhile.
     """
     require(set(a) <= {"project", "question", "state", "why", "ask", "replaces", "importance", "evidence", "options",
                        "ask_client", "respondent_kind", "expected"} and {"question", "state", "why"} <= set(a),
@@ -642,7 +643,7 @@ def assess(c, p, a, context, shown=None):
     # Without a current scan, the next refresh would look like news and a new tool would go unnoticed.
     require(index in ("current", "partial"), "index_not_current",
             "Run ontology.index for this project, then record the answer. Use project.refresh to fetch newer source.")
-    pins = _pins(p)
+    pins = {name: pin for name, pin in _pins(p).items() if repos is None or name in repos}
     evidence = _evidence(c, p, pins, a.get("evidence", []))
     require(evidence or state not in ("covered", "partial"), "evidence_required")
     if "options" in a:
