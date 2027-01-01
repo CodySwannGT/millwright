@@ -73,11 +73,13 @@ class Case(shared.Case):
 
 
 class Brief(worker_io.selectors.SelectSelector):
-    """Looks at the clock often, as after waking up."""
-    pause = .1
+    """Looks at the clock often, as after waking up. The machine sleeps at the first wait in which nothing comes."""
+    pause, slept = .1, False
 
     def select(self, timeout=None):
-        return super().select(min(timeout, self.pause))
+        ready = super().select(min(timeout, self.pause))
+        Brief.slept = Brief.slept or not ready
+        return ready
 
 
 class Going(Case):
@@ -199,11 +201,10 @@ class Going(Case):
         for jump, left, away, code in ((5000, 20, False, "stale_attempt"), (5000, 20, True, "worker_lost"),
                                        (0, 1, False, "agent_timeout"), (20, 15, False, "agent_timeout"), (5000, .4, False, "agent_timeout")):
             with self.subTest(code, jump=jump, left=left):
-                start = time.monotonic()
-                clock = lambda: real() + (jump if time.monotonic() - start > .3 else 0)
+                clock = lambda: real() + (jump if Brief.slept else 0)
                 budget = dict(expires=real() + left, remaining_seconds=left)
                 with patch.object(worker_io.time, "time", clock), patch.object(worker_io.selectors, "DefaultSelector", Brief), \
-                        patch.object(Brief, "pause", min(left, 1) if left < 1 else .1), \
+                        patch.object(Brief, "pause", left if left < 1 else .1), patch.object(Brief, "slept", False), \
                         self.assertRaises(core.Error) as e:
                     worker_io.exchange(quick, None, dict(os.environ), ".", b"", budget, away=away)
                 self.assertEqual(e.exception.code, code)
