@@ -3,7 +3,7 @@
 const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const {chromium}=require('playwright');
-const env=process.platform==='linux' ? {...process.env,DBUS_SESSION_BUS_ADDRESS:'disabled:',DBUS_SYSTEM_BUS_ADDRESS:'disabled:'} : process.env; // See engine/delivery_ui.js.
+const env=process.platform==='linux' ? {...process.env,DBUS_SESSION_BUS_ADDRESS:'disabled:',DBUS_SYSTEM_BUS_ADDRESS:'disabled:',VK_ICD_FILENAMES:'/nonexistent'} : process.env; // See engine/delivery_ui.js.
 const {channel}=JSON.parse(readFileSync(0,'utf8'));
 const source=readFileSync('engine/delivery_history.js','utf8');
 const origin='https://history.invalid';
