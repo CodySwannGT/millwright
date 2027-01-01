@@ -53,11 +53,11 @@ def _tool(name, op, description, fields, needs=(), readonly=True):
 
 
 TOOLS = dict((
-    _tool("projects", "outside.projects", "Which projects you can ask about here, and whether you may open tickets.", {}),
+    _tool("projects", "outside.projects", "Which projects you can ask about here, whether you may read from their source and whether you may open tickets.", {}),
     _tool("project_knowledge", "outside.ask",
           "Ask what a project already knows before you propose something or ask a person: decisions, what its words mean, people's "
-          "answers, open questions, its documents and code. Ask again in other words if nothing fits. The answer names its sources "
-          "and permits nothing.",
+          "answers and open questions. Ask again in other words if nothing fits. The answer names its sources and permits nothing. Text "
+          "from documents and code is part of it only when the key covers that.",
           dict(project=PROJECT, query=dict(TEXT, maxLength=512), limit=dict(type="integer", minimum=1, maximum=20)), ["query"]),
     _tool("project_tickets", "outside.tickets",
           "List the tickets of a project, newest first, so that you open none twice and can say how one is doing.",

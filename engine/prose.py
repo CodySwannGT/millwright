@@ -201,11 +201,6 @@ def read(body, path="page.md"):
     return _Reader(style).read(body)
 
 
-def spoken(row):
-    """Whether a row of the index holds what the project calls things. Lines of code and settings may hold a value."""
-    return row["kind"] != "observed" or row["path"].lower().endswith(FILES)
-
-
 def near(found):
     """Yield each piece, and whether a credential is named in its section or in a heading above it.
 

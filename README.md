@@ -48,7 +48,7 @@ This build targets local evaluation. Read the [operator guide](docs/ops.md), [wo
 
 ## Build and exercise
 
-Millwright automatically [verifies the starting state](docs/delivery.md#verify-the-starting-state) for declared fixtures, PRD journeys and the built-in browser product. For local checks, [choose an execution provider](docs/execution.md). Restricted Docker is the default. A dedicated Linux verifier can opt in to disposable Firecracker microVMs.
+Millwright automatically [verifies the starting state](docs/delivery.md#verify-the-starting-state) for declared fixtures, PRD journeys and the built-in browser product. For local checks, [choose an execution provider](docs/execution.md). When this machine is full, [sessions can run on other machines](docs/other-machines.md). Restricted Docker is the default. A dedicated Linux verifier can opt in to disposable Firecracker microVMs.
 
 Each client can [choose how much confidence a release needs](docs/assurance.md). Hard-to-undo changes always run every check first. Other checks can run on a schedule against the deployed release, within a deferral budget, and a failure is traced to the release that caused it.
 

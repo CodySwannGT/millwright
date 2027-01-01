@@ -146,7 +146,8 @@ def host_sample(home):
 
 
 def idle_seconds():
-    """Idle time of all processors since the start of the system. None where it cannot be read."""
+    """Idle time of all processors since the start of the system. None where it cannot be read. On Linux the wait for a
+    disk does not count: more work would wait there too. A Mac counts it as idle and does not say how much it was."""
     try:
         if sys.platform == "darwin":
             import ctypes
@@ -154,11 +155,14 @@ def idle_seconds():
             system = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
             system.mach_host_self.restype = ctypes.c_uint
             ticks, size = (ctypes.c_uint * 4)(), ctypes.c_uint(4)  # user, system, idle, nice
-            if system.host_statistics(system.mach_host_self(), 3, ctypes.byref(ticks), ctypes.byref(size)):
-                return None
-            return ticks[2] / os.sysconf("SC_CLK_TCK")
+            host = system.mach_host_self()  # Each call adds a reference that somebody has to give back.
+            try:
+                failed = system.host_statistics(host, 3, ctypes.byref(ticks), ctypes.byref(size))
+            finally:
+                system.mach_port_deallocate(system.mach_task_self(), host)
+            return None if failed else ticks[2] / os.sysconf("SC_CLK_TCK")
         with Path("/proc/stat").open() as f:
-            return sum(int(n) for n in f.readline().split()[4:6]) / os.sysconf("SC_CLK_TCK")  # idle, waiting for a disk
+            return int(f.readline().split()[4]) / os.sysconf("SC_CLK_TCK")
     except (OSError, AttributeError, IndexError, ValueError):
         return None
 

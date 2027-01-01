@@ -94,11 +94,32 @@ class Case(unittest.TestCase):
 
 class Keys(Case):
     def test_a_key_gives_the_same_answer_as_the_factory_itself(self):
-        key = self.key()
+        key = self.key(source=True)
         answer = self.says(key, ASK, query="refund")
         self.assertEqual(answer, self.owner("ontology.ask", project="shop", query="refund"))
         self.assertIn("Money back to a customer of shop", json.dumps(answer))
-        self.assertEqual(self.says(key, LIST), dict(projects=[dict(project="shop", repositories=["shop"])], may_open_tickets=True))
+        self.assertEqual(self.says(key, LIST), dict(projects=[dict(project="shop", repositories=["shop"])], may_open_tickets=True, may_read_source=True))
+
+    def test_text_of_the_source_needs_a_word_of_the_owner(self):
+        whole = self.owner("ontology.ask", project="shop", query="refunds fridays")
+        self.assertIn("by hand on Fridays", json.dumps(whole["documents"]))
+        plan = self.owner("outside.allow", id="chat", projects=["shop"], output=str(self.folder / "k"))
+        self.assertIn("Text from their documents and code stays out", plan["meaning"])
+        key = self.key()
+        answer = self.says(key, ASK, query="refunds fridays")
+        self.assertEqual({k: answer[k] for k in ("project", "facts", "authority", "authorized")}, {k: whole[k] for k in ("project", "facts", "authority", "authorized")})
+        self.assertEqual(set(answer) - set(whole), {"not_included"})
+        for text in ("Fridays", "README", *(row["text"] for row in whole["documents"] + whole["sources"])):
+            self.assertNotIn(text, json.dumps(answer), text)
+        self.assertFalse(self.says(key, LIST)["may_read_source"])
+        # The owner adds it to the same key, and it stays when something else changes.
+        for more, covered in ((dict(source=True), True), (dict(may="read"), True), (dict(source=False), False)):
+            row = self.owner("outside.list")[0]
+            a = dict(id="chat", projects=["shop"], expected=row["revision"], **more)
+            plan = self.owner("outside.allow", **a)
+            self.assertEqual("That includes paragraphs of their documents" in plan["meaning"], covered)
+            self.owner("outside.allow", **a, approve=plan["approve"])
+            self.assertEqual(("documents" in self.says(key, ASK, query="refunds fridays"), bool(self.owner("outside.list")[0].get("source"))), (covered, covered), more)
 
     def test_a_question_about_many_finds_what_is_known_about_one(self):
         key = self.key()
@@ -118,7 +139,7 @@ class Keys(Case):
             self.assertEqual(self.says(key, ASK, query=query)["facts"], [], query)
 
     def test_a_key_reaches_only_its_own_projects(self):
-        one, both = self.key(), self.key("editor", ("shop", "crm"), "read")
+        one, both = self.key(source=True), self.key("editor", ("shop", "crm"), "read", source=True)
         for op, a in ((ASK, dict(query="refund")), (SHOW, {}), (OPEN, dict(title="A", text="B"))):
             # A project of somebody else looks like one that does not exist.
             self.assertEqual([self.says(one, op, project=p, **a) for p in ("crm", "nothing")], ["unknown_project"] * 2)
@@ -235,7 +256,7 @@ class Keys(Case):
         self.assertFalse(plan["new_key"])
         self.assertEqual(self.says(key, LIST)["projects"][0]["project"], "shop")
         self.owner("outside.allow", **a, approve=plan["approve"])
-        self.assertEqual(self.says(key, LIST), dict(projects=[dict(project="crm", repositories=["crm"])], may_open_tickets=False))
+        self.assertEqual(self.says(key, LIST), dict(projects=[dict(project="crm", repositories=["crm"])], may_open_tickets=False, may_read_source=False))
         fresh = self.key(projects=("crm",), may="read", expected=self.owner("outside.list")[0]["revision"])
         self.assertEqual((self.says(key, LIST), len(self.owner("outside.list"))), ("UNAUTHENTICATED", 1))
         self.assertIsInstance(self.says(fresh, LIST), dict)
@@ -252,7 +273,7 @@ class Keys(Case):
 
     def test_mistakes_are_refused_before_a_key_is_written(self):
         good = dict(id="chat", projects=["shop"], may="read", output=str(self.folder / "k"))
-        for wrong in (dict(projects=[]), dict(projects="shop"), dict(projects=["nothing"]), dict(may="everything"), dict(expires=1), dict(expires="soon"),
+        for wrong in (dict(projects=[]), dict(projects="shop"), dict(projects=["nothing"]), dict(may="everything"), dict(source="yes"), dict(source=None), dict(expires=1), dict(expires="soon"),
                       dict(expected=3), dict(output=None), dict(more=1), dict(id="../x")):
             with self.subTest(wrong):
                 self.assertFalse(controller.invoke(dict(schema=1, op="outside.allow", args=dict(good, **wrong)))["ok"])
@@ -432,7 +453,8 @@ class Door(Case):
         return self.http("POST", "/mcp", body, key, **{k: v for k, v in said.items() if v is not None})[:2]
 
     def test_every_way_in_gives_the_same_answer(self):
-        want = self.owner("ontology.ask", project="shop", query="refund")
+        want = self.says(self.key_, ASK, query="refund")
+        self.assertTrue(want["facts"])
         self.assertEqual(self.http("POST", "/ask", dict(query="refund"))[:2], (200, want))
         for way in (self.old, self.new):
             status, reply = way("tools/call", name="project_knowledge", arguments=dict(query="refund"))

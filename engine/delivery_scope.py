@@ -6,6 +6,7 @@ from pathlib import Path
 
 import delivery_cases
 import delivery_checks as checks
+import reach
 from core import Error, canonical, digest, require
 
 
@@ -57,7 +58,7 @@ def authorize(c, run, files, policy, fresh, sources):
                 c.read(result["log_ref"])
             except OSError:
                 raise Error("evidence_unavailable") from None
-            hit = dict(result, cached=True, reused_from=proof["id"], elapsed=0.0)
+            hit = dict(result, cached=True, reused_from=proof["id"], elapsed=0.0) if reach.trusted(c, [result]) else None
         planned.append((check, artifact, signature, hit))
     return planned
 
@@ -76,7 +77,7 @@ def execute(c, run, policy, planned, sources):
                 raw.write_bytes(checks.tar(sources))
             path = raw if archive is None else c.home / "artifacts" / archive
             import execution
-            result = execution.run(c, run["plan"], path, policy, check)
+            result = execution.run(c, run["plan"], path, policy, check, place=run.get("place"))
             if "compare_paths" in check:
                 delivery_cases.pin(result, check, run["plan"], policy, selected_files(check, run["plan"], sources))
             if signature:

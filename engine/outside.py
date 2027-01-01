@@ -1,6 +1,6 @@
 """A key for each place outside the factory where people plan with agents. The key says what that place may do.
 
-It lists projects and allows to read, or to read and open tickets. Whoever looks after the place decides who is in it,
+It lists projects and allows to read, or to read and open tickets. Text from documents and code is part of it only when the owner says so. Whoever looks after the place decides who is in it,
 and everybody there has the rights of the key. No key approves anything, answers for a person or changes a setting.
 
 Keys are kept with the inspection keys, as digests. So a restored backup drops them, also in an older version.
@@ -65,12 +65,12 @@ def _named(c, name):
 
 def _shown(g, used=None):
     return dict(id=g["outside"], revision=g["rev"], expired=_ended(g), **({"used": used} if used else {}),
-                **{k: g[k] for k in ("projects", "may", "made", "expires") if g.get(k)})
+                **{k: g[k] for k in ("projects", "may", "source", "made", "expires") if g.get(k)})
 
 
 def _allow(c, a, old):
     """Show first, then do exactly that. An existing place keeps its key unless a file for a new one is named."""
-    require(set(a) <= {"id", "projects", "may", "expires", "expected", "output", "approve"}, "invalid_place")
+    require(set(a) <= {"id", "projects", "may", "source", "expires", "expected", "output", "approve"}, "invalid_place")
     projects = a.get("projects")
     require(isinstance(projects, list) and projects and all(isinstance(p, str) for p in projects), "invalid_projects",
             "projects lists what this place may ask about.")
@@ -78,11 +78,13 @@ def _allow(c, a, old):
     require(a.get("expected", 0) == (old or {}).get("rev", 0), "stale_revision")
     # What is not named stays as it is. Only a null takes the end away.
     may, until = a.get("may", (old or {}).get("may", "read")), a.get("expires", (old or {}).get("expires"))
+    source = a.get("source", bool((old or {}).get("source")))
     require(may in MAY, "invalid_rights", "may is read or tickets.")
+    require(type(source) is bool, "invalid_rights", "source is true when this place may also read text from the documents and the code.")
     require(until is None or type(until) is int and until > now(), "invalid_expiry",
             "expires is when the key ends, in seconds and still ahead. null means that it does not end by itself.")
     require(a.get("output") or old and not _ended(old), "output_required", "Name a new private file for the key with output.")
-    wanted = dict(outside=a["id"], projects=projects, may=may, **({"expires": until} if until else {}))
+    wanted = dict(outside=a["id"], projects=projects, may=may, **({"source": True} if source else {}), **({"expires": until} if until else {}))
     plan = dict(wanted, new_key=bool(a.get("output")), revision=(old or {}).get("rev", 0), instance=c.instance)
     approve = digest(plan)
     if "approve" not in a:
@@ -102,7 +104,9 @@ def _allow(c, a, old):
 
 def _meaning(g):
     does = "read what is known about them and see their tickets" + (", and open tickets" if g["may"] == "tickets" else "")
-    return (f"Everybody in this place may {does}: {', '.join(g['projects'])}. What they read leaves the factory. "
+    return (f"Everybody in this place may {does}: {', '.join(g['projects'])}. "
+            + ("That includes paragraphs of their documents and lines of their code. " if g.get("source")
+               else "Text from their documents and code stays out. With source true it is included. ") + "What they read leaves the factory. "
             + ("Their tickets start within the limits of each project, like any other from the team. " if g["may"] == "tickets" else "")
             + "The key approves nothing, answers for nobody and changes no setting. "
             + (f"It ends on {time.strftime('%Y-%m-%d %H:%M', time.gmtime(g['expires']))} UTC." if g.get("expires") else "It does not end by itself."))
@@ -147,12 +151,18 @@ def _project(c, a):
 def _projects(c, a):
     require(not a, "unexpected_arguments")
     return dict(projects=[dict(project=p["id"], repositories=sorted(p["mirrors"])) for key in c.place["projects"]
-                          if (p := c.get("project", key))], may_open_tickets=c.place["may"] == "tickets")
+                          if (p := c.get("project", key))], may_open_tickets=c.place["may"] == "tickets",
+                may_read_source=bool(c.place.get("source")))
 
 
 def _ask(c, a):
     require(set(a) <= {"project", "query", "limit"}, "invalid_query")
-    return known.ask(c, dict(a, project=_project(c, a)["id"]))
+    found = known.ask(c, dict(a, project=_project(c, a)["id"]))
+    if c.place.get("source"):
+        return found
+    # Who may know what was decided may not for that reason read the source.
+    return dict({key: found[key] for key in ("project", "facts", "authority", "authorized")},
+                not_included="This key does not cover the text of documents and code. Its owner can add that with source in outside.allow.")
 
 
 def _state(t):

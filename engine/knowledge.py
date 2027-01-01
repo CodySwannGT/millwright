@@ -252,6 +252,12 @@ def index(c, p):
             if written:
                 found, titles, near = prose.rows(ref, body)
                 rows.extend(found)
+                # Every piece counts once here, and so does a file of code below. Some of both come again line by line.
+                # A heading that is too long for one is a text of its own on the same line.
+                texts = {row["line"] for row in found}
+                for row in found + [row for row in titles if row["line"] not in texts]:
+                    if "near" not in row:
+                        ordinary.add(row["text"])
                 # Headings and committed lessons are also found line by line.
                 if not file.startswith("docs/millwright/"):
                     rows.extend(titles)
@@ -271,9 +277,6 @@ def index(c, p):
                 ):
                     rows.append(dict(**ref, line=i, text=line.strip()[:200], kind="observed", **(dict(near=True) if i in near else {})))
     for row in rows:
-        if "near" not in row and prose.spoken(row):
-            ordinary.add(row["text"])
-    for row in rows:
         if row.pop("near", False):
             # Too many gaps could turn a rule around. Then only the name of the credential is left, to be found by.
             shown = {k: ordinary.hide(row[k], title=k == "heading" or row[k][:1] in "#=") or " ".join(credential_text.names(row[k])) or credential_text.MARK
@@ -290,17 +293,23 @@ def index(c, p):
         "index",
         p["id"],
         dict(sources=sources, rows=len(rows), blob=data, skipped=gaps, withheld=withheld, verify_version_ui=clients,
+             parser=guardrail_inventory.parser(),
              readiness=c.blob(canonical(readiness).encode()), inventory=c.blob(canonical(inventory).encode())),
     )
 
 
 def renew(c):
-    """An index from an older version holds no paragraphs. Build one such index again, once, while nothing else waits."""
-    old = next((row for row in c.all("index") if row.get("sources") and "withheld" not in row), None)
+    """An index from another version may hold no paragraphs, and its clues do not count until somebody reads the source
+    again. Build one such index again, once, while nothing else waits."""
+    import guardrail_inventory
+
+    rows = [row for row in c.all("index") if row.get("sources")]
+    parser = guardrail_inventory.parser() if rows else None
+    old = next((row for row in rows if "withheld" not in row or row.get("parser") != parser), None)
     if not old:
         return
     # Note the attempt first. The old one still answers, and the next change of the source builds a new one.
-    c.put("index", old["id"], dict(old, withheld=None))
+    c.put("index", old["id"], dict(old, withheld=old.get("withheld"), parser=parser))
     c.commit()
     c.db.execute("SAVEPOINT renew_index")
     try:
