@@ -99,7 +99,7 @@ def recommend(c, p, areas, risks):
     else:
         level = "standard" if applies else "prototype"
     result = dict(level=level, because=because, missing=missing, not_examined=unknown, chosen=chosen,
-                  owner="human", covers="Checks that the factory runs. The project's own pipeline is not changed.")
+                  owner="human", covers="Checks that the factory runs. The project's own pipeline changes only through a ticket.")
     if level is None:
         result["until_then"] = "Run every check before a release. That is what happens when nothing is chosen."
     settings = (entry or {}).get("settings") or {}
