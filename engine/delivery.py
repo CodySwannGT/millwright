@@ -20,6 +20,7 @@ import delivery_readiness
 import delivery_review
 import delivery_rollout as rollout
 import code_review
+import faults
 import delivery_scope
 import delivery_stack
 import ticket_refinement
@@ -1889,18 +1890,19 @@ def withdrawn(c, r, previous, reason):
 def expire_flags(c, *, progressive_only=False):
     """Expiration and an interrupted restoration do not depend on worker admission."""
     for rid in rollout.watching(c):
-        release = c.need("release", rid)
-        if progressive_only and "rollout" not in release["manifest"]:
-            continue
-        if not release.get("restoring") and (release["state"] not in ("paused", "canary")
-                or release["flag"]["expires"] > now()):
-            continue
-        try:
-            rollback(c, release, "expired canary")
-        except Error as exc:
-            c.db.rollback()
-            c.lock()
-            c.event("recovery.error", release["id"], dict(reason=exc.code))
+        with faults.apart(c, "release", rid):
+            release = c.need("release", rid)
+            if progressive_only and "rollout" not in release["manifest"]:
+                continue
+            if not release.get("restoring") and (release["state"] not in ("paused", "canary")
+                    or release["flag"]["expires"] > now()):
+                continue
+            try:
+                rollback(c, release, "expired canary")
+            except Error as exc:
+                c.db.rollback()
+                c.lock()
+                c.event("recovery.error", release["id"], dict(reason=exc.code))
 
 
 def observe(c, a):

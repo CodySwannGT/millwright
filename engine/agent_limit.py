@@ -5,6 +5,7 @@ When a limit resets is not read from anywhere: each provider says it differently
 """
 
 from core import now
+import faults
 
 KIND = "agent_limit"
 FIRST, LONGEST = 600, 3600
@@ -64,13 +65,16 @@ def resume(c):
     import work
 
     for t in c.all("ticket"):
-        if (t["state"] != "suspended" or t["cause"] != "quota" or t.get("attempt") or asked(t)
-                or t.get("review_target") or t.get("review_submission") or c.get("pr", t.get("candidate") or "")):
+        if t["state"] != "suspended":
             continue
-        last = c.get("attempt", t.get("last_attempt") or "", {})
-        # Without a saved draft somebody has to look at the work first.
-        if last.get("reason") == "quota" and not last.get("launching") and (t.get("checkpoint") or not c.get("workspace", last["id"])):
-            work.transition(c, t, "ready", "the agent's limit no longer stops it", spared=work.spare(c, t, last["id"]))
+        with faults.apart(c, "ticket", t["id"]):
+            if (t["cause"] != "quota" or t.get("attempt") or asked(t)
+                    or t.get("review_target") or t.get("review_submission") or c.get("pr", t.get("candidate") or "")):
+                continue
+            last = c.get("attempt", t.get("last_attempt") or "", {})
+            # Without a saved draft somebody has to look at the work first.
+            if last.get("reason") == "quota" and not last.get("launching") and (t.get("checkpoint") or not c.get("workspace", last["id"])):
+                work.transition(c, t, "ready", "the agent's limit no longer stops it", spared=work.spare(c, t, last["id"]))
 
 
 def asked(t):
