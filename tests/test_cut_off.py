@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import time
 import unittest
@@ -208,6 +209,84 @@ class Going(Case):
         self.assertTrue(self.again(self.of("1"))["drafted"])
 
 
+class Overtaken(Case):
+    """What the work must keep to is changed while an agent works on it, or while its work is checked."""
+    def setUp(self):
+        super().setUp()
+        self.decide(1)
+
+    def decide(self, value):
+        q = self.c.call("decision.ask", dict(
+            project="docs", tickets=[self.of("1")["id"]], rule="hours", scope="docs", audience=["owner"], fields=["until"],
+            question="Until when?", options=[1, 2], recommendation="1", evidence=["terms"]))
+        self.c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer={"until": value}, rationale="So it is"))
+
+    def read_again(self):
+        root = self.c.home / "source"
+        (root / "news.html").write_text("Closed in May\n")
+        for command in (["add", "-A"], ["-c", "user.name=a", "-c", "user.email=a@example.invalid", "commit", "-qm", "News"]):
+            subprocess.run(["git", "-C", str(root), *command], check=True)
+        self.c.call("project.refresh", dict(project="docs", expected=self.c.need("project", "docs")["rev"]))
+
+    def during(self, module, name, change):
+        """Change something at the first call of this step."""
+        real, todo = getattr(module, name), [change]
+
+        def step(*a, **k):
+            result = real(*a, **k) if module is worker_io else None
+            if todo:
+                self.c.lock()
+                todo.pop()()
+                self.c.unlock()
+                if module is delivery:
+                    self.c.lock()
+            return result if module is worker_io else real(*a, **k)
+        return patch.object(module, name, step)
+
+    def goes_on(self, module, name, change, why, **launch):
+        with self.during(module, name, change):
+            stopped = self.tick()
+        self.assertEqual((stopped["state"], stopped["cause"], bool(stopped["checkpoint"])), ("suspended", why, True))
+        self.assertIsNone(cut_off.why(self.c, stopped))
+        with patch.object(agents, "launch", wraps=agents.launch) as launched:
+            t = self.tick()
+        self.assertEqual((t["state"], launched.call_count), ("completed", 1 if name == "exchange" or why == "stale_intent" else 0), t["cause"])
+        return t
+
+    def test_a_renewed_agent(self):
+        self.goes_on(worker_io, "exchange", lambda: self.agent(expires=core.now() + 10**7), "profile_changed")
+
+    def test_a_project_that_was_read_again(self):
+        self.goes_on(worker_io, "exchange", self.read_again, "stale_policy")
+
+    def test_a_rule_that_was_decided_anew(self):
+        self.goes_on(worker_io, "exchange", lambda: self.decide(2), "stale_intent")
+
+    def test_finished_work_is_only_checked_again_also_on_newer_source(self):
+        t = self.goes_on(delivery, "verify", self.read_again, "stale_policy")
+        self.assertEqual(work.counted(t), 1)
+
+    def test_an_agent_looks_at_finished_work_again_when_a_rule_has_changed(self):
+        self.goes_on(delivery, "verify", lambda: self.decide(2), "stale_intent")
+
+    def forbidden(self, change, blocker):
+        with self.during(worker_io, "exchange", change):
+            stopped = self.tick()
+        self.assertIn(stopped["cause"], cut_off.CUT)
+        t = self.tick()
+        self.assertEqual((t["state"], t["tries"]), ("ready", stopped["tries"]))
+        self.assertIn(blocker, " ".join(work.blockers(self.c, t)))
+
+    def test_an_agent_that_may_no_longer_work_is_not_started(self):
+        self.forbidden(lambda: self.agent(enabled=False), "no_agent")
+
+    def test_a_rule_that_was_withdrawn_is_asked_for_first(self):
+        def withdraw():
+            rule = self.c.need("decision", "hours")
+            self.c.call("decision.revise", dict(rule="hours", expected=rule["rev"], answer=rule["answer"], withdraw=True, rationale="No longer"))
+        self.forbidden(withdraw, "decision:hours")
+
+
 class Waiting(Case):
     def test_what_is_not_certain_waits_for_a_person_and_says_why(self):
         t = self.cut()
@@ -277,6 +356,10 @@ class Waiting(Case):
         self.c.put("ticket_fill", t["id"], dict(key="k", state="queued", runs=1))
         ticket_prepare._failed(self.c, dict(prepares=t["id"], key="k"), "stale_attempt")
         self.assertIsNone(self.c.need("ticket_fill", t["id"])["key"])
+        for why in ("stale_policy", "profile_changed"):  # Nor does it count as a try when something around it was changed.
+            row = self.c.put("ticket_fill", t["id"], dict(self.c.need("ticket_fill", t["id"]), key="k", state="queued", runs=1))
+            ticket_prepare._failed(self.c, dict(prepares=t["id"], key="k"), why)
+            self.assertEqual((self.c.need("ticket_fill", t["id"])["key"], self.c.need("ticket_fill", t["id"])["runs"]), (None, 0), row)
         # Somebody put it on hold in the meantime. It goes back in line and does not start.
         self.c.put("ticket", t["id"], dict(t, hold="later"))
         self.assertIn("held", work.blockers(self.c, self.again(t)))
@@ -292,7 +375,7 @@ class Probe(test_commission_inventory.CommissionInventory):
 
 
 def load_tests(loader, *_):
-    own = [case(name) for case in (Going, Waiting) for name in vars(case) if name.startswith("test_")]
+    own = [case(name) for case in (Going, Overtaken, Waiting) for name in vars(case) if name.startswith("test_")]
     return unittest.TestSuite([*own, Probe("test_a_test_of_the_machine_does_not_go_on")])
 
 
