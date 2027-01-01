@@ -3,6 +3,9 @@
 The machine starts again, a process is killed, or a laptop sleeps past the end of a run. That is nobody's failure and
 needs nobody's decision. `recover` has settled the run by then: its container is gone, its draft is saved, and a cost
 that nobody knows is counted with the most it could be. Another machine that comes back later is turned away.
+
+The same holds when what the work must keep to was changed meanwhile: a rule, the project or the agent. Claiming the
+ticket again asks everything anew, so what the change forbids does not start.
 """
 
 from contextlib import contextmanager
@@ -10,7 +13,7 @@ import os
 import threading
 import time
 
-CUT = ("launch_reconcile", "stale_attempt")
+CUT = ("launch_reconcile", "stale_attempt", "stale_intent", "stale_policy", "profile_changed")
 BEAT = 10  # Seconds between two signs of life.
 MOST = 3  # A ticket that is cut off again and again may be the reason for it.
 MEANING = dict(
