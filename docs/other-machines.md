@@ -77,7 +77,7 @@ Look at it with `millwright list --kind reach`. Stop using it with `millwright w
 - **Nothing stays.** The source and the client's history are gone when the session ends. Only a renewed login is written back. What a killed process left is removed before the next session in that slot.
 - **No factory, no session and no check.** When the connection ends, the container is stopped.
 
-Whoever controls the factory can use the login on that machine, because its sessions run with it. Whoever controls that machine can read the source of the projects it may see, and can return a bad change. The factory checks that change like any other.
+Whoever controls the factory can use the login on that machine, because its sessions run with it. Whoever controls that machine can read the source of the projects it may see, and can return a bad change. The same goes for `_known.md`, the page that goes out with each session: the project's decisions, goals, terms, answers from people, open questions and observations. The factory checks that change like any other.
 
 ## When something goes wrong
 
