@@ -130,23 +130,38 @@ class Observations(unittest.TestCase):
                 ci.sample(args(limit=3), o, {}, pages)
 
     def test_only_a_native_array_page_is_read_as_rows(self):
-        import shutil
         import ci_baseline
-        jq = shutil.which("jq")
-        if jq is None:
-            self.skipTest("jq not installed")
+        read = ci_baseline.read
+        self.assertEqual(read({"total_count": 0, "kind": "array", "rows": []}, 100), ([], 0))
+        self.assertEqual(read({"total_count": 2, "kind": "array", "rows": [{"id": 1}]}, 100), ([{"id": 1}], 1))
+        # What the projection gives for an object, null, a missing list, a missing or textual count, or a bare list.
+        for result in ({"total_count": 0, "kind": "object", "rows": None}, {"total_count": 0, "kind": "object", "rows": []}, {"total_count": 0, "kind": "null", "rows": None},
+                       {"total_count": None, "kind": "array", "rows": []}, {"total_count": "0", "kind": "array", "rows": []},
+                       {"total_count": 0, "kind": "array", "rows": [1]}, {"total_count": 0, "kind": "array", "rows": [{}]},
+                       {"total_count": 3, "kind": "array", "rows": [{}] * 4}):
+            with self.subTest(result=result), self.assertRaises(ci_baseline.Unavailable):
+                read(result, 3 if len(result["rows"] or []) == 4 else 100)
+        # The projection keeps the page's own type beside the rows, and only an array yields rows.
         projection = ci_baseline.project("jobs", "id,conclusion")
+        self.assertIn('kind: (.jobs|type)', projection)
+        self.assertIn('if (.jobs|type) == "array" then [.jobs[] | {id,conclusion}] else null end', projection)
+        # page() sends exactly that filter to gh and reads its reply through read(), on every host and without jq.
+        calls = []
 
-        def read(body):
-            out = subprocess.run([jq, "-c", projection], input=json.dumps(body), capture_output=True, text=True)
-            return json.loads(out.stdout) if out.returncode == 0 else None
-        self.assertEqual(read({"total_count": 0, "jobs": []}), {"total_count": 0, "rows": []})
-        self.assertEqual(read({"total_count": 2, "jobs": [{"id": 1, "conclusion": "success", "x": 1}]}),
-                         {"total_count": 2, "rows": [{"id": 1, "conclusion": "success"}]})
-        for body in ({"total_count": 0, "jobs": {}}, {"total_count": 0, "jobs": None}, {"total_count": 0},
-                     {"jobs": []}, {"total_count": "0", "jobs": []}, []):
-            with self.subTest(body=body):
-                self.assertIsNone(read(body))
+        def replying(reply):
+            def run(argv, **kwargs):
+                calls.append(argv)
+                return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(reply).encode(), stderr=b"")
+            return run
+        with patch.object(ci_baseline.subprocess, "run", replying({"total_count": 1, "kind": "array", "rows": [{"id": 7, "conclusion": "success"}]})):
+            self.assertEqual(ci_baseline.page("repos/o/r/actions/runs/5/jobs?filter=all", "jobs", 100, fields="id,conclusion"),
+                             ([{"id": 7, "conclusion": "success"}], 0))
+        self.assertEqual(calls[-1], ["gh", "api", "--hostname", "github.com", "--method", "GET",
+                                     "repos/o/r/actions/runs/5/jobs?filter=all&per_page=100", "--jq", projection])
+        for reply in ({"total_count": 0, "kind": "object", "rows": None}, {"total_count": 0, "kind": "null", "rows": None}):
+            with self.subTest(reply=reply), patch.object(ci_baseline.subprocess, "run", replying(reply)), \
+                    self.assertRaises(ci_baseline.Unavailable):
+                ci_baseline.page("repos/o/r/actions/runs/5/jobs?filter=all", "jobs", 100, fields="id,conclusion")
 
     def test_retry_ignores_prior_execution_with_new_job_id(self):
         pages = Pages()
