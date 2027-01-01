@@ -224,7 +224,7 @@ def _runs(value):
             and 0 < value["every_days"] <= YEAR // 86400, "invalid_runs", "every_days goes with schedule, 1 to 400.")
 
 
-def _evidence(c, p, pins, items):
+def _evidence(c, p, pins, items, shown=None):
     """Validate new evidence. Keep a digest of a cited line, never its text."""
     require(isinstance(items, list) and len(items) <= ITEMS, "invalid_evidence", f"Give at most {ITEMS} items.")
     for item in items:
@@ -270,7 +270,7 @@ def _evidence(c, p, pins, items):
             # A miss the author already knew about is part of the answer, not news.
             item = dict(item, missed=item["id"] in missed)
         elif item["kind"] == "host":
-            item = host_settings.cite(settings, item)
+            item = host_settings.cite(settings, item, shown)
         result.append(item)
     return result
 
@@ -596,8 +596,11 @@ def _decision(c, area, state, risks, *records):
     return next(iter(live.values()), None) or (declined[0] if declined and state != "covered" else None)
 
 
-def assess(c, p, a, context):
-    """Record one answer. Evidence must hold now. The result grants no authority."""
+def assess(c, p, a, context, shown=None):
+    """Record one answer. Evidence must hold now. The result grants no authority.
+
+    `shown` holds the host's settings as the agent saw them. What changed since then is news, not part of its answer.
+    """
     require(set(a) <= {"project", "question", "state", "why", "ask", "replaces", "importance", "evidence", "options",
                        "ask_client", "respondent_kind", "expected"} and {"question", "state", "why"} <= set(a),
             "invalid_answer")
@@ -632,7 +635,7 @@ def assess(c, p, a, context):
     require(index in ("current", "partial"), "index_not_current",
             "Run ontology.index for this project, then record the answer. Use project.refresh to fetch newer source.")
     pins = _pins(p)
-    evidence = _evidence(c, p, pins, a.get("evidence", []))
+    evidence = _evidence(c, p, pins, a.get("evidence", []), shown)
     require(evidence or state not in ("covered", "partial"), "evidence_required")
     if "options" in a:
         require(state in ("missing", "partial"), "options_need_a_gap")
@@ -643,7 +646,7 @@ def assess(c, p, a, context):
                 importance=importance, evidence=evidence, respondent_kind=a.get("respondent_kind", "unknown"),
                 pins=pins, risks=sorted(risks),
                 signals=_signals(_leads(starter or corrections.subject(name, prior), _tools(records),
-                                        host_settings.leads(host_settings.current(c, p)))))
+                                        host_settings.leads(host_settings.current(c, p) if shown is None else shown))))
     if starting:
         data["starting"] = True
     for field, value in (("ask", ask), ("replaces", starter), ("ask_client", a.get("ask_client"))):
