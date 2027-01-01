@@ -35,7 +35,7 @@ ECONOMY_LEARN = {
     "learning.register": "id,kind,baseline,candidate,metric,cases,until — authorize protected executable holdouts",
     "learning.run": "id — execute both arms of an approved local evaluation suite",
     "objective.set": "id,project,baseline,metric,cohort,denominator,source,window,min_sample,guardrails,privacy,stop,[grant,standing,target]",
-    "objective.record": "id,revision,events — idempotent minimized backend observations",
+    "objective.record": "id,revision,events,[observation] — idempotent minimized backend observations, and how reading the source went",
     "objective.result": "id,[revision,history] — current evidence, optional cumulative comparison",
     "experiment.start": "id (objective),parameter,value,revision — authorized scoped intervention",
     "experiment.evaluate": "id (experiment),pairs — controlled paired trial with independent evidence",
