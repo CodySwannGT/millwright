@@ -24,8 +24,8 @@ GAPS = {"missing_value", "missing_scope", "missing_acceptance", "missing_outcome
 FIELDS = ("value", "scope", "acceptance", "verification", "instructions", "risk")
 # A version that does not know this job takes it for advice, stops before any agent starts and says "scope".
 # Another one suspends it at the agent's limit and says "quota". Here it waits instead.
-CHANGED = {None, "prepare_not_approved", "ticket_changed", "ineligible", "stale_intent", "scope", "quota"}
-PASSING = {"unavailable", "agent_failed", "driver_lost", "launch_reconcile", "budget_exhausted", "CREDENTIAL_SCOPE"}
+CHANGED = {None, "prepare_not_approved", "ticket_changed", "ineligible", "stale_intent", "stale_policy", "profile_changed", "scope", "quota"}
+PASSING = {"unavailable", "agent_failed", "driver_lost", "launch_reconcile", "stale_attempt", "budget_exhausted", "CREDENTIAL_SCOPE"}
 RUNS, QUESTIONS, ASSUMPTIONS, PATHS, REPORT = 3, 3, 10, 20, 256 << 10
 # Only this puts in what the factory showed. Whatever else somebody answers is for the agent to read.
 YES = {"yes", "yes please", "yes thanks", "yes thank you", "yes do it", "yep", "yeah", "y", "ok", "ok thanks", "okay", "okay thanks",
