@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 
 import delivery_checks
+import faults
 import ops
 import ticket_investigation
 import ticket_issue
@@ -1318,53 +1319,54 @@ def poll(c):
     for r in c.all("route"):
         if not r["enabled"]:
             continue
-        prior = c.get("sync", r["id"], {})
-        due = max(prior.get("retry", 0), prior.get("updated", 0) + r["interval"]) if r.get("interval") else None
-        if due is not None:
-            c.wake_by(due)
-        if due is not None and now() >= due:
-            if "sync" in r["actions"]:
-                sync(c, r)
-            elif "relay" in r["actions"]:
-                relay(c, r)
-        if r["provider"] in CHAT and "notify" in r["actions"]:
-            c.wake_by(0)  # A recipient can become available independently of local changes.
-        if r["provider"] in CHAT and "notify" in r["actions"] and r.get("preference") == "digest":
-            # Freeze eligible references per day and route revision before any network operation.
-            day = str(now() // 86400)
-            key = digest([r["id"], r["rev"], day])
-            report = c.get("digest", key)
-            if not report:
-                counts = {}
-                for t in c.all("ticket"):
-                    if t["project"] == r["project"] and r.get("ticket", t["id"]) == t["id"]:
-                        counts[t["state"]] = counts.get(t["state"], 0) + 1
-                refs = [q["id"] for q in c.all("question") if in_scope(r, q)
-                        and q["state"] == "pending" and set(r["members"].values()) <= set(q["audience"])]
-                if counts or refs:
-                    report = c.put("digest", key, dict(counts=counts, questions=refs[:10], day=day))
-            if report:
-                body = dict(text="Work " + canonical(report["counts"]) +
-                            " · decisions " + ", ".join(report["questions"]), thread=r.get("thread"))
-                try:
-                    send(c, r, "notify", key, body)
-                except Error as error:
-                    c.event("notification.error", key, dict(reason=error.code))
-        if (
-            r["provider"] in CHAT
-            and "notify" in r["actions"]
-            and r.get("preference", "decisions") == "decisions"
-        ):
-            for q in c.all("question"):
-                if (
-                    in_scope(r, q)
-                    and q["state"] == "pending"
-                    and set(r["members"].values()) <= set(q["audience"])
-                ):
+        with faults.apart(c, "route", r["id"]):
+            prior = c.get("sync", r["id"], {})
+            due = max(prior.get("retry", 0), prior.get("updated", 0) + r["interval"]) if r.get("interval") else None
+            if due is not None:
+                c.wake_by(due)
+            if due is not None and now() >= due:
+                if "sync" in r["actions"]:
+                    sync(c, r)
+                elif "relay" in r["actions"]:
+                    relay(c, r)
+            if r["provider"] in CHAT and "notify" in r["actions"]:
+                c.wake_by(0)  # A recipient can become available independently of local changes.
+            if r["provider"] in CHAT and "notify" in r["actions"] and r.get("preference") == "digest":
+                # Freeze eligible references per day and route revision before any network operation.
+                day = str(now() // 86400)
+                key = digest([r["id"], r["rev"], day])
+                report = c.get("digest", key)
+                if not report:
+                    counts = {}
+                    for t in c.all("ticket"):
+                        if t["project"] == r["project"] and r.get("ticket", t["id"]) == t["id"]:
+                            counts[t["state"]] = counts.get(t["state"], 0) + 1
+                    refs = [q["id"] for q in c.all("question") if in_scope(r, q)
+                            and q["state"] == "pending" and set(r["members"].values()) <= set(q["audience"])]
+                    if counts or refs:
+                        report = c.put("digest", key, dict(counts=counts, questions=refs[:10], day=day))
+                if report:
+                    body = dict(text="Work " + canonical(report["counts"]) +
+                                " · decisions " + ", ".join(report["questions"]), thread=r.get("thread"))
                     try:
-                        notify(c, r, dict(question=q["id"]))
-                    except Error as e:
-                        c.event("notification.error", q["id"], dict(reason=e.code))
+                        send(c, r, "notify", key, body)
+                    except Error as error:
+                        c.event("notification.error", key, dict(reason=error.code))
+            if (
+                r["provider"] in CHAT
+                and "notify" in r["actions"]
+                and r.get("preference", "decisions") == "decisions"
+            ):
+                for q in c.all("question"):
+                    if (
+                        in_scope(r, q)
+                        and q["state"] == "pending"
+                        and set(r["members"].values()) <= set(q["audience"])
+                    ):
+                        try:
+                            notify(c, r, dict(question=q["id"]))
+                        except Error as e:
+                            c.event("notification.error", q["id"], dict(reason=e.code))
 
 
 def relay(c, r):

@@ -9,6 +9,7 @@ import stat
 from pathlib import Path
 
 from core import canonical, digest, now, require, safe
+import faults
 from ops import pending_publications, write
 
 HOST_INTERVAL = 300
@@ -405,6 +406,8 @@ def investigate(c, policy, deep):
     for effect in c.all("effect"):
         if effect.get("state") == "uncertain":
             alerts.append(["effect_reconciliation", effect["id"]])
+    for row in faults.fresh(c, stamp):
+        alerts.append(["unexpected_error", row["kind"], row["of"], row["reason"], row["at"]])
     for r in c.all("reservation"):
         if r["status"] == "reserved" and c.get("attempt", r["id"], {}).get("state") != "active":
             alerts.append(["orphan_reservation", r["id"]])
