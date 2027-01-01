@@ -964,7 +964,7 @@ def preflight(c, cand, *, review=False):
     elif p.get("lane_review"):
         import lane_policy
         lane_policy.check_boundary(c, p, cand["pins"])
-    with delivery_stack.assumed(c, cand):
+    with delivery_stack.assumed(c, cand if review else {}):  # A landing goes by what is really there.
         spec, manifest, history = recipe(c, cand, p, t, review=review)
     return t, p, spec, manifest, history, delivery_stack.key(t, spec, manifest, history)
 

@@ -113,7 +113,7 @@ def settle(c, cand):
     import delivery
     import delivery_readiness
 
-    if waits(c, cand):
+    if cand.get("on") and not landed(c, cand["on"]):
         return False
     run = c.need("proof", cand["id"])
     t, _, spec, manifest, history, real = delivery.preflight(c, cand, review=True)

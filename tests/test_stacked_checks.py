@@ -10,7 +10,7 @@ from unittest import mock
 
 from helper import ROOT
 sys.path.insert(0, str(ROOT / "engine"))
-from core import Context
+from core import Context, Error
 import delivery
 from review_protocol import OPERATION
 from test_checks_out import Checking
@@ -252,7 +252,7 @@ class Stacked(unittest.TestCase):
         self.at(2)
         c = Context(self.root / "home", "look", True)
         before = list(map(tuple, c.db.execute("select kind, id, data from records order by rowid"))), c.db.execute("select max(seq), count(*) from events").fetchone()[:]
-        t, p, _, manifest, history, _ = delivery.preflight(c, c.need("candidate", c.need("ticket", "t2")["candidate"]))
+        t, p, _, manifest, history, _ = delivery.preflight(c, self.candidate(2), review=True)
         self.assertTrue(manifest["previous"].startswith("on:"))
         self.assertEqual(len(history), 2)
         after = list(map(tuple, c.db.execute("select kind, id, data from records order by rowid"))), c.db.execute("select max(seq), count(*) from events").fetchone()[:]
@@ -319,6 +319,13 @@ class Stacked(unittest.TestCase):
         with mock.patch.object(delivery_readiness, "seal", lambda c, run: sealed.append(run["key"])):
             self.assertFalse(delivery_stack.settle(c, two))  # The other one has not landed.
             self.assertEqual(sealed, [])
+            # Its commit may be there a moment before its release is. That is not enough, by hand either.
+            ref = lambda pin: subprocess.run(["git", "-C", c.need("project", "one")["mirrors"]["site"], "update-ref", "refs/heads/main", pin], check=True)
+            ref(two["bases"]["site"])
+            with self.assertRaises(Error):
+                c.call("git.land", dict(candidate=two["id"]))
+            self.assertEqual(delivery.heads(c.need("project", "one")), two["bases"])
+            ref(self.candidate(1)["bases"]["site"])
             c.unlock()
             self.runs[2].kill()
             self.go(1)
@@ -333,6 +340,37 @@ class Stacked(unittest.TestCase):
         self.assertEqual(c.need("verification", after["run"])["key"], after["key"])
         self.assertTrue(delivery_stack.settle(c, two))  # Once more changes nothing.
         self.assertEqual(c.need("proof", two["id"]), after)
+
+    def test_a_result_does_not_count_for_anything_else_than_what_was_checked(self):
+        import delivery_stack
+        self.begin(1)
+        self.at(1)
+        self.begin(2)
+        self.at(2)
+        self.go(2)
+        self.until(lambda: self.look("ticket", "t2")["state"] == "integrating")
+        self.runs[2].kill()
+        self.go(1)
+        self.assertEqual(self.result(1), "completed")
+        c, two = Context(self.root / "home", "look", True), self.candidate(2)
+        self.addCleanup(c.close)
+        before, active = c.need("proof", two["id"]), c.need("deployment", "one")
+        first = c.need("release", active["active"])["manifest"]["previous"]
+        for what, value in (
+            ("taken back and put there again", dict(active, sequence=active["sequence"] + 2)),
+            ("taken back", dict(active, active=first, sequence=active["sequence"] + 1)),
+        ):
+            with self.subTest(what):
+                c.db.execute("savepoint changed")
+                try:
+                    c.put("deployment", "one", value)
+                    self.assertFalse(delivery_stack.settle(c, two))
+                    self.assertEqual(c.need("proof", two["id"]), before)
+                    with self.assertRaisesRegex(Error, "proof_required"):  # Not by hand either.
+                        c.call("git.land", dict(candidate=two["id"]))
+                finally:
+                    c.db.execute("rollback to changed")
+        self.assertTrue(delivery_stack.settle(c, two))
 
 
 class Elsewhere(Checking):
