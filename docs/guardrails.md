@@ -60,7 +60,7 @@ The project needs a current index before an answer can be recorded. When `next` 
 | `source` | `repo`, `path`, `line` and the current mirror `revision` | `declared` |
 | `check` | `id` of a registered check or configured rule | `declared`, or `verified` once the controller has seen it catch a planted fault |
 | `run` | `ref`, `at`, `until` and `caught`: `planted`, `real` or `nothing` | `observed` if it caught something, otherwise `declared` |
-| `host` | `repo` and `setting`, such as `merge.checks`. The factory adds the value and when it read it | `declared` |
+| `host` | `repo`, `setting`, such as `merge.checks`, and the `value` you saw. The factory adds when it read it | `declared` |
 | `statement` | `from` the `client` or a `vendor`, `note`, `at` and `until` | `stated` |
 
 Any of these can also say when the safeguard runs, with `"runs":{"when":["push"],"stops":true,"skippable":true}`:

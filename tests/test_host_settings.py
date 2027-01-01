@@ -335,6 +335,10 @@ class Settings(Host):
         runs = dict(when=["merge"], stops=True, skippable=False)
         self.answer(GATE, "covered", evidence=[dict(CHECKS, runs=runs), dict(CHECKS, setting="merge.skip", value="nobody")])
         self.assertEqual(self.question(GATE)["when"], ["merge"])
+        given, reply = self.look(), []
+        for odd in (dict(NAMED, repo=["src"]), dict(NAMED, setting=None), dict(NAMED, setting="merge.everything")):
+            reply += [(r["code"]) for r in self.send(given, self.row(GATE, "covered", evidence=[odd]))["refused"]]
+        self.assertEqual(reply, ["invalid_evidence"] * 3)
 
     def test_two_settings_of_one_repository_are_two_findings(self):
         """A person's answer stands against what they knew. Another setting is news, and the same one read again is not."""
@@ -351,7 +355,7 @@ class Settings(Host):
         self.read()
         self.answer(GATE, "covered", evidence=[CHECKS])
         saved, = self.c.get("guardrail_answer", answers.key("p", GATE))["evidence"]
-        self.assertEqual((saved["caught"], saved["until"] - saved["at"]), ("nothing", host_settings.GOOD))
+        self.assertEqual((saved["caught"], saved["until"] - saved["at"], "value" in saved), ("nothing", host_settings.GOOD, False))
         old = answers._observe(dict(saved, kind="run"), {}, ({}, set()), set(), {}, set(), {})
         self.assertEqual((old["status"], old["grade"]), ("holds", "declared"))
         self.clock[0] += host_settings.GOOD
