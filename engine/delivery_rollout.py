@@ -1,6 +1,7 @@
 """An optional, release-bound canary gate. Only the controller can widen exposure."""
 
 from core import Error, digest, now, require, uid
+import faults
 
 CONTROL = "millwright.progressive"
 FINAL = ("passed", "failed", "unavailable", "superseded")
@@ -264,26 +265,27 @@ def watching(c):
 def schedule(c):
     """At most one step a tick. Do not let another holder's lease starve other projects."""
     for rid in watching(c):
-        r = c.need("release", rid)
-        if r["state"] not in ("canary", "paused") or not r["manifest"].get("rollout"):
-            continue
-        c.wake_by(r["flag"]["expires"])
-        if r.get("restoring") or not r["manifest"]["rollout"]["post_deploy"]:
-            continue
-        saved = c.get("post_deploy", r["id"], {})
-        if saved.get("state") in FINAL:
-            continue
-        if saved.get("expires", 0) > now():
-            c.wake_by(saved["expires"])
-            continue
-        try:
-            result = run(c, dict(release=r["id"]))
-            if result["state"] == "pending":
-                c.wake_by(now())
-        except Error as exc:
-            c.event("post_deploy.deferred", r["id"], dict(reason=exc.code))
-            continue
-        return
+        with faults.apart(c, "release", rid):
+            r = c.need("release", rid)
+            if r["state"] not in ("canary", "paused") or not r["manifest"].get("rollout"):
+                continue
+            c.wake_by(r["flag"]["expires"])
+            if r.get("restoring") or not r["manifest"]["rollout"]["post_deploy"]:
+                continue
+            saved = c.get("post_deploy", r["id"], {})
+            if saved.get("state") in FINAL:
+                continue
+            if saved.get("expires", 0) > now():
+                c.wake_by(saved["expires"])
+                continue
+            try:
+                result = run(c, dict(release=r["id"]))
+                if result["state"] == "pending":
+                    c.wake_by(now())
+            except Error as exc:
+                c.event("post_deploy.deferred", r["id"], dict(reason=exc.code))
+                continue
+            return
 
 
 def progress(r, reason, spec):

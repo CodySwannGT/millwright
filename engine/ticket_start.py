@@ -8,6 +8,7 @@ from collections import Counter
 from functools import cached_property
 
 from core import digest, now, require
+import faults
 from operations import TICKET_START as OPS
 from trackers import link
 
@@ -303,16 +304,19 @@ def fill(c):
     import ticket_investigation
 
     for t in c.all("ticket"):
-        if (t["state"] != "submitted" or t.get("attempt") or t.get("authorized") or t.get("hold")
-                or t["scope"] and t["acceptance"]):
+        if t["state"] != "submitted":
             continue
-        p = c.need("project", t["project"])
-        if (not p["policy"].get("review", {}).get("bindings") or not active(c, p["id"])
-                or reasons(c, p, t, admit=False) or held(c, t)):
-            continue
-        found = ticket_investigation.current(c, p, t)
-        if found["ready"] and found["gaps"] and set(found["gaps"]) <= set(found["proposal"]):
-            c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=found["proposal"]))
+        with faults.apart(c, "ticket", t["id"]):
+            if (t.get("attempt") or t.get("authorized") or t.get("hold")
+                    or t["scope"] and t["acceptance"]):
+                continue
+            p = c.need("project", t["project"])
+            if (not p["policy"].get("review", {}).get("bindings") or not active(c, p["id"])
+                    or reasons(c, p, t, admit=False) or held(c, t)):
+                continue
+            found = ticket_investigation.current(c, p, t)
+            if found["ready"] and found["gaps"] and set(found["gaps"]) <= set(found["proposal"]):
+                c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=found["proposal"]))
 
 
 def resume(c):
@@ -320,14 +324,17 @@ def resume(c):
     import work
 
     for t in c.all("ticket"):
-        if (t["state"] != "suspended" or t["cause"] != "ineligible" or t.get("authorized") or t.get("attempt")
-                or t.get("start", {}).get("text") != text(t) or t.get("review_target") or t.get("review_submission")
-                or c.get("pr", t.get("candidate") or "")):  # From there on, something may have landed.
+        if t["state"] != "suspended":
             continue
-        last = c.get("attempt", t.get("last_attempt") or "", {})
-        if (last.get("start") and last.get("reason") == "ineligible" and not last.get("launching")
-                and not work.blockers(c, t, False)):
-            work.transition(c, t, "ready", "the owner's setting counts again")
+        with faults.apart(c, "ticket", t["id"]):
+            if (t["cause"] != "ineligible" or t.get("authorized") or t.get("attempt")
+                    or t.get("start", {}).get("text") != text(t) or t.get("review_target") or t.get("review_submission")
+                    or c.get("pr", t.get("candidate") or "")):  # From there on, something may have landed.
+                continue
+            last = c.get("attempt", t.get("last_attempt") or "", {})
+            if (last.get("start") and last.get("reason") == "ineligible" and not last.get("launching")
+                    and not work.blockers(c, t, False)):
+                work.transition(c, t, "ready", "the owner's setting counts again")
 
 
 def stopped(c, rule):
