@@ -1,4 +1,5 @@
 """The factory's own tickets on the team's issue list, in any of the three trackers."""
+import json
 import sys
 import unittest
 from unittest.mock import patch
@@ -13,17 +14,17 @@ try:
 finally:
     sys.path.pop(0)
 
-OPEN = dict(TELL, open=True)
 FOUND = dict(title="Phone number is missing", problem="The contact page has no phone number.\nAsk @kim about `tel_link`.", where="site/about.html")
 
 
 class Own(shared.Case):
     KEY, begins = "1", "Todo"
+    OPEN = dict(TELL, open=dict(private_lists=["tracker"]))
 
     def setUp(self):
         super().setUp()
-        self.private, self.made, self.quiet = True, [], None
-        self.turn_on(tell=OPEN)
+        self.visible, self.made, self.quiet = "private", [], None
+        self.turn_on(tell=self.OPEN)
         self.new(self.KEY)
         self.work = self.of(self.KEY)
 
@@ -35,7 +36,7 @@ class Own(shared.Case):
         fresh = (path.endswith("/issues") and "title" in (body or {}) or path == "/rest/api/3/issue"
                  or "issueCreate" in str((body or {}).get("query")))
         if path == "/repos/team/project" and body is None:
-            return dict(private=self.private)
+            return dict(private=self.visible != "public", visibility=self.visible)
         if method == "PATCH":
             self.sent.append((path, body, method))
             self.issue(path.rpartition("/")[2], closed=body["state"] == "closed")
@@ -61,7 +62,8 @@ class Own(shared.Case):
                 "body": signals.plain(text) if self.provider == "jira" else text}, **({"who": "NONE", "login": "factory[bot]"} if self.provider == "github" else {}))
         if self.quiet:
             raise core.Error("unavailable")
-        return dict(data=dict(issueCreate=dict(success=True, issue=dict(id=name)))) if self.provider == "linear" else dict(id="9" + name, number=name, key=name)
+        return dict(data=dict(issueCreate=dict(success=True, issue=dict(id=name)))) if self.provider == "linear" else (
+            dict(id="9" + name, number=int(name)) if self.provider == "github" else dict(id="9" + name, key=name))
 
     def notice(self, **fields):
         before = {t["id"] for t in self.c.all("ticket")}
@@ -120,11 +122,18 @@ class Own(shared.Case):
         self.c.put("attempt", "last", dict(ticket=t["id"], state="completed", started=core.now(), ended=core.now() + 5, worker="local"))
         self.c.put("ticket", t["id"], dict(self.now(t), last_attempt="last"))
 
+    def no(self, **fields):
+        before = self.c.need("ticket_start", "shop2")
+        with self.assertRaises(core.Error) as e:
+            self.turn_on(**fields)
+        self.assertEqual(self.c.need("ticket_start", "shop2"), before)
+        return e.exception
+
     def test_one_ticket_is_one_issue(self):
         self.whole()
 
     def test_which_tickets_get_one(self):
-        rule = dict(tell=OPEN)
+        rule = dict(tell=self.OPEN)
         t = self.notice()
         self.assertTrue(ticket_issue.missing(t, rule))
         for change in (dict(source="outside"), dict(source="signal", episode="e"), dict(source="assurance")):
@@ -132,14 +141,14 @@ class Own(shared.Case):
         for change in (dict(source="local"), dict(external="tracker/1"), dict(parent="MW-1"), dict(role="foreman"), dict(experiment="e"),
                        dict(state="completed"), dict(state="cancelled"), dict(state="observing"), dict(state="superseded")):
             self.assertFalse(ticket_issue.missing(dict(t, **change), rule), change)
-        for tell in (TELL, dict(OPEN, open=False)):
+        for tell in (TELL, dict(self.OPEN, open=False)):
             self.turn_on(tell=tell)
             self.speak(later=400)
             self.assertEqual(self.made, [])
-        with self.assertRaises(core.Error) as e:
-            self.turn_on(tell=dict(open="yes"))
-        self.assertEqual(e.exception.code, "invalid_tell")
-        self.assertIn("own tickets", self.turn_on(tell=dict(open=True))["effect"])
+        for wrong in ("yes", 1, [], {}, dict(private_lists=[]), dict(private_lists=True), dict(private_lists="tracker"), dict(private_lists=[1]),
+                      dict(private_lists=["tracker", "tracker"]), dict(private_lists=["tracker"], all=True)):
+            self.assertEqual(self.no(tell=dict(open=wrong)).code, "invalid_tell", wrong)
+        self.assertIn("own tickets", self.turn_on(tell=dict(open=self.OPEN["open"]))["effect"])
 
     def test_it_goes_on_the_list_of_the_ticket_it_came_from(self):
         t, route = self.notice(), self.c.need("route", "tracker")
@@ -249,17 +258,26 @@ class Own(shared.Case):
         self.assertEqual((copy.get("own_issue"), ticket_start.origin(self.c, copy)), (None, "outside"))
         self.assertEqual(self.now(t)["external"], "tracker/" + key)
 
+    def test_a_copy_that_is_read_first_takes_nothing(self):
+        t = self.notice()
+        self.speak()
+        key, = self.made
+        self.issue("70", body=self.rows[key]["body"], who="customer")
+        self.rows = {k: self.rows[k] for k in ("70", *(k for k in self.rows if k != "70"))}
+        self.sync()
+        self.assertEqual((self.now(t)["external"], self.of("70").get("own_issue")), ("tracker/" + key, None))
+
     def test_a_mark_from_another_list_or_of_something_never_sent_connects_nothing(self):
         t = self.notice()
         self.speak()
         sent = self.c.all("ticket_issue")[0]
-        self.assertEqual(ticket_issue.found(self.c, dict(id="tracker"), "mw-" + sent["id"])[0]["id"], t["id"])
-        self.assertEqual(ticket_issue.found(self.c, dict(id="other"), "mw-" + sent["id"]), (None, None))
+        self.assertEqual(ticket_issue.found(self.c, dict(id="tracker"), *self.made, "mw-" + sent["id"])[0]["id"], t["id"])
+        self.assertEqual(ticket_issue.found(self.c, dict(id="other"), *self.made, "mw-" + sent["id"]), (None, None))
         self.c.put("effect", sent["id"], dict(self.c.need("effect", sent["id"]), state="retry"))
-        self.assertEqual(ticket_issue.found(self.c, dict(id="tracker"), "mw-" + sent["id"]), (None, None))
+        self.assertEqual(ticket_issue.found(self.c, dict(id="tracker"), *self.made, "mw-" + sent["id"]), (None, None))
 
     def test_a_person_can_say_not_now_and_stop_it(self):
-        self.turn_on(tell=OPEN, hold=["Later"])
+        self.turn_on(tell=self.OPEN, hold=["Later"])
         t = self.notice()
         key = self.open(t)
         self.issue(key, status="Later")
@@ -273,7 +291,7 @@ class Own(shared.Case):
         if self.provider == "github":
             return  # A new issue has no label there.
         self.begins = "Backlog"
-        self.turn_on(tell=OPEN, hold=["Backlog", "Later"])
+        self.turn_on(tell=self.OPEN, hold=["Backlog", "Later"])
         t = self.notice()
         waits = lambda: "on_hold" in work.blockers(self.c, self.now(t))
         key = self.open(t)
@@ -285,9 +303,9 @@ class Own(shared.Case):
         self.answers = [dict(fill=rest), dict(fill={}, ask=[ASK]), dict(fill=rest)]
         for _ in range(2):
             self.turn()
-        self.losing(OPEN["person"])
+        self.losing(self.OPEN["person"])
         self.speak(later=400)
-        self.assertEqual(self.status(key), OPEN["person"])
+        self.assertEqual(self.status(key), self.OPEN["person"])
         self.note(key, "As recommended")
         self.losing("Backlog")
         self.speak(later=400)
@@ -296,7 +314,7 @@ class Own(shared.Case):
         self.speak(later=4000)  # It waits longer after each answer that was lost.
         self.c.call("claim", dict(ticket=t["id"]))
         self.speak(later=200)
-        self.assertEqual(self.status(key), OPEN["working"])
+        self.assertEqual(self.status(key), self.OPEN["working"])
         # Now somebody moves it there, and the factory has not read the list in between.
         for status, held in (("Backlog", True), ("Todo", False), ("Backlog", True)):
             self.issue(key, status=status)
@@ -309,26 +327,26 @@ class Own(shared.Case):
         if self.provider == "github":
             return
         self.begins = "Backlog"
-        self.turn_on(tell=OPEN, hold=["Backlog"])
+        self.turn_on(tell=self.OPEN, hold=["Backlog"])
         t = self.notice()
         key = self.open(t)
         go = lambda ticket, name: ticket_voice._move(self.c, self.now(ticket), self.c.need("route", "tracker"), ticket_start.link(self.c, self.now(ticket))["external"].split("/")[1], name, ["backlog"])
         with patch.object(signals, "http", side_effect=self.reply):
-            self.assertTrue(go(t, OPEN["working"]))
-            self.assertEqual(self.status(key), OPEN["working"])
+            self.assertTrue(go(t, self.OPEN["working"]))
+            self.assertEqual(self.status(key), self.OPEN["working"])
             self.issue(key, status="Backlog")
-            self.assertFalse(go(t, OPEN["person"]))
+            self.assertFalse(go(t, self.OPEN["person"]))
             # Where the factory put a ticket of the team, a hold that the owner named later counts.
             self.issue(self.KEY, status="Backlog")
             ticket_voice._save(self.c, self.work, status="Backlog")
-            self.assertFalse(go(self.work, OPEN["person"]))
+            self.assertFalse(go(self.work, self.OPEN["person"]))
         self.assertEqual((self.status(key), self.status(self.KEY)), ("Backlog", "Backlog"))
 
     def test_triage_is_where_linear_puts_what_an_app_opens(self):
         if self.provider != "linear":
             return
         self.begins = "Triage"
-        self.turn_on(tell=OPEN, hold=["Triage"])
+        self.turn_on(tell=self.OPEN, hold=["Triage"])
         t = self.notice()
         key = self.open(t)
         self.assertNotIn("on_hold", work.blockers(self.c, self.now(t)))
@@ -338,7 +356,7 @@ class Own(shared.Case):
             self.assertEqual("on_hold" in work.blockers(self.c, self.now(t)), held)
 
     def test_a_hold_before_the_first_read_counts(self):
-        self.turn_on(tell=OPEN, hold=["Later"])
+        self.turn_on(tell=self.OPEN, hold=["Later"])
         t = self.notice()
         self.speak()
         self.issue(self.made[-1], status="Later")
@@ -359,12 +377,51 @@ class Own(shared.Case):
         self.assertEqual((self.made, self.c.need("ticket_voice", t["id"])["problem"]), ([], "tracker_read_only"))
 
 
-class Jira(Own):
+class Vouched(Own):
+    """Linear and Jira do not say who can read a list."""
+
+    def test_the_owner_says_who_can_read_a_list(self):
+        name, route = self.provider.title(), self.c.need("route", "tracker")
+        found = self.no(tell=dict(TELL, open=True))
+        self.assertEqual(found.code, "list_not_named")
+        self.assertIn('"open":{"private_lists":["tracker"]}', str(found))
+        self.assertEqual(self.no(tell=dict(open=dict(private_lists=["tracker", "other"]))).code, "unknown_list")
+        said = self.turn_on(tell=self.OPEN)["effect"]
+        for part in ("security holes", f"{name} does not say who can read a list", "With this yes you say", f"can read tracker ({route['target']})"):
+            self.assertIn(part, said)
+        self.assertNotIn("security holes", self.turn_on(tell=TELL)["effect"])
+        # It stays in the journal who said so and when.
+        self.turn_on(tell=self.OPEN)
+        actor, at, data = self.c.db.execute("select actor,at,data from events where kind='ticket_start' order by seq desc limit 1").fetchone()
+        self.assertEqual((actor, json.loads(data)["body"]["tell"]["open"]), ("owner", dict(private_lists=["tracker"])))
+        self.assertGreater(at, 0)
+
+    def test_a_list_that_came_later_is_not_covered(self):
+        self.c.put("route", "later", dict(self.c.need("route", "tracker"), target="LATER"))
+        p = self.c.need("project", "shop2")
+        self.c.put("project", p["id"], dict(p, tracker="later", trackers=["tracker"]))
+        t = self.notice()
+        with patch.object(ticket_issue.ticket_start, "link", return_value={}):  # Nothing ties it to the older list.
+            self.assertEqual(ticket_issue._list(self.c, t)["id"], "later")
+            with self.assertRaises(core.Error) as e:
+                ticket_issue.open_one(self.c, t)
+        self.assertEqual((e.exception.code, self.made, self.c.all("ticket_issue")), ("list_not_named", [], []))
+        shown = self.c.call("start.show", dict(project="shop2"))["warnings"]
+        self.assertEqual([w["routes"] for w in shown if w["code"] == "list_not_named"], [["later"]])
+        # A limit can still be changed without a word about the list.
+        plan = self.turn_on(limits=dict(day_tickets=3))
+        self.assertIn("list_not_named", [w["code"] for w in plan["warnings"]])
+        self.assertEqual(self.no(tell=self.OPEN).code, "list_not_named")
+        self.turn_on(tell=dict(TELL, open=dict(private_lists=["tracker", "later"])))
+        self.assertNotIn("list_not_named", [w["code"] for w in self.c.call("start.show", dict(project="shop2"))["warnings"]])
+
+
+class Jira(Vouched):
     provider_name, KEY = "jira", "SHOP-1"
 
 
 class GitHub(Own):
-    provider_name = "github"
+    provider_name, OPEN = "github", dict(TELL, open=True)
 
     def test_it_names_the_other_issue_and_is_closed_when_it_is_done(self):
         key, t = self.whole()
@@ -385,12 +442,15 @@ class GitHub(Own):
         self.speak(later=400)
         self.assertEqual(([method for _, _, method in self.sent if method == "PATCH"], self.status(key)), ([], ["Done"]))
 
-    def test_nothing_goes_on_a_public_list(self):
-        for answer in (False, None):
-            self.private = answer
+    def test_only_a_private_list_gets_one(self):
+        """GitHub says private of an internal one too, and a whole company can read that."""
+        for answer in ("public", "internal", None):
+            self.visible = answer
             t = self.notice(title=f"Hole {answer}")
             self.speak()
-            self.assertEqual((self.made, self.c.need("ticket_voice", t["id"])["problem"]), ([], "public_list"))
+            self.assertEqual((self.made, self.c.need("ticket_voice", t["id"])["problem"]), ([], "list_not_private"))
+        # GitHub says it itself, so nobody has to, and nobody can say otherwise.
+        self.assertEqual(self.no(tell=dict(open=dict(private_lists=["tracker"]))).code, "unknown_list")
 
 
 class App(shared.App):
@@ -425,7 +485,8 @@ class App(shared.App):
 
 def load_tests(*_):
     own = [n for n in vars(Own) if n.startswith("test_")]
-    return unittest.TestSuite([*map(Own, own), *map(Jira, own), *map(GitHub, [*own, *(n for n in vars(GitHub) if n.startswith("test_"))]),
+    both = [*own, *(n for n in vars(Vouched) if n.startswith("test_"))]
+    return unittest.TestSuite([*map(Vouched, both), *map(Jira, both), *map(GitHub, [*own, *(n for n in vars(GitHub) if n.startswith("test_"))]),
                                App("test_what_a_github_app_may_send_for_this")])
 
 

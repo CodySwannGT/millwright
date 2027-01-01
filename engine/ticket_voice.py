@@ -41,9 +41,10 @@ NOT_MOVED = re.compile(r"http_4(?!08|09|25|29)\d\d|unknown_status")
 
 
 def validate(c, project, rule, value):
-    require(isinstance(value, dict) and set(value) <= {*SWITCHES, *STATES} and value and all(type(value.get(k, False)) is bool for k in SWITCHES)
+    require(isinstance(value, dict) and set(value) <= {*SWITCHES, *STATES} and value and type(value.get("ask", False)) is bool
+            and ticket_issue.valid(value.get("open", False))
             and all(isinstance(value[k], str) and 0 < len(value[k].strip()) <= 100 for k in STATES if k in value),
-            "invalid_tell", "tell takes ask and open (true or false) and the names for working, person and done.")
+            "invalid_tell", "tell takes ask (true or false), open (true, false or private_lists) and the names for working, person and done.")
     value = {k: v if k in SWITCHES else v.strip() for k, v in value.items()}
     names = [value[k].casefold() for k in STATES if k in value]
     require(len(set(names)) == len(names) and not set(names) & {*rule["ready"], *rule["hold"]}, "status_conflict")
@@ -57,13 +58,21 @@ def validate(c, project, rule, value):
 
 
 def warnings(c, project, tell):
-    """Connections that may sign in as a person. Only a GitHub App is sure to have an account of its own."""
+    """Connections that may sign in as a person, and lists that nobody has vouched for.
+
+    Only a GitHub App is sure to have an account of its own.
+    """
     routes = sorted(r["id"] for r in c.all("route") if r["project"] == project and r["enabled"] and not r.get("github_app")
                     and {"sync", "issue"} <= set(r["actions"])) if tell and tell.get("ask") else []
-    return [dict(code="account_may_be_a_person", routes=routes, meaning=(
+    found = [dict(code="account_may_be_a_person", routes=routes, meaning=(
         "This connection signs in with a token. If the token belongs to a person, the factory's own comments are told "
         "apart only by their mark, and whatever else posts with that token can answer as that person. Use a GitHub App "
         "or an account that only the factory uses."))] if routes else []
+    if lists := ticket_issue.unnamed(c, project, tell):
+        found.append(dict(code="list_not_named", routes=lists, meaning=(
+            "Nobody has said who can read these lists, so the factory opens no issue there. Name them under private_lists "
+            "if only people who may know of a security hole can read them.")))
+    return found
 
 
 def placed(c, t, route, marks):

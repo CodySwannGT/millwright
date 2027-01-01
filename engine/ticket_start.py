@@ -402,6 +402,11 @@ def voice_warnings(c, project, rule):
     return ticket_voice.warnings(c, project, rule.get("tell"))
 
 
+def issues(c, tell):
+    import ticket_issue
+    return ticket_issue.effect(c, tell)
+
+
 def people(c, project):
     import ticket_people
     return ticket_people.count(c, project)
@@ -446,6 +451,8 @@ def configure(c, a):
     if tell and ("tell" in a or a["tickets"] != "ask"):
         import ticket_voice
         rule["tell"] = ticket_voice.validate(c, p["id"], rule, tell)
+        if "tell" in a:  # A list that was connected later must not keep the owner from changing a limit.
+            ticket_voice.ticket_issue.check(c, p["id"], rule["tell"])
     elif tell:
         rule["tell"] = tell
     require(a["tickets"] != "chosen" or rule["ready"], "ready_status_required")
@@ -481,7 +488,7 @@ def configure(c, a):
                     (" An agent fills in what a ticket leaves out." if rule.get("agent") else
                      " A ticket that leaves something out waits for somebody to add it.") +
                     (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else "") +
-                    (" It opens an issue for each of its own tickets, but never on a public list." if (rule.get("tell") or {}).get("open") else ""))
+                    issues(c, rule.get("tell")))
     require(a["approve"] == approval, "approval_changed")
     saved = c.put(KIND, p["id"], full, a["expected"])
     if not rule["hold"]:  # Nobody reads the status for this any more.

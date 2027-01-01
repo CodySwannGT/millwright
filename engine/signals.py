@@ -538,7 +538,7 @@ def sync(c, r, *, open_only=False):
             source = digest([r["project"], ext])
             old = c.get("source", source, {})
             require(old.get("revision", "") <= rev, "stale_source")
-            t, sent = (None, None) if old else ticket_issue.found(c, r, body)
+            t, sent = (None, None) if old else ticket_issue.found(c, r, key, body)
             edited = bool(t and (ticket_issue.edited(r, body, sent) or t["title"] != title))
             if t:
                 t = ticket_issue.connect(c, t, sent, ext)
@@ -808,6 +808,8 @@ def send(c, r, action, key, b, *, question=None):
         require(receipt or action == "actions", "ambiguous")
         if action == "pr" and r.get("github_app") and type(result.get("number")) is int:
             intent["number"] = result["number"]
+        if action == "issue":  # As the list will call it.
+            intent["issue"] = str(result.get("number") or result.get("key") or receipt)
         return c.put(
             "effect",
             eid,
