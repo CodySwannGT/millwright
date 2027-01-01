@@ -465,7 +465,7 @@ def configure(c, a):
                     f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash." +
                     (" An agent fills in what a ticket leaves out." if rule.get("agent") else
                      " A ticket that leaves something out waits for somebody to add it.") +
-                    (" The factory writes on the tickets." if rule.get("tell") else ""))
+                    (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else ""))
     require(a["approve"] == approval, "approval_changed")
     saved = c.put(KIND, p["id"], full, a["expected"])
     if not rule["hold"]:  # Nobody reads the status for this any more.
