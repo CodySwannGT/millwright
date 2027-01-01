@@ -171,7 +171,7 @@ class Enroll(unittest.TestCase):
         return tools, ["--add", tools, "--project", "web"], Factory(self.home)
 
     def test_a_repository_that_would_stop_every_ticket_leaves_nothing_behind(self):
-        tools, add, ctl = self.joined(**{"app.js": "let a = 1; \n"})
+        tools, add, ctl = self.joined(**{".env": "MODE=test\n"})
         before = ctl("record", kind="project", id="web")
         folder = self.home / "projects/web"
         here = lambda: sorted(p.name for p in folder.iterdir())
@@ -180,12 +180,12 @@ class Enroll(unittest.TestCase):
         # The controller sees the files only after the approval.
         self.assertEqual(self.command(*add, "--approve", plan["plan_sha256"], fail=True), "would_stop_every_ticket")
         self.assertEqual((self.told["count"], self.told["stops"]),
-                         (1, [dict(why="format", what="tools/app.js:1 trailing whitespace")]))
+                         (1, [dict(why="credentials", what="tools/.env:1 private material")]))
         self.assertIn("It cannot be added like this", self.told["effect"])
         self.assertEqual((ctl("record", kind="project", id="web"), here()), (before, kept))
         self.assertEqual([p.name for p in (self.home / "repos/web").iterdir()], ["web.git"])
-        (tools / "app.js").write_text("let a = 1;\n")
-        self.git(tools, "commit", "-qam", "clean")
+        self.git(tools, "rm", "-q", ".env")
+        self.git(tools, "commit", "-qm", "clean")
         self.assertEqual(self.command(*add, "--approve", self.command(*add)["plan_sha256"])["state"], "enrolled")
 
     def test_what_a_repository_needs_comes_with_it(self):

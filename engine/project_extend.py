@@ -116,8 +116,10 @@ def stumbles(c, p, then, name, seen):
         return [dict(why=e.code, what=e.message)]
     before = conflicts(p, heads)
     found = [dict(why="control_conflict", what=text) for text in conflicts(q, pins) if text not in before]
+    # Mistakes it comes with are old ones for every later ticket.
+    here = delivery_checks.scan(files, q["policy"])["findings"]
     found += [dict(why=f["rule"], what=f"{f['path']}:{f['line']} {f['observed']}")
-              for f in delivery_checks.scan(files, q["policy"])["findings"]]
+              for f in delivery_checks.stops(files, here, files, here, q["policy"])]
     if quality.plan(q)["packs"]:
         # What the quality rules find today stays allowed, as at the first look at a project, except for the protected ones.
         found += [dict(why=f["rule"], what=f"{f['path']}:{f['line']} {f['message']}")

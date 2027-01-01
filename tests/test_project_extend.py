@@ -240,12 +240,21 @@ class Adding(Case):
         self.refused("git_failed", "branch main")
 
     def test_a_finding_in_its_files_stops_every_ticket_too(self):
-        self.stops(self.other(**{".env": "MODE=test\n", "a/app.js": "let a = 1; \nlet b = 2;\n", "b.py": "def b(:\n"}),
-                   ("credentials", "other/.env:1 private material"), ("format", "other/a/app.js:1 trailing whitespace"),
-                   ("syntax", "other/b.py:1 invalid syntax (b.py, line 1)"))
+        lock = '{"packages": {"node_modules/a": {"version": "1"}}}'
+        self.policy(advisories=["a@1"], max_file_bytes=99)
+        self.stops(self.other(**{".env": "MODE=test\n", "package-lock.json": lock, "big": "x" * 100}),
+                   ("credentials", "other/.env:1 private material"), ("size", "other/big:1 100"), ("dependency", "other/package-lock.json:1 a@1"))
         with mock.patch.object(project_extend, "SHOWN", 2):
             shown = self.extend(name="other", path=str(self.root / "other"))
         self.assertEqual((len(shown["stops"]), shown["count"]), (2, 3))
+
+    def test_old_mistakes_come_along_and_stop_nobody(self):
+        asked = self.other(**{"a/app.js": "let a = 1; \nlet b = 2;\n", "b.py": "def b(:\n"})
+        self.extend(approve=self.extend(**asked)["approve"], **asked)
+        self.done("T1", web="page")
+        t = self.c.need("ticket", "T1")
+        self.assertEqual([(f["path"], f["rule"]) for f in self.c.need("proof", t["candidate"])["inherited"]],
+                         [("other/a/app.js", "format"), ("other/b.py", "syntax")])
 
     def test_a_check_it_needs_can_come_with_it(self):
         self.policy(strict_controls=True)

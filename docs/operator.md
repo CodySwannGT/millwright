@@ -261,8 +261,10 @@ What happens:
 |---|---|
 | `credentials` | Take the private file out of the repository, or name it under [`omit_private`](delivery.md#qualify-an-enrolled-project) |
 | `control_conflict` | Name the hook or workflow under `known_hooks` or `known_controls`. An app or a page needs a verifier for its version and history, or an entry under `non_client_entries` when nobody opens it |
-| `format`, `syntax`, `conflict` and others | Correct the line in the repository |
-| `source_budget`, `unsupported_file` | It is too large for the project's [limits](delivery.md#qualify-an-enrolled-project), or holds links or submodules |
+| `size`, `source_budget`, `unsupported_file` | It is too large for the project's [limits](delivery.md#qualify-an-enrolled-project), or holds links or submodules |
+| `dependency`, `license`, `architecture` and others that your policy names | Correct it in the repository, or change the policy |
+
+Old mistakes in the source, for instance a script nobody can read any more, [do not stop a ticket](delivery.md#what-was-wrong-before-the-ticket). So they come along.
 
 What belongs in the policy can come in the same step, because it may make no sense before the repository is there. Give the whole policy that counts from then on:
 
