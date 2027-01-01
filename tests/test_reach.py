@@ -423,6 +423,15 @@ class Out(Sending):
         self.resting("writer", "second")
         self.assertEqual((place()[0], place()[1]["id"]), (["agent_limit"], "far"))
 
+    def test_only_an_agent_that_is_signed_in_over_there_is_chosen(self):
+        p = self.c.need("profile", "writer")
+        self.c.put("profile", "second", {k: v for k, v in dict(p, id="second", provider="codex").items() if k != "rev"})
+        self.ticket(profiles=["second", "writer"])
+        self.resting("writer", "second")
+        self.assertEqual(self.c.call("explain", dict(ticket="one-1", preview=True))["route"]["profile"], "writer")
+        done = self.run_it()
+        self.assertEqual((done["state"], self.c.need("attempt", done["last_attempt"])["route"]["profile"]), ("completed", "writer"))
+
     def test_a_lost_login_here_says_nothing_about_the_one_over_there(self):
         self.ticket()
         self.ticket(n=2)
