@@ -232,6 +232,16 @@ pub fn check_mut(
     );
 }
 
+/// The vectors were recorded under umask 022 (their generators set it): files and folders that a
+/// case creates take their modes from it in both engines, as in Python, so a login umask such as
+/// 002 must not change the expected modes.
+pub fn recorded_umask() {
+    // SAFETY: umask only sets the process file-creation mask; every test here sets the same value.
+    unsafe {
+        libc::umask(0o022);
+    }
+}
+
 /// The vectors were recorded on macOS, where a new symbolic link takes its permission bits from the
 /// umask (0o755 here). Linux gives every link 0o777 and cannot change it, and Python there reports
 /// 0o777 too. So on Linux the expected bits of each link are 0o777. Inventory rows carry the whole

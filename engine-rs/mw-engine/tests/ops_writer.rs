@@ -239,6 +239,7 @@ fn run(root: &Path, fname: &str, a: &Value) -> (Value, Value) {
 
 #[test]
 fn scenarios_match_python() {
+    common::recorded_umask();
     let v = common::vectors("ops_writer");
     let mut failures = Vec::new();
     for case in v["cases"].as_array().unwrap() {

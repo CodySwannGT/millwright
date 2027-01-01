@@ -207,6 +207,37 @@ fn clock_masked(text: &str) -> String {
     out
 }
 
+/// Response fields that carry a clock reading or a measured duration. A response may differ from
+/// Python's only in these and in random IDs, so a slow or loaded machine cannot fail the comparison
+/// and no other difference hides behind them.
+const CLOCK: &[&str] = &["cpu_seconds", "detail_since", "since", "until", "updated"];
+
+/// Where `p` and `r` differ in something other than a `CLOCK` number or a random ID: the path
+/// of the first such place.
+fn unexplained(p: &Value, r: &Value, key: &str, path: &str) -> Option<String> {
+    let id = |s: &str| (s.len() == 32 || s.len() == 64) && s.bytes().all(|c| c.is_ascii_hexdigit());
+    match (p, r) {
+        _ if p == r => None,
+        (Value::Number(_), Value::Number(_)) if CLOCK.contains(&key) => None,
+        (Value::String(a), Value::String(b)) if id(a) && id(b) => None,
+        (Value::Object(a), Value::Object(b)) if a.len() == b.len() => {
+            a.iter().find_map(|(k, v)| {
+                let at = format!("{path}.{k}");
+                match b.get(k) {
+                    Some(w) => unexplained(v, w, k, &at),
+                    None => Some(at),
+                }
+            })
+        }
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() => a
+            .iter()
+            .zip(b)
+            .enumerate()
+            .find_map(|(i, (v, w))| unexplained(v, w, key, &format!("{path}[{i}]"))),
+        _ => Some(format!("{path} (key {key:?})")),
+    }
+}
+
 /// Every path under `home` with its permission bits (the fallback record lives beside the home,
 /// never in it). Python's controller runs under umask 077; in-process requests get the same.
 fn modes(home: &Path) -> Vec<(String, u32)> {
@@ -281,7 +312,7 @@ struct Tally {
     exact: usize,
     /// Identical but for the CPU seconds a metrics scan measured.
     cpu: usize,
-    /// Identical once clock readings and random IDs are masked.
+    /// Identical but for the fields named in `CLOCK` and random IDs.
     masked: usize,
     /// Files and folders the requests created in the home, with the same private modes.
     created: usize,
@@ -327,16 +358,12 @@ fn compare(fixture: &str, seed: Option<&str>) -> Tally {
         } else if cpu_masked(&p) == cpu_masked(&r) {
             tally.cpu += 1;
         } else {
-            assert_eq!(masked(&p), masked(&r), "{fixture}:{n}: responses differ");
-            if std::env::var_os("MW_SWITCH_VERBOSE").is_some() || tally.masked == 0 {
-                // Show where the first clock-only difference is, for the log.
-                let at = p.bytes().zip(r.bytes()).take_while(|(a, b)| a == b).count();
-                let from = p.floor_char_boundary(at.saturating_sub(40));
-                let to = p.ceil_char_boundary((at + 20).min(p.len()));
-                eprintln!(
-                    "{fixture}:{n}: first masked difference near {:?}",
-                    &p[from..to]
-                );
+            let (pv, rv): (Value, Value) = (
+                serde_json::from_str(&p).unwrap_or_else(|_| panic!("{fixture}:{n}: {p}")),
+                serde_json::from_str(&r).unwrap_or_else(|_| panic!("{fixture}:{n}: {r}")),
+            );
+            if let Some(at) = unexplained(&pv, &rv, "", "") {
+                panic!("{fixture}:{n}: responses differ at {at}\npython {p}\nrust   {r}");
             }
             tally.masked += 1;
         }
@@ -393,8 +420,6 @@ fn served_in_process_like_python() {
     eprintln!("total: {total:?}");
     let compared = total.exact + total.cpu + total.masked;
     assert!(compared >= 150, "{total:?}");
-    // Almost every response carries no clock reading or new ID and must match byte for byte.
-    assert!(total.masked * 20 <= compared, "{total:?}");
     // Rust served the bulk; the fixtures' ops are all ported.
     assert!(total.fell_back * 10 <= compared, "{total:?}");
 }
