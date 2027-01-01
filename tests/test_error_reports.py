@@ -199,6 +199,15 @@ class Alone(Reports):
             self.assertEqual(self.waits(back)[:2], ["authorization", "start_chain"] if depth == 4 else [])
         self.assertEqual(len(self.tickets()), 5)
 
+    def test_the_day_counts_from_the_end_of_the_fix(self):
+        first = self.report()
+        self.assertEqual(self.waits(first), [])
+        fixed = self.finish(first)
+        self.offset += 86400
+        # Somebody adds a note to the finished ticket. The fix is as old as before.
+        self.assertGreater(self.c.put("ticket", fixed["id"], dict(fixed, note="seen"))["updated"], fixed["updated"])
+        self.assertNotEqual(self.report()["ticket"], fixed["id"])
+
     def test_what_gets_no_other_ticket(self):
         for n, (fields, change) in enumerate((
                 (dict(release="v1"), {}),                       # The old version goes on reporting. The next one has an alert of its own.

@@ -310,11 +310,12 @@ GUARDRAILS = {
     "guardrail.watch": "Let an approved agent examine the project by itself, within limits "
                        "{project,profile,revision,until,limit,seconds,expected?} or {project,stop:true}",
     "guardrail.assess": "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,"
-                        "ask_client?,ask?,replaces?,respondent_kind?,expected?}",
+                        "objectives?,ask_client?,ask?,replaces?,respondent_kind?,expected?}",
     "guardrail.correct": "Record what a person said about an answer. A later look cannot replace it "
                          "{project,question,state,said,look_for?:[name],shared?,until?,expected?}",
-    "guardrail.choose": "Record the client's pick or none. Opens unapproved work only. A pick that lets a pipeline "
-                        "check wait needs a chosen level that allows it "
+    "guardrail.choose": "Record the client's pick or none. A measure with a baseline becomes an objective. Anything else "
+                        "opens unapproved work only. A pick that lets a pipeline check wait needs a chosen level that "
+                        "allows it "
                         "{project,question,option,expected,why?,respondent_kind?}",
 }
 

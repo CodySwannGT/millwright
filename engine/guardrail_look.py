@@ -19,6 +19,8 @@ from core import Error, now, require, uid
 import check_history
 import delivery_checks
 import guardrail_answers as answers
+import guardrail_corrections as corrections
+import guardrail_outcome as outcome
 from guardrail_questions import EFFECTS, MOMENTS, RESULTS
 import host_settings
 import recommended_level
@@ -96,7 +98,8 @@ question:
        "ask_client": "Has anyone restored a backup, and when?"}]}
 
 - `importance` is `high`, `medium` or `low` for this project, judged by what goes wrong without it.
-- `why` has at most 600 characters and holds no names of people, credentials or private details.
+- `why` and the `tradeoffs` of an option have at most 600 characters, and a `title` has at most 120. They hold no names
+  of people, credentials or private details.
 - `evidence` is required for `covered` and `partial` and welcome on any other row. Give at most eight items, each the
   line that does the work, not a heading or a brace. `path` starts inside the repository.
   When `checks` lists a check that does the work, cite `{"kind": "check", "id": "..."}`.
@@ -143,10 +146,44 @@ question:
   the time.", "spending": "none", "effect": "same"}`. `spending` is `none`, `required` or `unknown`. `effect` is one of
   @EFFECTS@. Name real checks and say what the owner gives up. `level` in `questions.json` is what the owner chose.
   With `regulated`, or with nothing chosen, start with options that are `same`. They often help most.
+- `running.outcome` can carry more. See the last part.
 - `ask_client` can go on any row. Use it only for what a person must tell us, in plain words, and ask little.
 - To add a need this project has that no question covers, use `"question": "AREA.short-name"` with
   `"ask": "One plain question?"`. Add `"replaces": "EXISTING.ID"` when it should take the place of a question in
   the same area. Only a question that came with `examples` can be replaced.
+
+## Would we know if a change made things better?
+
+`running.outcome` is about the people who use the product, not about whether it runs. Work out what the product is for.
+Then look for what is measured already: events the code sends, reports, queries, dashboards, support requests, surveys.
+
+- `covered`: a number says how people are doing, there is an earlier value to compare it with, and somebody or
+  something looks at it after changes.
+- `partial`: a number is only collected. There is nothing to compare it with, or nobody looks.
+- `not_needed`: nobody would act on it, for example with a tool that three colleagues use.
+
+Say in `why` what is measured, where and since when, as far as you can see it. `objectives` in `questions.json` lists what
+the factory measures for this project. Put the `id` of each one that says how people are doing into
+`"objectives": ["..."]` on this row. Leave out those about the code or its checks.
+
+With `partial` and `missing`, propose one to three measures in `options`. A person only says which of them matters, so do
+the rest yourself:
+
+    "options": [{"id": "finished-bookings", "title": "More people finish the booking they started",
+      "tradeoffs": "Fits what the product is for. The events exist since May. The factory may not read them yet.",
+      "spending": "none",
+      "measure": {"metric": "booked", "denominator": "started", "cohort": "web", "source": "events table, src/track.py",
+        "window": 86400, "min_sample": 200, "baseline": 0.31, "direction": "maximize",
+        "guardrails": {"cancelled": 20}, "privacy": "Counts only, no names", "stop": "More cancellations than allowed"}}]
+
+- `metric` of `denominator` is the number: of those who started, how many booked within `window` seconds. `min_sample` is
+  how many people it takes before the number says anything. `direction` is `maximize` or `minimize`. `metric`,
+  `denominator`, `cohort` and the names in `guardrails` are short names with letters, digits, `.`, `_` and `-`.
+- `guardrails` is the counterweight: what must not get worse meanwhile, and how many cases are still fine. One number
+  alone can always be made to look good. More bookings are no success when more of them are cancelled.
+- `baseline` is today's value, and only when you have read it somewhere. Otherwise leave it out. Never estimate it.
+- Prefer what is measured already. Say in `tradeoffs` when something has to be added to the product or when somebody has
+  to allow reading the numbers. Your proposal permits neither.
 """
 for mark, known in (("@MOMENTS@", MOMENTS), ("@HANDLES@", recommended_level.HANDLES), ("@EFFECTS@", EFFECTS)):
     GUIDE = GUIDE.replace(mark, ", ".join(f"`{name}` ({text})" for name, text in known.items()))
@@ -256,7 +293,9 @@ def look(c, p, a, state, view, alone=False):
             answered=[q["id"] for q in every if q not in asked], checks=sorted(answers._registered(p)),
             # An agent that cannot see a file must not report it as absent.
             left_out=left_out, unread_repositories=unread,
-            host=host_settings.shown(settings))
+            host=host_settings.shown(settings),
+            **({"objectives": outcome.shown(c, p)} if any(
+                outcome.QUESTION in (q["id"], q.get("replaces")) for q in asked) else {}))
         intake._place(root, "questions.json",
                       (json.dumps(questions, indent=1, ensure_ascii=False) + "\n").encode(errors="replace"))
         history, result = check_history.folder(c, p)
@@ -315,11 +354,14 @@ def _kept(item, known):
     return found and dict(found, **({"runs": item["runs"]} if "runs" in item else {}))
 
 
-def _row(row, current, alone, known):
+def _about(name, replaces, record):
+    """Whether this asks how the people who use the project are doing. Only then a report may propose what to measure."""
+    return (replaces or corrections.subject(name, record)) == outcome.QUESTION
+
+
+def _row(row, current, alone, known, more=()):
     """Keep what the report may decide. Whoever wrote it cannot choose the project, the version or who said so."""
-    given = {k: row[k] for k in FIELDS if row.get(k) is not None}
-    if row.get("question") in RESULTS and row.get("options"):
-        given["options"] = row["options"]
+    given = {k: row[k] for k in (*FIELDS, *more) if row.get(k) is not None}
     for name, limit in PROSE.items():
         if isinstance(given.get(name), str):
             given[name] = " ".join(given[name].split())
@@ -415,7 +457,9 @@ def record(c, p, a, context, alone=False):
                 at, known = there.get("rev", 0), [*known, *there.get("evidence", [])]
                 require(at == done.get(other, held["expected"].get(other, at)), "stale_revision",
                         "The question it replaces was answered since the look began.")
-            given = _row(row, current, alone, [*known, *filter(None, [held.get("history")])])
+            more = ("options", "objectives") if _about(name, other, answers.stored(c, p, name)) else (
+                "options",) if name in RESULTS else ()
+            given = _row(row, current, alone, [*known, *filter(None, [held.get("history")])], more)
             saved = answers.assess(c, p, dict(given, project=p["id"], respondent_kind="agent",
                                               expected=held["expected"].get(name, 0)), context, saw, held["pins"])
             recorded.append(dict(question=name, state=saved["state"]))
