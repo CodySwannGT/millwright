@@ -32,15 +32,18 @@ class Names(unittest.TestCase):
                 ("https://example.invalid/clinic/app/pull/12#note", ["pull/12"]), ("https://example.invalid/clinic/app/-/merge_requests/34.", ["merge_requests/34"]),
                 ("https://example.invalid/clinic/issue/APP-7/charge-late https://example.invalid/browse/APP-8", ["APP-7", "APP-8"]),
                 ("Plan for Q3-2026 and H1-2027, FY26-1, COVID-19", []), ("src/issues/list.py and a/pulls/all", []),
+                ("(clinic/app#8), .clinic/app#9 and a/b/c/d/e/f/g#10 or clinic#11", ["clinic/app#8", "clinic/app#9"]), ("#3 then APP-4 then a/b!5", ["#3", "APP-4", "a/b!5"]),
+                ("See " + "gl" + "pat-" + "a1B2" * 5 + "/app#12", ["#12"]), ("Start #1 " + "x " * 9000 + "#2 " + "y " * 800 + "Closes #3", ["#1", "#2", "#3"]), ("Start " + "x " * 2500 + "#2 " + "y " * 2500, []),
                 ("Read UTF-8, SHA-256 and ISO-8601", []), ("Set &#123; and a colour #ff0000", []), ("Use PORT-1.2 and v1#3", []), ("No #0", [])):
             self.assertEqual(intake_past.numbers(text), found, text)
         self.assertEqual(len(intake_past.numbers(" ".join(f"#{n}" for n in range(1, 50)))), 10)
 
     def test_long_messages_take_no_time(self):
-        for text in ("A" * 200000, "a/" * 100000, "#" * 200000, "A-" * 100000, "a/a-" * 50000, "/issues/" * 25000, "PR " * 70000, "a.b/" * 50000):
+        for text in ("A" * 200000, "a/" * 100000, "#" * 200000, "A-" * 100000, "a/a-" * 50000, "/issues/" * 25000, "PR " * 70000, "a.b/" * 50000, "-/" * 100000, "a-b/c.d/" * 25000 + "#1", "a/b#1" * 40000):
             began = time.monotonic()
-            intake_past.numbers(text)
-            self.assertLess(time.monotonic() - began, 2, text[:4])
+            with patch.object(intake_past, "START", len(text)):  # Also without the limit for long messages.
+                intake_past.numbers(text)
+            self.assertLess(time.monotonic() - began, 1, text[:4])
 
 
 class Case(shared.Case):
@@ -270,7 +273,8 @@ class Past(Case):
         self.assertEqual([rows[k].count("After a yes, ") for k in ("logs", "fee", "runner")], [1, 0, 1])
         self.reply("logs", "Yes, read only"), self.reply("fee", "Yes, always")
         r, _ = self.repaired("s2")
-        self.finish(r, questions=[self.ask("logs", "medium", kind="fact", reopen="Is this still so?"), self.ask("fee", "medium", kind="access", reopen="Is this still so?")])
+        view = self.finish(r, questions=[self.ask("logs", "medium", kind="fact", reopen="Is this still so?"), self.ask("fee", "medium", kind="access", reopen="Is this still so?")])
+        self.assertEqual(view["set_aside"], [dict(id=k, why="needs_its_own_id") for k in ("logs", "fee")])
         self.assertEqual([self.c.need("intake_question", intake._key("p", k)).get("kind") for k in ("logs", "fee")], ["access", None])
         self.assertEqual([f["key"] for kind, f in known.facts(self.c, "p") if kind == "intake_question"], ["fee"])
 
@@ -317,6 +321,32 @@ class OtherWork(Case):
                             (self.job("key", did="password: " + shared.FAKE), "credential_text")):
             with self.code(code):
                 self.choose(wrong)
+
+    def test_what_nobody_could_answer_may_be_asked_for_as_access(self):
+        self.tasks(0, 1, 2, 3)
+        r, _ = self.repaired()
+        self.finish(r, questions=[self.ask("logs", "medium")])
+        self.reply("logs", "Nobody knows")
+        r, _ = self.repaired("s2")
+        view = self.finish(r, questions=[self.ask("logs", "medium", kind="access", reopen="The logs would say it")])
+        self.assertEqual((view["set_aside"], [q.get("kind") for q in view["questions"]["list"]]), ([], ["access"]))
+        self.reply("logs", "Yes, read only")
+        self.assertIn("arrange", self.steps())
+        self.assertEqual([f["key"] for kind, f in known.facts(self.c, "p") if kind == "intake_question"], [])
+
+    def test_a_merge_is_tried_before_work_from_inside_it(self):
+        git(self.src, "checkout", "-qb", "side")
+        self.finished("Step one (#1)", s1="1")
+        self.finished("Step two (#2)", s2="1")
+        git(self.src, "checkout", "-q", "main")
+        git(self.src, "merge", "-q", "--no-ff", "-m", "Bring in the steps (#3)", "side")
+        self.refresh()
+        self.done.append(git(self.src, "rev-parse", "HEAD"))
+        self.choose(self.job(at=6))
+        self.tasks(8)
+        r = self.begin("s1")
+        self.assertEqual(self.assigned(r), ["t8", "invoices"])
+        self.assertNotIn("project/s1", self.files(r))
 
     def test_a_finished_change_is_tried_before_work_that_starts_from_it(self):
         self.choose(self.job(at=5))

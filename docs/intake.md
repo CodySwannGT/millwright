@@ -49,7 +49,7 @@ millwright intake.begin '{"project":"portal","session":"round-1","output":"/priv
 millwright intake.attempt '{"round":"ROUND","expected":1,"report":"/private/work/1/report.json"}'
 ```
 
-Use the round's `id` as `round` and its latest `rev` as `expected`. While `tasks_left` is above zero, call `intake.begin` again with the same session and a new `output`, and give that session the new folder. Tasks come one at a time, oldest first, because a later version of the project already contains the earlier answer. The same call replaces a lost folder. If the session dies, close the round with `intake.finish` and `abandoned`. Its tasks stay available if nothing was reported. If work was reported and never graded, the count of clean rounds starts again.
+Use the round's `id` as `round` and its latest `rev` as `expected`. While `tasks_left` is above zero, call `intake.begin` again with the same session and a new `output`, and give that session the new folder. Tasks come one at a time, oldest first, because a later version of the project already contains the earlier answer. Work that left no change comes last. The same call replaces a lost folder. If the session dies, close the round with `intake.finish` and `abandoned`. Its tasks stay available if nothing was reported. If work was reported and never graded, the count of clean rounds starts again.
 
 **Compare.** Give the grader's folder to a session that has not taken a round here. It shows each attempt beside the finished work. A different solution is fine. A wrong guess is something untrue about the product or project that the work relied on.
 
@@ -67,7 +67,7 @@ A question can ask for more than a fact. Its `kind` says so:
 - `access`: the session could not read or try something. It names the work that failed and the least access that would do.
 - `tool`: the work needs something that nobody has set up.
 
-A person answers these on the same sheet, which says what a yes leads to. Then `next` says `arrange`: read the answers and set up what they allowed and nothing more, before the next round. Once `state` is `ready`, this waits until another round is due. An answer grants nothing by itself, and it stays what the person was asked for: asking again cannot turn it from a fact into a permission.
+A person answers these on the same sheet, which says what a yes leads to. Then `next` says `arrange`: read the answers and set up what they allowed and nothing more, before the next round. Once `state` is `ready`, this waits until another round is due. An answer grants nothing by itself, and it stays what the person was asked for: asking again cannot turn it from a fact into a permission. A question that now asks for something else needs its own `id`, and `set_aside` says so with `needs_its_own_id`.
 
 Reports are read as they are. Extra fields are dropped and listed in `ignored`. Questions the session may not ask or close are listed in `set_aside` with the reason, and the rest of the report is kept.
 

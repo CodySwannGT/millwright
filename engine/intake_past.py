@@ -10,9 +10,11 @@ import credential_text
 import trackers
 
 COMMITS, CHANGES, OF_ONE = 3000, 200, 20
-_NUMBER = re.compile(
-    r"(?<![\w&/#])(?:(?:[\w.-]{1,80}(?:/[\w.-]{1,80}){1,5})?[#!][1-9]\d{0,6}"
-    r"|(?:PR|MR|[Pp]ull [Rr]equest|[Mm]erge [Rr]equest) [1-9]\d{0,6}|(?P<team>[A-Z][A-Z0-9]{1,9})-[1-9]\d{0,6})\b(?!\.\d)"
+START, END = 4000, 2000  # So much of a message is read. Most names stand in its first line or at its end.
+_NUMBER = re.compile(r"[#!][1-9]\d{0,6}\b(?!\.\d)")
+_PATH = re.compile(r"[\w.-]+(?:/[\w.-]+){1,5}")  # In front of a number: another repository.
+_NAMED = re.compile(
+    r"(?<![\w&/#])(?:(?:PR|MR|[Pp]ull [Rr]equest|[Mm]erge [Rr]equest) [1-9]\d{0,6}|(?P<team>[A-Z][A-Z0-9]{1,9})-[1-9]\d{0,6})\b(?!\.\d)"
     # In a link, the word before the number says what it is.
     r"|(?<=/)(?:pull|pulls|pull-requests|pullrequest|merge_requests|issues|issue|work_items|browse)/"
     r"(?:[1-9]\d{0,6}|(?P<linked>[A-Z][A-Z0-9]{1,9}-[1-9]\d{0,6}))\b")
@@ -22,8 +24,18 @@ _NO_TEAM = re.compile("AES|COVID|CVE|CWE|EC|ES|FY[0-9]*|GPT|H[12]|HTTP|IEC|IEEE|
 
 def numbers(message):
     """Tickets and pull requests that a commit message names, in the common ways. A hint, not a link."""
-    return list(dict.fromkeys(m["linked"] or m[0] for m in _NUMBER.finditer(message)
-                              if not _NO_TEAM.fullmatch(m["team"] or "")))[:10]
+    if len(message) > START + END:
+        message = message[:START] + "\n" + message[-END:]
+    found = [(m.start(), m["linked"] or m[0]) for m in _NAMED.finditer(message) if not _NO_TEAM.fullmatch(m["team"] or "")]
+    for m in _NUMBER.finditer(message):
+        # Going back from the sign reads no letter twice. A search for the path from its start would, for every letter.
+        start = m.start()
+        while start and (message[start - 1].isalnum() or message[start - 1] in "_./-"):
+            start -= 1
+        path = message[start:m.start()].lstrip(".-")
+        if message[start - 1:start] not in ("&", "#") and (not path or _PATH.fullmatch(path)):
+            found.append((start, m[0] if _leaks(path) else path + m[0]))
+    return list(dict.fromkeys(name for _, name in sorted(found)))[:10]
 
 
 def address(path):

@@ -784,8 +784,8 @@ def _fresh_work(p, rows, tasks):
 
 
 def _oldest_first(p, tasks):
-    """A commit always has more history behind it than anything it contains. Work without a change starts after its commit."""
-    return sorted(tasks, key=lambda t: (int(_git(p["mirrors"][t["repo"]], "rev-list", "--count", t["done"])), "did" in t))
+    """A commit always has more history behind it than anything it contains. Work that left no change shows in no folder, so it waits."""
+    return sorted(tasks, key=lambda t: ("did" in t, int(_git(p["mirrors"][t["repo"]], "rev-list", "--count", t["done"]))))
 
 
 def begin(c, p, a):
@@ -910,6 +910,10 @@ def _ask(c, p, r, row):
     replied = prior and prior.get("answer")
     if replied and prior["state"] != "open" and "reopen" not in row:
         return "already_answered"
+    asks_for = prior.get("kind", "fact") if prior else "fact"
+    if prior and told(dict(prior, state="open")) and row.get("kind", asks_for) != asks_for:
+        # What somebody answered stays what it was asked for. Otherwise a yes could come to mean something else.
+        return "needs_its_own_id"
     # Once a person has replied, asking again is allowed and only a person can make it hold things up.
     importance = "medium" if replied and row["importance"] == "high" else row["importance"]
     if prior and prior["state"] == "open" and prior["importance"] == "high":
@@ -923,9 +927,7 @@ def _ask(c, p, r, row):
                 asked=prior["asked"] if prior else now(), ask=_prose(row["ask"], 600),
                 matters=_prose(row["matters"], 600))
     require(data["ask"].rstrip().endswith("?"), "invalid_question")
-    # What somebody answered stays what it was asked for. Otherwise a yes could come to mean something else.
-    kind = not replied and row.get("kind") or prior and prior.get("kind") or "fact"
-    if kind != "fact":
+    if (kind := row.get("kind", asks_for)) != "fact":
         data["kind"] = kind
     for field in ("guess", "looked", "reopen"):
         if field in row:
