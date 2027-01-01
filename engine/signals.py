@@ -12,6 +12,7 @@ import delivery_checks
 import ops
 import ticket_investigation
 import ticket_start
+import ticket_voice
 from core import Error, canonical, digest, now, require, safe
 from operations import SIGNALS as OPS
 
@@ -160,7 +161,7 @@ def http(c, r, path, body=None, key=None, method=None):
     if r.get("auth") == "public":
         require(r["provider"] == "github" and r["origin"] == "https://api.github.com"
                 and body is None and method in (None, "GET")
-                and re.fullmatch("/repos/" + re.escape(r["target"]) + r"/issues(\?.*|/\d+(/comments\?per_page=100)?)", path),
+                and re.fullmatch("/repos/" + re.escape(r["target"]) + r"/issues(\?.*|/\d+(/comments\?per_page=100(&page=\d+)?)?)", path),
                 "public_read_only")
         headers["Accept"] = "application/vnd.github+json"
     else:
@@ -314,26 +315,74 @@ def tracked(c, r, *, facts=False):
     raise Error("page_budget")
 
 
+def plain(node):
+    """The words of a Jira document, one line for each paragraph or list item."""
+    if isinstance(node, dict):
+        inner = "".join(plain(child) for child in node.get("content") or [])
+        attrs = node.get("attrs") or {}
+        if node.get("type") == "blockquote":
+            return "".join("> " + line + "\n" for line in inner.splitlines())
+        own = node.get("text") or ("\n" if node.get("type") == "hardBreak" else "") or str(attrs.get("text") or attrs.get("url") or "")
+        return own + inner + ("\n" if node.get("type") in ("paragraph", "heading", "codeBlock", "tableRow") else "")
+    return node if isinstance(node, str) else ""
+
+
 def read_ticket(c, r, key):
-    """One issue as people wrote it, with its latest comments. For the moment only: nothing here is stored."""
+    """One issue as people wrote it, with every comment. For the moment only: nothing here is stored.
+
+    A comment is from the team only when the tracker says so. A name proves nothing, and what is unclear is outside.
+    """
     require("sync" in r["actions"] and r["enabled"], "denied")
     if r["provider"] == "github":
         require(re.fullmatch("[0-9]{1,12}", key), "invalid_ticket")
         base = f"/repos/{r['target']}/issues/{key}"
-        x, notes = http(c, r, base), http(c, r, base + "/comments?per_page=100")
-        rows = [dict(at=n["created_at"], outside=n.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"),
+        x, notes = http(c, r, base), []
+        for page in range(1, 11):
+            more = http(c, r, base + "/comments?per_page=100" + (f"&page={page}" if page > 1 else ""))
+            notes += more
+            if len(more) < 100:
+                break
+        else:
+            raise Error("page_budget")
+        rows = [dict(id=str(n.get("id")), at=n["created_at"], bot=(who := n.get("user") or {}).get("type") == "Bot", by=who.get("login"),
+                     outside=who.get("type") != "User" or n.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"),
                      text=n.get("body") or "") for n in notes]
-        return dict(title=x["title"], text=x.get("body") or "", comments=rows[-30:])
+        return dict(title=x["title"], text=x.get("body") or "", comments=rows)
     if r["provider"] == "linear":
-        x = http(c, r, "/graphql", dict(query="query($id:String!){issue(id:$id){title description comments(last:30)"
-                 "{nodes{body createdAt externalUser{id}}}}}", variables=dict(id=key)))["data"]["issue"]
-        rows = [dict(at=n["createdAt"], outside=bool(n.get("externalUser")), text=n["body"]) for n in x["comments"]["nodes"]]
+        rows, after = [], None
+        for page in range(10):
+            x = http(c, r, "/graphql", dict(query="query($id:String!,$after:String){issue(id:$id){title description "
+                     "comments(first:100,after:$after){nodes{id body createdAt user{id app} externalUser{id} botActor{id}} "
+                     "pageInfo{hasNextPage endCursor}}}}", variables=dict(id=key, after=after)))["data"]["issue"]
+            rows += [dict(id=str(n.get("id")), at=n["createdAt"], by=(who := n.get("user") or {}).get("id"),
+                          bot=bool(n.get("botActor") or who.get("app")),
+                          outside=bool(who.get("app") is not False or n.get("externalUser") or n.get("botActor")),
+                          text=n["body"])
+                     for n in x["comments"]["nodes"]]
+            after = x["comments"]["pageInfo"]["endCursor"]
+            if not x["comments"]["pageInfo"]["hasNextPage"]:
+                break
+        else:
+            raise Error("page_budget")
         return dict(title=x["title"], text=x.get("description") or "", comments=sorted(rows, key=lambda n: n["at"]))
     require(r["provider"] == "jira" and re.fullmatch("[A-Za-z][A-Za-z0-9_]*-[0-9]+", key), "invalid_ticket")
     f = http(c, r, f"/rest/api/3/issue/{key}?fields=summary,description,comment")["fields"]
-    rows = [dict(at=n["created"], outside=(n.get("author") or {}).get("accountType") == "customer", text=canonical(n["body"]))
-            for n in (f.get("comment") or {}).get("comments", [])]
-    return dict(title=f["summary"], text=canonical(f.get("description")), comments=rows[-30:])
+    notes = f.get("comment") or {}
+    rows = notes.get("comments", [])
+    if notes.get("total", len(rows)) > len(rows):
+        rows = []
+        for page in range(10):
+            more = http(c, r, f"/rest/api/3/issue/{key}/comment?maxResults=100&startAt={len(rows)}")
+            rows += more["comments"]
+            if len(rows) >= more["total"] or not more["comments"]:
+                break
+        else:
+            raise Error("page_budget")
+    rows = [dict(id=str(n.get("id")), at=n["created"], outside=(who := n.get("author") or {}).get("accountType") != "atlassian" or who.get("active") is False,
+                 bot=who.get("accountType") == "app", by=who.get("accountId"), text=plain(n["body"]).strip())
+            for n in rows]
+    return dict(title=f["summary"], text=plain(f.get("description")).strip(), comments=sorted(rows, key=lambda n: n["at"]),
+                body_hash=digest(canonical(f.get("description"))))
 
 
 def clean(text, *, limit=500):
@@ -514,7 +563,7 @@ def sync(c, r, *, open_only=False):
                         authorized=False if changed else t["authorized"],
                     ),
                 )
-            noted = dict(seen=ticket_start.observe(rule, old, title, body_hash, fact[0], closed, again)) if rule else {}
+            noted = dict(seen=ticket_start.observe(rule, old, title, body_hash, fact[0], lambda marks: ticket_voice.placed(c, t, r, marks), closed, again)) if rule else {}
             if old.get("revision") != rev or "body_hash" not in old or noted and old.get("seen") != noted["seen"]:
                 c.put("source", source, dict(route=r["id"], revision=rev, ticket=t["id"],
                                              external=ext, body_hash=body_hash, **noted))
@@ -604,6 +653,19 @@ def outbound(r, action, b, key):
                     ),
                 )
             )
+    if action == "comment":
+        # Keep the lines of a list. The marker shows later whether an unanswered request arrived.
+        clean(b["text"])
+        require(len(b["text"]) <= 4500, "oversize")
+        body, ident = b["text"] + "\n\n" + marker, b["ticket"]
+        if p == "github":
+            return f"/repos/{target}/issues/{int(ident)}/comments", dict(body=body)
+        if p == "linear":
+            return "/graphql", dict(query="mutation($input:CommentCreateInput!){commentCreate(input:$input){success comment{id}}}",
+                                    variables=dict(input=dict(issueId=ident, body=body)))
+        require(re.fullmatch("[A-Za-z][A-Za-z0-9_]*-[0-9]+", ident), "invalid_ticket")
+        return f"/rest/api/3/issue/{ident}/comment", dict(body=dict(type="doc", version=1, content=[
+            dict(type="paragraph", content=[dict(type="text", text=line)]) for line in body.splitlines() if line]))
     require(p == "github", "unsupported")
     base = "/repos/" + target
     if action == "pr":
@@ -640,7 +702,7 @@ def outbound(r, action, b, key):
 
 
 def send(c, r, action, key, b, *, question=None):
-    require(action in r["actions"] and r["enabled"], "denied")
+    require({"comment": "issue"}.get(action, action) in r["actions"] and r["enabled"], "denied")
     eid = digest([c.instance, r["id"], action, key])
     fp = digest(b)
     old = c.get("effect", eid)
@@ -693,9 +755,9 @@ def send(c, r, action, key, b, *, question=None):
             require(guard(c, ticket["id"], ticket["attempt"]) == ticket, "review_changed")
         result = http(c, r, path, body, eid)
         if r["provider"] == "linear":
-            record = result["data"]["issueCreate"]
+            record = result["data"]["commentCreate" if action == "comment" else "issueCreate"]
             require(record["success"], "provider_error")
-            result = record["issue"]
+            result = record["comment" if action == "comment" else "issue"]
         if r["provider"] == "telegram":
             result = result["result"]
         receipt = next((result[k] for k in ("id", "key", "message_id", "ts") if k in result), None)

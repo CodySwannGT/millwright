@@ -1503,7 +1503,9 @@ def handle(c, op, a):
             agent_limit.resume(c)
             ticket_start.fill(c)
             import ticket_prepare
+            import ticket_voice
             ticket_prepare.schedule(c)
+            ticket_voice.schedule(c)
             eligible = []
             reads = _QueueReads(c)
             here = [a for a in reads.active if a["worker"] == "local"]
