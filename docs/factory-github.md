@@ -42,7 +42,9 @@ Changing the primary binding changes the project revision. Finish active work fi
 - Work without an issue of its own, such as a release the owner asked for, needs one list that was read lately.
 - To take one list out, preview its setup with `"hosted": false`. Its tickets then wait, and `leaves` shows the lists that go on. The only list cannot be taken out this way, so that its tickets never start unchecked.
 
-For a list outside GitHub, `integrations.configure` takes `hosted`, and `repo` when the list belongs to one repository. A project with one primary queue needs no change. After going back to an older version, the first list goes on and tickets from the others wait. Nothing is lost, and they continue after the next update.
+For a list outside GitHub, `integrations.configure` takes `hosted`, and `repo` when the list belongs to one repository. A project with one primary queue needs no change. Adding or taking out a list changes the project revision, like any change of the primary binding, so finish active work first.
+
+After going back to an older version, the first list goes on and tickets from the others wait. Nothing is lost, and they continue after the next update. 1.40.56 and older refuse `github.disable` for the App of another list (`authority_conflict`). Run its setup with `"hosted": false` there first.
 
 Existing connections keep their selection on upgrade and when both fields are omitted. To change it, keep the same connection ID and set the desired fields explicitly. Remove `label` when switching to factory. Review `previous_intake`, the proposed selection and permissions before approving. Then sync again. Existing tickets keep their IDs and wait for reconciliation. Tickets outside the new selection remain disputed. Confirm the result with `github inventory` or `factory github --check`.
 

@@ -3,6 +3,8 @@
 `tracker` names the first one, as it always did, so an older version goes on with that one alone. `trackers` names the
 others. A ticket waits only for the list that it came from.
 """
+from urllib.parse import urlsplit
+
 from core import Error, digest, now
 
 FRESH = 300
@@ -34,18 +36,22 @@ def save(c, p, changed):
     """Keep the changed lists, and the project's page with them unless somebody is editing it.
 
     The factory may have read a list long before it is trusted, or trusted it once before. Its tickets from that time
-    were there before, so its next complete read counts as the first one and none of them starts by surprise.
+    were there before, and none of them starts by surprise.
     """
     from knowledge import curate, own_page
     import ticket_start
     if changed == p:
         return p
-    rule, new = c.get(ticket_start.KIND, p["id"], {}), set(of(changed)) - set(of(p))
-    if new & rule.get("routes", {}).keys():
-        c.put(ticket_start.KIND, p["id"], dict(rule, routes={k: at for k, at in rule["routes"].items() if k not in new}), rule["rev"])
+    ticket_start.start_anew(c, p["id"], set(of(changed)) - set(of(p)))
     follows = own_page(c, p)
     saved = c.put("project", p["id"], changed, p["rev"])
     return curate(c, "project", saved) if follows else saved
+
+
+def _server(origin):
+    """The same address may be written with capitals or with its usual port."""
+    u = urlsplit(origin)
+    return u.scheme, u.hostname, u.port or dict(https=443, http=80).get(u.scheme), u.path
 
 
 def single(c, p, route):
@@ -53,7 +59,7 @@ def single(c, p, route):
     for key in of(p):
         other = c.get("route", key, {})
         same = all(str(other.get(k, "")).casefold() == str(route.get(k, "")).casefold() for k in ("provider", "target"))
-        if key != route["id"] and same and (route["provider"] == "github" or other["origin"] == route["origin"]):
+        if key != route["id"] and same and (route["provider"] == "github" or _server(other["origin"]) == _server(route["origin"])):
             raise Error("authority_conflict", next="The project already trusts this issue list through " + key + ". Change that route.")
 
 
@@ -105,5 +111,5 @@ def shown(c, p, t):
     if not ident:
         return None
     sync = c.get("sync", ident, {})
-    return dict(id=ident, repository=repository(c, p, ident), trusted=ident in of(p), current=current(c, p, ident),
-                read=sync.get("updated") if sync.get("complete") else None)
+    return dict(id=ident, repository=repository(c, p, ident), current=current(c, p, ident),
+                read=sync.get("updated") if sync.get("complete") else None, **({"trusted": ident in of(p)} if of(p) else {}))
