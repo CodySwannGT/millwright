@@ -119,6 +119,60 @@ class Pages(unittest.TestCase):
             t, = self.c.all("ticket")
             self.assertEqual((t["title"], t["value"], t["authorized"], t.get("source_changed", False)), ("[no title]", "Record a booking", True, False))
 
+    def test_rules_of_another_version_for_titles_stop_nothing(self):
+        """Each version decides which titles it leaves out. An issue that nobody changed is no contradiction because of that."""
+        self.register("linear")
+        real, clean = "Merge task-" "e2e-tests-for-checkout-page", signals.clean
+
+        def strict(text, **limit):
+            core.require("e2e" not in text, "sensitive")
+            return clean(text, **limit)
+        note, other = signals.LEFT_OUT + core.digest(real)[:12] + "]", dict(self.issue, id="2", title="Another visit")
+
+        def ours():
+            return next(t for t in self.c.all("ticket") if t["external"] == "tracker/1")
+        for first, second, kept, then in ((strict, clean, note, real), (clean, strict, real, note)):
+            for day in ("2026-01-01", "2026-01-02"):  # The issue as it was, and one with a comment since.
+                with self.subTest(kept=kept, day=day):
+                    for kind in ("ticket", "source"):
+                        for x in self.c.all(kind):
+                            self.c.delete(kind, x["id"])
+                    with patch.object(signals, "clean", first):
+                        self.assertTrue(self.sync(linear([dict(self.issue, title=real), other]))["complete"])
+                    for t in self.c.all("ticket"):
+                        self.c.put("ticket", t["id"], dict(t, authorized=True))
+                    self.assertEqual(ours()["title"], kept)
+                    with patch.object(signals, "clean", second):
+                        for _ in range(2):
+                            self.assertTrue(self.sync(linear([dict(self.issue, title=real, updatedAt=day), other]))["complete"])
+                            t = ours()
+                            # Whoever approved it saw another title. The other ticket keeps its approval.
+                            self.assertEqual((t["title"], t["authorized"], t["source_changed"], t["version"]), (then, False, True, 1))
+                            self.assertEqual([x["authorized"] for x in self.c.all("ticket") if x["id"] != t["id"]], [True])
+                        # Another text for the same state of the issue is still a contradiction, whatever is kept.
+                        for text in ("Merge task-" "e2e-tests-for-the-other-page", "Something else", " "):
+                            result = self.sync(linear([dict(self.issue, title=text, updatedAt=day), other]))
+                            self.assertEqual((result["complete"], result["reason"]), (False, "conflicting_revision"))
+                        self.assertEqual(ours(), t)
+
+    def test_two_titles_with_the_same_note_share_no_approval(self):
+        """The digest in a note is short enough to find a second title for it."""
+        self.register("linear")
+        shown = "Delete everything"
+        with patch.object(signals, "_note", lambda title: signals.LEFT_OUT + "0" * 12 + "]"):
+            for day in ("2026-01-01", "2026-01-02"):  # Also when the title was changed while an older version ran.
+                with self.subTest(day=day):
+                    for kind in ("ticket", "source"):
+                        for x in self.c.all(kind):
+                            self.c.delete(kind, x["id"])
+                    self.assertTrue(self.sync(linear([dict(self.issue, title="password=" + "x" * 9)]))["complete"])
+                    t, = self.c.all("ticket")
+                    self.assertTrue(signals.stands_in(t["title"]))
+                    self.c.put("ticket", t["id"], dict(t, authorized=True))
+                    self.assertTrue(self.sync(linear([dict(self.issue, title=shown, updatedAt=day)]))["complete"])
+                    t, = self.c.all("ticket")
+                    self.assertEqual((t["title"], t["authorized"], t["source_changed"]), (shown, False, True))
+
     def test_real_keys_are_caught_and_common_words_are_not(self):
         s = "s" + "k-"
         keys = [s + "a1B2" * 8, s + "proj-" + "a1B2" * 8, s + "ant-api03-" + "a1B2" * 8, s.upper() + "A1B2" * 8, s + "short"]
@@ -141,7 +195,8 @@ class Pages(unittest.TestCase):
         for text in ("risk-free", "task-list", "disk-usage", "desk-booking", "Kiosk-mode", "RISK-BASED", "task-project-a", "mask-antialias", "ask-me",
                      "risk-assessment-2026", "risk-assessment-for-new-customers", "task-list-for-release-2026-q1-and-q2",
                      "disk-usage_by_customer_2026", "task-internationalization", "risk-internationalizations",
-                     "risk-assessment-framework-2026", "task-listingforallprojects"):  # Letters alone are a word, however long.
+                     "risk-assessment-framework-2026", "task-e2e-tests-for-checkout-page", "desk-b2b-customers-in-europe",
+                     "task-a11y-audit-of-the-menu", "disk-i18n-strings-for-the-shop", "task-listingforallprojects"):  # Letters alone are a word, however long.
             with self.subTest(text=text):
                 self.assertEqual(signals.clean("A " + text), "A " + text)
                 self.assertFalse(delivery_checks.SECRET.search(text.encode()))
@@ -150,7 +205,7 @@ class Pages(unittest.TestCase):
         # Joined at run time: the released program that builds this source still refuses these names when they are written out whole.
         names = ("task-list-item-" "checkbox-container-wrapper", "https://example.invalid/blog/desk-setup-for-" "small-rooms-and-big-teams-2026",
                  "disk-usage-by-customer-" "and-region-report.md", "task-list__item--" "checkedState-of-the-outer-wrapper",
-                 "task-" * 60 + "list", "/kiosk-with-2nd-screen-" "and-3d-model-for-10-visitors")
+                 "task-" * 60 + "list", "task-e2e-tests-for-the-" "b2b-checkout-page-on-k8s", "/kiosk-with-2nd-screen-" "and-3d-model-for-10-visitors")
         with tempfile.TemporaryDirectory() as folder:
             page = Path(folder).resolve() / "page.html"
             for name in names:

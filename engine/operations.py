@@ -198,6 +198,7 @@ KNOWLEDGE = {
     "project.inventory": "Committed manifest locations {project,repo,kind,offset?}",
     "ontology.index": "Rebuild revision index {project}",
     "ontology.search": "Retrieve source and facts {project,query,scope?,limit?}",
+    "ontology.ask": "Ask what is known, without internal details, for an agent anywhere {project,query,limit?}",
     "ontology.put": "Define {project,id,scope,aliases,meaning,links?,source,expected?}",
     "ontology.validate": "Check references and competing claims {project}",
     "intent.inspect": "Read scoped evidence, decisions and unresolved questions {project,rule}",
@@ -294,6 +295,8 @@ GUARDRAILS = {
     "guardrail.look": "Write a folder an agent can examine the project from: questions, what is known and the source "
                       "{project,output,all?}",
     "guardrail.record": "Record that agent's report. Keeps each answer that holds up {project,report}",
+    "guardrail.watch": "Let an approved agent examine the project by itself, within limits "
+                       "{project,profile,revision,until,limit,seconds,expected?} or {project,stop:true}",
     "guardrail.assess": "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,"
                         "ask_client?,ask?,replaces?,respondent_kind?,expected?}",
     "guardrail.correct": "Record what a person said about an answer. A later look cannot replace it "
@@ -358,6 +361,7 @@ OPS = {
     "invite": "Create single-use invitation {id,output,ttl?,roles?,slots?}",
     "join": "Redeem invitation via restricted SSH or locally {file,output}",
     "worker.revoke": "Fence worker {id}",
+    "worker.reach": "Let the factory run sessions on another machine {id,host,slots?,expected?} or stop that {id,enabled:false}",
     "credential.grant": "Enroll local file or Bitwarden {ref,file,project,action,expires,actors,bitwarden?,url?,ticket?}",
     "credential.revoke": "Invalidate grant and unlink credential {ref}",
     "credential.use": "Broker scoped authenticated GET {ref,action,project,ticket?}",
@@ -405,7 +409,7 @@ TICKET_START = {
     "start.show": "Read which tickets may start without their own approval, the limits and what the others wait for {project}",
     "start.set": "Preview or approve one standing yes for a project's tickets {project,expected,tickets:everything|chosen|ask,"
                  "limits?:{ticket_seconds,ticket_cash,day_tickets,day_seconds,day_cash,chain},ready?:[status or label],"
-                 "hold?:[status or label],authors?:[login],waiting?:leave|include,approve?}",
+                 "hold?:[status or label],authors?:[login],agent?:{profile,revision,until,seconds},tell?:{ask,working,person,done},waiting?:leave|include,approve?}",
 }
 
 LANES = {

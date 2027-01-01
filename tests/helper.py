@@ -72,7 +72,7 @@ class Factory:
             probe = None
             if reply and not reply["ok"] and status == 1 and isinstance(message := reply.get("message"), str):
                 if reason == "executor_failed" and (match := re.fullmatch(
-                    r"Browser replay (error|timeout) at (launch|input|close|(?:light|dark)\.(?:context|content|selection|close))", message
+                    r"Browser replay (error|timeout|crash SIG[A-Z]{2,8}(?= at launch$)) at (launch|input|close|(?:light|dark)\.(?:context|content|selection|close))", message
                 )):
                     probe = dict(stage=match[2], kind=match[1])
                 elif reason == "executor_unavailable" and message == "node TimeoutExpired":

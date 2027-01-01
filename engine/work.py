@@ -7,9 +7,11 @@ from fnmatch import fnmatchcase
 from functools import cached_property
 from pathlib import Path
 
+import agent_limit
 import economy
 import intent
 import knowledge
+import reach
 import scopes
 import standing
 import worker_policy
@@ -198,6 +200,44 @@ SPARE = 512 << 20  # For the checks and the factory itself.
 SETTLES = 60
 
 
+def room(c, started):
+    """Whether this machine takes one more beside what `started` at these times. Never ask for the first one."""
+    import metric_events
+
+    # What started a moment ago does not show in the measurements yet.
+    coming = 1 + sum(now() - at < SETTLES for at in started)
+    host = metric_events.host_sample(c.home)
+    return (metric_events.free_cores(c, host) >= coming
+            and host.get("host.available_bytes", float("inf")) >= coming * SESSION + SPARE)
+
+
+def check_waits(c, project, at=None, admitted=False):
+    """Whether a check of this project has to wait. One check always runs. A check of another project may run beside it,
+    up to the slots and while the machine has room. Those of one project build on each other and go one at a time.
+    `admitted` is for a ticket whose turn it was a moment ago: free processors may look different by now."""
+    at = now() if at is None else at
+    running = checking(c, at)
+    here = [x for x in running if not x.get("place")]
+    return (any(x.get("project") in (None, project) for x in running)
+            or bool(here) and (len(here) >= c.need("system", "instance")["slots"]
+                               or not admitted and not room(c, [x.get("start", x["updated"]) for x in here])))
+
+
+def checking(c, at):
+    return [x for x in c.all("proof") if x["state"] == "running" and at - x["updated"] < 600]
+
+
+def check_where(c, t, at=None, admitted=None):
+    """Where a check of this ticket may start now: "local", another machine, or None while it has to wait."""
+    at = now() if at is None else at
+    if admitted in (None, "local") and not check_waits(c, t["project"], at, admitted == "local"):
+        return "local"
+    running = checking(c, at)
+    if any(x.get("project") in (None, t["project"]) for x in running):
+        return None
+    return reach.checker(c, c.need("project", t["project"]), t, running)
+
+
 class _QueueReads:
     """Share record reads only within one queue scan. Never retain an eligibility decision."""
 
@@ -215,16 +255,8 @@ class _QueueReads:
     @cached_property
     def machine_busy(self):
         """Whether this machine is too busy for one more session. It always takes the first one."""
-        import metric_events
-
-        here = [a for a in self.active if a["worker"] == "local" and a.get("driver") and alive(a["driver"])]
-        if not here:
-            return False
-        # What started a moment ago does not show in the measurements yet.
-        coming = 1 + sum(now() - a["started"] < SETTLES for a in here)
-        host = metric_events.host_sample(self.c.home)
-        return (host.get("host.load", 0) + coming > (os.cpu_count() or 1)
-                or host.get("host.available_bytes", float("inf")) < coming * SESSION + SPARE)
+        here = [a for a in self.active if a["worker"] == "local" and not reach.out(a) and a.get("driver") and alive(a["driver"])]
+        return bool(here) and not room(self.c, [a["started"] for a in here])
 
     @cached_property
     def usage(self):
@@ -232,7 +264,7 @@ class _QueueReads:
 
     @cached_property
     def running(self):
-        return [x["updated"] for x in self.c.all("proof") if x["state"] == "running"]
+        return checking(self.c, now())
 
 
 def tracker_ready(c, p, t, *, internal=False):
@@ -246,8 +278,8 @@ def tracker_ready(c, p, t, *, internal=False):
             and "sync" in route["actions"] and sync.get("complete")
             and 0 <= now() - sync.get("updated", 0) <= 300):
         return False
-    # Controller comparisons and owner-pinned releases have no source issue.
-    # Neither internal marker can be set through ticket submission.
+    # Controller comparisons, owner-pinned releases and requests for advice have no source issue.
+    # None of these markers can be set through ticket submission.
     if internal:
         return True
     if not t.get("external"):
@@ -255,6 +287,23 @@ def tracker_ready(c, p, t, *, internal=False):
     link = c.get("source", digest([p["id"], t["external"]]), {})
     return (link.get("route") == tracker and link.get("ticket") == t["id"]
             and link.get("revision") == t.get("tracker_revision"))
+
+
+def placement(c, p, t, worker="local", reads=None, moves=None):
+    """What keeps this machine from one more session, and the other machine that takes it instead."""
+    reads = reads or _QueueReads(c)
+    s, w = c.need("system", "instance"), c.need("worker", worker)
+    here = [a for a in reads.active if not reach.out(a)]
+    reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
+    full = [name for name, yes in (
+        ("worker_busy", sum(a["worker"] == worker for a in here) >= w["slots"]),
+        ("capacity", len(here) >= s["slots"] - reserve),
+        ("machine_busy", s["autonomous"] and worker == "local" and reads.machine_busy)) if yes]
+    # A finished draft needs no session, and only `run` starts one by itself.
+    if not full or worker != "local" or moves is False or drafted(t):
+        return full, None
+    agents = ticket_start.workers(c, p, t)
+    return full, reach.free(c, p, t, economy._options(t) if agents is None else agents, reads.active)
 
 
 def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, moves=None):
@@ -302,6 +351,14 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
             reasons.append("review_target")
     if t.get("monitor") and not standing.current_advice(c, t):
         reasons.append("outcome_advice_inactive")
+    if standing.prepares(t):
+        import ticket_prepare
+        if not ticket_prepare.approved(c, t):
+            reasons.append("prepare_not_approved")
+    elif standing.looks(t) and not standing.look_approved(c, t):
+        reasons.append("look_not_approved")
+    elif standing.looks(t) and not t.get("attempt") and standing.look_overtaken(c, t):
+        reasons.append("look_overtaken")
     if t.get("experiment") and t.get("authorized"):
         trial = c.get("experiment", t["experiment"])
         if t.get("instrument") == "objective_observation" or (trial and trial["ticket"] == t["id"]):
@@ -312,7 +369,11 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
                 reasons.append(error.code)
     if p["gaps"]:
         reasons.append("incomplete_inventory")
-    if not tracker_ready(c, p, t, internal=protected or bool(request) or ticket_start.own(c, p, t)):
+    # An examination changes nothing in the project. What limits or judges a change does not apply to it.
+    # Like the markers below, it cannot be set through ticket submission.
+    examines = standing.examines(t)
+    if not examines and not tracker_ready(c, p, t, internal=protected or bool(request) or bool(t.get("consultation"))
+                                          or ticket_start.own(c, p, t)):
         reasons.append("tracker_incomplete")
     if t.get("external_closed"):
         reasons.append("external_closed")
@@ -348,7 +409,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
             reasons.append("prd_revision")
         if any(c.call("prd.coverage", {"id": t["prd"]}).values()):
             reasons.append("prd_coverage")
-    if p["policy"].get("allowed_scope") and not scopes.within(t["scope"], p["policy"]["allowed_scope"]):
+    if p["policy"].get("allowed_scope") and not examines and not scopes.within(t["scope"], p["policy"]["allowed_scope"]):
         reasons.append("scope_denied")
     pins = knowledge.pins(c, t)
     for rule in t.get("rules", []):
@@ -358,7 +419,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
             reasons.append("decision:" + rule)
     # Use the same applicability decision at admission and during verification.
     policy = p["policy"]
-    commands = policy.get("checks", [])
+    commands = [] if examines else policy.get("checks", [])
     applicable = [cmd for cmd in commands if intent.applicable(policy, t, cmd)]
     for rule in sorted({key for cmd in applicable for key in intent.check_rules(cmd)} - set(t["rules"])):
         reasons.append("unbound_intent:" + rule)
@@ -400,15 +461,13 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
         p["policy"]["profiles"]
     ):
         reasons.append("profile_denied")
-    if sum(a["worker"] == worker for a in active) >= w["slots"]:
-        reasons.append("worker_busy")
-    reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
-    if len(active) >= s["slots"] - reserve:
-        reasons.append("capacity")
-    if sum(now() - updated < 600 for updated in reads.running) >= s["slots"]:
-        reasons.append("ci_backpressure")
-    if s["autonomous"] and worker == "local" and reads.machine_busy:
-        reasons.append("machine_busy")
+    if crew != [] and worker == "local" and (rest := agent_limit.waiting(c, crew or economy._options(t), active)):
+        reasons.append(rest["reason"])
+    crowded, place = placement(c, p, t, worker, reads, moves)
+    if not place:
+        reasons.extend(crowded)
+    if sum(not x.get("place") for x in reads.running) >= s["slots"] and not reach.checker(c, p, t, reads.running):
+        reasons.append("ci_backpressure")  # Nowhere is there room to check one more.
     for x in active:
         o = c.need("ticket", x["ticket"])
         if o["project"] == t["project"] and (
@@ -439,7 +498,8 @@ def current(c, ticket):
         and ends(a, at := time.time()) > at,
         "stale_attempt",
     )
-    require(a["project_revision"] == c.need("project", t["project"])["rev"], "stale_policy")
+    # An examination is checked against the current source and approval when it ends, not the ones it began with.
+    require(a["project_revision"] == c.need("project", t["project"])["rev"] or standing.examines(t), "stale_policy")
     require(a["intent"] == knowledge.pins(c, t) and t.get("version", 0) == a["version"], "stale_intent")
     require(
         c.need("profile", a["route"]["profile"])["rev"] == a["route"]["profile_revision"], "profile_changed"
@@ -486,6 +546,11 @@ def order(c):
             for i, t in zip(indexes, tasks):
                 queue[i] = t
     return queue
+
+
+def agents_resting(c, t, attempts=None):
+    crew = ticket_start.workers(c, c.need("project", t["project"]), t)
+    return agent_limit.waiting(c, crew or economy._options(t), attempts) if crew != [] else None
 
 
 def explain(c, t, preview=False, *, reads=None):
@@ -539,6 +604,7 @@ def explain(c, t, preview=False, *, reads=None):
             wake.append("matching check callback")
         else:
             wake.append("ticket or policy change")
+    import ticket_prepare
     return dict(
         ticket=t["id"],
         revision=t["rev"],
@@ -549,8 +615,10 @@ def explain(c, t, preview=False, *, reads=None):
         route=route, next=("run" if drafted(t) else "claim") if not reasons else ", ".join(dict.fromkeys(wake)),
         # Finished work only moves to the new base. `run` does that without a session, and a claim would pay for one.
         next_reason="finished_draft" if drafted(t) and not reasons else None,
+        waits_until=(agents_resting(c, t) or {}).get("until") if {"agent_limit", "agent_stuck"} & set(reasons) else None,
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
+        **ticket_prepare.notes(c, t),
     )
 
 
@@ -572,8 +640,12 @@ def claim(c, a, *, comparison=False, moves=False):
                     "Take another ticket. This one is finished and the factory moves it by itself.")
     require(not reasons, "ineligible", canonical(reasons))
     id = uid()
+    place = placement(c, c.need("project", t["project"]), t, worker, moves=moves)[1]
     # The route of a worker on another machine is the offline one: it was checked above.
-    route = economy.reserve(c, ticket_start.staffed(c, t) if worker == "local" else t, id)
+    crew = ticket_start.staffed(c, t) if worker == "local" else t
+    if place:
+        crew = dict(crew, profiles=[x for x in economy._options(crew) if reach.takes(c, place, x)])
+    route = economy.reserve(c, crew, id)
     # Anchor to the reservation, not a fresh allowance after checkout. An expiring
     # client authorization can shorten the lease but never extends its ceiling.
     start = route["at"]
@@ -583,6 +655,8 @@ def claim(c, a, *, comparison=False, moves=False):
     if t.get("monitor"):
         watch = c.need("objective", t["monitor"]["id"])["standing"]
         deadline = min(deadline, watch["advisor"]["until"])
+    if standing.examines(t):
+        deadline = min(deadline, t["consultation"]["until"])
     require(deadline > time.time(), "budget_exhausted")
     slot = c.put(
         "attempt",
@@ -590,6 +664,7 @@ def claim(c, a, *, comparison=False, moves=False):
         dict(
             ticket=t["id"],
             worker=worker,
+            **({"place": place["id"]} if place else {}),
             generation=w["generation"],
             state="active",
             started=start,
@@ -764,6 +839,12 @@ def run(c, a):
     c.commit()
     try:
         if t["role"] == "foreman":
+            if standing.prepares(t):
+                import ticket_prepare
+                return ticket_prepare.prepare(c, t, slot)
+            if standing.looks(t):
+                import guardrail_look
+                return guardrail_look.examine(c, t, slot)
             return advise(c, t, slot)
         if t["state"] == "planning" and t.get("release_request"):
             if a.get("until") == "planning":
@@ -801,7 +882,7 @@ def run(c, a):
                 return t
             if not finished:
                 current(c, tid)
-                agents.launch(c, t, ws, slot)
+                reach.launch(c, t, ws, slot)
         if t["state"] == "implementing":
             current(c, tid)
             candidate = c.call("git.commit", params)
@@ -814,10 +895,14 @@ def run(c, a):
         args = {"candidate": t["candidate"]}
         if t["state"] == "verifying":
             economy.replay_pending(c, t)
-            turn(c, t, slot, ("integrating", "staging"), checks=True)
-            if slot["automatic"]:
-                follow(c, t)
-            proof = c.call("check.run", args)
+            while True:
+                turn(c, t, slot, ("integrating", "staging"), checks=True)
+                if slot["automatic"]:
+                    follow(c, t)
+                proof = c.call("check.run", args)
+                if proof.get("reason") != "worker_lost":
+                    break
+                current(c, tid)  # Another machine did not finish it. That says nothing about the change.
             if not proof["passed"]:
                 return finish(
                     c,
@@ -880,19 +965,15 @@ def run(c, a):
             interrupted(c, latest, slot, e.code, cp)
         else:
             if e.code == "quota":
-                # Only the candidate list can authorize another provider: the ticket's own, or the project's agents.
-                route = slot["route"]
-                exhausted = dict(latest.get("exhausted", {}))
-                exhausted[route["profile"]] = route["profile_revision"]
-                crew = ticket_start.workers(c, c.need("project", latest["project"]), latest)
-                alternatives = set(economy._options(latest) if crew is None else crew) - set(exhausted)
+                # The agent rests, not the ticket. It goes on with another agent of its own list, or later with this one.
+                agent_limit.hit(c, slot)
+                again = not agent_limit.asked(latest)
                 try:
                     cp = agents.snapshot(c, latest, slot) if c.get("workspace", slot["id"]) else None
                 except (Error, OSError):
-                    cp = None
-                    alternatives = set()
-                finish(c, slot, "ready" if alternatives else "suspended", e.code,
-                       checkpoint=cp, exhausted=exhausted)
+                    cp, again = None, False
+                finish(c, slot, "ready" if again else "suspended", e.code, checkpoint=cp,
+                       **({"spared": spare(c, latest, slot["id"])} if again else {}))
             else:
                 set_aside(c, latest, slot, e.code)
         c.commit()
@@ -920,9 +1001,13 @@ def working(x):
 def _ahead(c, t, slot, states, checks):
     """Whether another ticket has to finish something first."""
     if checks and c.get("proof", t["candidate"], {}).get("state") == "running":
+        c.admitted = t["candidate"], "local"
         return False  # Its own check. Only check.run knows what to do about that.
-    if checks and any(now() - updated < 600 for updated in _QueueReads(c).running):
-        return True
+    if checks:
+        where = check_where(c, t)
+        if not where:
+            return True
+        c.admitted = t["candidate"], where  # Holds for the check that follows in the same transaction.
     for x in c.all("attempt"):
         if x["id"] != slot["id"] and working(x):
             other = c.need("ticket", x["ticket"])
@@ -962,19 +1047,20 @@ def waited(c, id, at=None):
 
 def turn(c, t, slot, states, checks=False):
     """Wait for this ticket's turn instead of giving up finished work."""
-    if not slot.get("automatic") or not _ahead(c, t, slot, states, checks):
+    if not slot.get("automatic"):
         return
-    c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=now()))
-    try:
-        while _ahead(c, t, slot, states, checks):
-            c.unlock()
-            try:
-                time.sleep(TURN)
-            finally:
-                c.lock()
-            current(c, t["id"])
-    finally:
-        waited(c, slot["id"])
+    if _ahead(c, t, slot, states, checks):
+        c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=now()))
+        try:
+            while _ahead(c, t, slot, states, checks):
+                c.unlock()
+                try:
+                    time.sleep(TURN)
+                finally:
+                    c.lock()
+                current(c, t["id"])
+        finally:
+            waited(c, slot["id"])
 
 
 def follow(c, t):
@@ -1052,6 +1138,9 @@ def paused_by_owner(c, t, code):
 
 
 def set_aside(c, t, slot, code, **fields):
+    if code == "worker_lost":
+        # Nothing came back from the other machine. The ticket goes on elsewhere, and that was no try of its own.
+        return finish(c, slot, "ready", code, spared=spare(c, t, slot["id"]), **fields)
     if paused_by_owner(c, t, code):
         if t["state"] == "verifying":
             # The work is finished. Keep it, so that nobody pays for it again.
@@ -1311,6 +1400,7 @@ def handle(c, op, a):
             queue=[explain(c, t, reads=reads) for t in order(c)],
             workers=c.all("worker"),
             ticket_start=ticket_start.summary(c),
+            agents_at_limit=agent_limit.summary(c),
             now=now(),
         )
     if op in ("pause", "resume", "configure"):
@@ -1433,6 +1523,8 @@ def handle(c, op, a):
         if not c.need("system", "instance")["paused"]:
             import readiness
             readiness.schedule(c)
+            import guardrail_look
+            guardrail_look.schedule(c)
             import delivery
             import delivery_rollout
             # Recovery of exposure must not wait for a qualified dispatch worker.
@@ -1452,12 +1544,18 @@ def handle(c, op, a):
             import friction
 
             ticket_start.resume(c)
+            agent_limit.resume(c)
             ticket_start.fill(c)
+            import ticket_prepare
+            import ticket_voice
+            ticket_prepare.schedule(c)
+            ticket_voice.schedule(c)
             eligible = []
             reads = _QueueReads(c)
             here = [a for a in reads.active if a["worker"] == "local"]
             busy = service and any(map(working, here))
-            full = busy and len(here) >= min(s["slots"], c.need("worker", "local")["slots"])
+            full = (busy and sum(not reach.out(a) for a in here) >= min(s["slots"], c.need("worker", "local")["slots"])
+                    and not reach.waiting(c, reads.active))
             for t in [] if full else order(c):
                 closed = t["state"] in CLOSED
                 reasons = [] if closed else blockers(c, t, reads=reads)
@@ -1481,6 +1579,8 @@ def handle(c, op, a):
                 return result
         assurance.schedule(c)
         s = c.need("system", "instance")
+        if not s["paused"]:
+            knowledge.renew(c)
         # Project observations only after dispatch has first use of the slot.
         import metrics
         progress = metrics.advance(c)

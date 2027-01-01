@@ -137,7 +137,7 @@ def token(c, app, wanted):
 
 
 def api(c, app, method, path, permissions, body=None):
-    require(method in ("GET", "POST", "PUT", "PATCH") and
+    require(method in ("GET", "POST", "PUT", "PATCH", "DELETE") and
             (path == "" or path.startswith("/") and not path.startswith("//"))
             and ".." not in path and "#" not in path and "\\" not in path, "github_path")
     auth = token(c, app, permissions)
@@ -389,13 +389,22 @@ def tracker(c, route, path, body, method):
             and path.startswith(base + "/"), "github_target_changed")
     suffix = path[len(base):]
     label = app.get("label")
+    if method == "DELETE":
+        # One label the factory set. Nothing else can be deleted.
+        require(body is None and "issues" in app["actions"] and re.fullmatch(r"/issues/\d+/labels/[^/?#]+", suffix), "github_denied")
+        return api(c, app, "DELETE", suffix, {"issues": "write"})
     if body is None:
-        require(method in (None, "GET") and "sync" in app["actions"] and suffix.startswith("/issues?"),
+        one = re.fullmatch(r"/issues/\d+(/comments\?per_page=100(&page=\d+)?)?", suffix)
+        require(method in (None, "GET") and "sync" in app["actions"] and (one or suffix.startswith("/issues?")),
                 "github_denied")
+        if one:
+            return api(c, app, "GET", suffix, {"issues": "read"})
         if label:
             suffix += "&labels=" + quote(label, safe="")
         return api(c, app, "GET", suffix, {"issues": "read"})
     require(method in (None, "POST"), "github_denied")
+    if re.fullmatch(r"/issues/\d+/labels", suffix) and "issues" in app["actions"]:
+        return api(c, app, "POST", suffix, {"issues": "write"}, body)
     if suffix == "/issues" and "issues" in app["actions"]:
         if label:
             body = dict(body, labels=[label])
