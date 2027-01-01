@@ -244,7 +244,7 @@ fn owned(fd: i32) -> Option<libc::stat> {
     #[allow(unsafe_code)]
     let uid = unsafe { libc::getuid() };
     let st = fstat(fd)?;
-    (st.st_uid == uid && u32::from(st.st_mode) & 0o022 == 0).then_some(st)
+    (st.st_uid == uid && st.st_mode & 0o022 == 0).then_some(st)
 }
 
 fn errno() -> i32 {
@@ -357,11 +357,11 @@ fn skill(base: &str, install: bool, home: &str, raw: Option<&[u8]>) -> Option<Va
     }
     let fd = Fd(fd);
     // `os.fdopen(fd, "rb")` raises IsADirectoryError before anything is checked.
-    if u32::from(fstat(fd.0)?.st_mode) & u32::from(libc::S_IFMT) == u32::from(libc::S_IFDIR) {
+    if fstat(fd.0)?.st_mode & libc::S_IFMT == libc::S_IFDIR {
         return None;
     }
     let info = owned(fd.0)?;
-    let regular = u32::from(info.st_mode) & u32::from(libc::S_IFMT) == u32::from(libc::S_IFREG);
+    let regular = info.st_mode & libc::S_IFMT == libc::S_IFREG;
     if !regular || info.st_nlink != 1 || info.st_size != raw.len() as libc::off_t {
         return plan("conflict");
     }

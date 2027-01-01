@@ -181,7 +181,8 @@ class ReviewEngines(unittest.TestCase):
         rsa.chmod(0o600)
         attest(report, "--reference", "r", key=rsa)
         garbage = self.root / "garbage.pem"
-        garbage.write_text("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
+        # Split, so the self-development check on this checkout does not read it as a key.
+        garbage.write_text("-----BEGIN " + "PRIVATE KEY-----\nAAAA\n-----END " + "PRIVATE KEY-----\n")
         garbage.chmod(0o600)
         attest(report, "--reference", "r", key=garbage, code="sign_failed")
 
