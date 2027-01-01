@@ -93,9 +93,7 @@ def report(c):
     for what in WHAT:
         known = [v for v in days if what in v]
         bad = [v for v in known if v[what] >= LOST * v["worked"]]
-        if len(days) >= ENOUGH > len(known):
-            hidden.append(what)
-        elif len(bad) >= ENOUGH:
+        if len(bad) >= ENOUGH:
             minutes = lambda key: round(sum(v.get(key, 0) for v in bad) / len(bad) / 60)
             host = minutes("host") if what == "processor" else 0
             say = f"Work waited for the {what} on {len(bad)} of {len(known)} days, about {minutes(what)} minutes a day."
@@ -104,7 +102,11 @@ def report(c):
                 say=say + (f" The host of this virtual machine took about {host} of them." if host else ""),
                 options=options(c, what, host)))
         elif len(days) >= ENOUGH > len(known) - len(bad):
-            mixed.append(f"Work waited for the {what} on {len(bad)} of {len(known)} days.")
+            # Few days alone leave only this one open. A bad one among them is a sign, and then it is not `ready`.
+            if bad:
+                mixed.append(f"Work waited for the {what} on {len(bad)} of {len(known)} days.")
+            else:
+                hidden.append(what)
     told = len(days) >= ENOUGH and len(hidden) < len(WHAT) and (short or not mixed)
     return dict(
         state="short" if short else "ready" if told else "unknown", days=len(days), **({"short": short} if short else {}),
