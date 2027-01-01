@@ -3,6 +3,7 @@ import concurrent.futures
 import contextlib
 import http.client
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
@@ -104,6 +105,8 @@ class Keys(Case):
         self.owner("ontology.put", project="shop", id="delivery", meaning="Goods on their way. Also in several parcels", scope="shop", source="owner")
         for query, known in (("refunds", "refund-shop"), ("refund", "refund-shop"), ("customers", "refund-shop"), ("deliveries", "delivery"), ("parcel", "delivery")):
             self.assertEqual([f["id"] for f in self.says(key, ASK, query=query)["facts"]], [known], query)
+        self.owner("ontology.put", project="shop", id="garden", meaning="Our flowers", scope="shop", source="owner")
+        self.assertEqual(self.says(key, ASK, query="ours")["facts"], [])  # A small word is no other form of anything.
         # The word that somebody used comes first.
         self.owner("ontology.put", project="shop", id="aside", meaning="A customer asks", scope="shop", source="owner")
         self.owner("ontology.put", project="shop", id="zone", meaning="Where customers wait", scope="shop", source="owner")
@@ -160,6 +163,13 @@ class Keys(Case):
         with patch.object(outside, "now", return_value=core.now() + 101):
             self.assertEqual(self.says(key, LIST), "UNAUTHENTICATED")
             self.assertTrue(self.owner("outside.list")[0]["expired"])
+
+    def test_a_key_without_an_end_works_at_every_moment(self):
+        """A second may pass between two looks at the clock. That once refused a good key now and then."""
+        ticks = itertools.count(core.now(), 5)
+        with patch.object(outside, "now", lambda: next(ticks)):
+            self.assertFalse(outside._ended(dict(enabled=True)))
+            self.assertIsInstance(self.says(self.key(), LIST), dict)
 
     def test_a_change_keeps_the_end_and_never_wakes_a_key_that_has_ended(self):
         end = core.now() + 100
@@ -307,6 +317,7 @@ class Tickets(Case):
             self.assertEqual(outside._visible(word), "plan", ascii(word))
         for word in ("1\ufe0f\u20e3 \u203c\ufe0f \u00a9\ufe0f", "\U0001f468\u200d\U0001f469\u200d\U0001f467", "\u0915\u094d\u200d\u0937", "caf\u00e9 e\u0301"):
             self.assertEqual(outside._visible(word), word, ascii(word))
+        self.assertEqual(outside._visible("\u201c\u200d\u201d"), "\u201c\u201d")
         self.assertNotIn("left_out", self.says(key, OPEN, title="A", text="One\r\nTwo"))
 
     def test_a_key_cannot_slip_anything_into_a_ticket(self):
@@ -513,6 +524,9 @@ class Door(Case):
             link = self.raw(head + more + b"\r\n" + body, read=False)
             link.shutdown(socket.SHUT_WR)
             self.assertIn(b"400 Bad", link.recv(65536), body)
+        link = self.raw(head.replace(b"Transfer-Encoding: chunked", b"Content-Length: 90") + b"\r\n" + b'{"query":"refund"}', read=False)
+        link.shutdown(socket.SHUT_WR)
+        self.assertIn(b"ended too early", b"".join(iter(lambda: link.recv(65536), b"")))
         piece = b"40000\r\n" + b" " * 0x40000 + b"\r\n"
         self.assertIn(b"413", self.raw(head + b"\r\n" + piece * 2 + b"0\r\n\r\n"))
         self.assertIn(b"413", self.raw(head + b"\r\n" + b"1\r\n \r\n" * door.PIECES))
@@ -585,6 +599,11 @@ class Door(Case):
         self.offset += 10
         before = len(self.asked)
         self.assertEqual((self.http("GET", "/projects", key=ends)[0], len(self.asked)), (401, before))
+        off = self.key("off")
+        with self.factory() as c:
+            g = next(g for g in c.all("access") if g.get("outside") == "off")
+        self.owner("access.revoke", id=g["id"], expected=g["rev"])
+        self.assertEqual((self.http("GET", "/projects", key=off)[0], len(self.asked)), (401, before))
         self.server.factory.home = self.folder
         self.assertEqual(self.http("GET", "/projects")[0], 503)
 

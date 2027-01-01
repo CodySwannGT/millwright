@@ -118,7 +118,7 @@ class Factory:
         except sqlite3.Error:
             raise Refused("controller_unavailable", "The factory does not answer now.") from None
         found = json.loads(row[0]) if row else {}
-        if not found.get("outside") or not found["enabled"] or found.get("expires", time.time() + 1) <= time.time():
+        if not found.get("outside") or not found["enabled"] or "expires" in found and found["expires"] <= time.time():
             raise Refused("UNAUTHENTICATED", "This key is not known here, or it has ended.")
         return mark
 
