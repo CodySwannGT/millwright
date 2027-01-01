@@ -16,6 +16,7 @@ sys.path.insert(0, str(shared.Path(__file__).resolve().parents[1] / "engine"))
 try:
     import cut_off
     import delivery
+    import ticket_prepare
     import ticket_voice
     import worker_io
 finally:
@@ -71,8 +72,10 @@ class Case(shared.Case):
 
 class Brief(worker_io.selectors.SelectSelector):
     """Looks at the clock often, as after waking up."""
+    pause = .1
+
     def select(self, timeout=None):
-        return super().select(min(timeout, .1))
+        return super().select(min(timeout, self.pause))
 
 
 class Going(Case):
@@ -96,7 +99,7 @@ class Going(Case):
         self.c = core.Context(home, ident, True)
         slot, = self.c.all("attempt")
         self.assertEqual((slot["state"], slot["launching"], self.starts()), ("active", True, 1))
-        self.assertTrue((home / "pulse" / slot["id"]).exists())
+        self.assertLess(abs(time.monotonic_ns() - int((home / "pulse" / slot["id"]).read_text())), 60 * 10**9)
         t = self.tick()
         self.assertEqual((t["state"], self.starts(), t["tries"], work.counted(t)), ("completed", 2, 2, 2))
         first = self.c.need("attempt", slot["id"])
@@ -126,15 +129,23 @@ class Going(Case):
         quick = [sys.executable, "-c", "import time; time.sleep(30)"]
         real = time.time
         for jump, left, away, code in ((5000, 20, False, "stale_attempt"), (5000, 20, True, "worker_lost"),
-                                       (0, 1, False, "agent_timeout"), (20, 15, False, "agent_timeout"), (5000, .2, False, "agent_timeout")):
+                                       (0, 1, False, "agent_timeout"), (20, 15, False, "agent_timeout"), (5000, .4, False, "agent_timeout")):
             with self.subTest(code, jump=jump, left=left):
                 start = time.monotonic()
                 clock = lambda: real() + (jump if time.monotonic() - start > .3 else 0)
                 budget = dict(expires=real() + left, remaining_seconds=left)
                 with patch.object(worker_io.time, "time", clock), patch.object(worker_io.selectors, "DefaultSelector", Brief), \
+                        patch.object(Brief, "pause", min(left, 1) if left < 1 else .1), \
                         self.assertRaises(core.Error) as e:
                     worker_io.exchange(quick, None, dict(os.environ), ".", b"", budget, away=away)
                 self.assertEqual(e.exception.code, code)
+
+    def test_a_step_by_hand_leaves_no_sign_of_life_and_a_strangers_process_counts_as_running(self):
+        t = self.of("1")
+        self.assertEqual(work.run(self.c, dict(ticket=t["id"], until="commit"))["state"], "verifying")
+        self.assertEqual(list((self.c.home / "pulse").iterdir()), [])
+        with patch.object(os, "kill", side_effect=PermissionError):
+            self.assertTrue(work.alive(1))
 
     def test_only_the_time_it_worked_is_charged(self):
         t = self.of("1")
@@ -221,7 +232,7 @@ class Waiting(Case):
         # What comes back from there afterwards is turned away.
         with self.assertRaises(core.Error) as e:
             work.current(self.c, t["id"])
-        self.assertEqual(e.exception.code, "stale_attempt")
+        self.assertEqual(e.exception.code, "missing")
 
     def test_after_three_cuts_it_says_so_until_somebody_changes_it(self):
         for n in range(3):
@@ -243,6 +254,10 @@ class Waiting(Case):
                 self.assertEqual(self.again(t)["state"], changes.get("state", "suspended"))
                 self.c.db.execute("ROLLBACK TO one")
                 self.c.db.execute("RELEASE one")
+        # The filling in of a ticket is tried again later, and has not failed for good.
+        self.c.put("ticket_fill", t["id"], dict(key="k", state="queued", runs=1))
+        ticket_prepare._failed(self.c, dict(prepares=t["id"], key="k"), "stale_attempt")
+        self.assertIsNone(self.c.need("ticket_fill", t["id"])["key"])
         # Somebody put it on hold in the meantime. It goes back in line and does not start.
         self.c.put("ticket", t["id"], dict(t, hold="later"))
         self.assertIn("held", work.blockers(self.c, self.again(t)))
@@ -250,7 +265,9 @@ class Waiting(Case):
 
 class Probe(test_commission_inventory.CommissionInventory):
     def runTest(self):
-        _, t, _ = self.lost()
+        _, t, last = self.lost()
+        self.c.put("attempt", last["id"], dict(last, automatic=True))
+        self.assertIsNone(cut_off.why(self.c, t))  # Only its being a test of the machine speaks against it.
         cut_off.resume(self.c)
         self.assertEqual(self.c.need("ticket", t["id"])["state"], "suspended")
 
