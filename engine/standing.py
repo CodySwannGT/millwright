@@ -209,7 +209,8 @@ def look_approved(c, t):
 
 def look_overtaken(c, t):
     """Somebody began or reported a look after this one was queued. A version without this feature cannot cancel it."""
-    return t["consultation"].get("after") != c.get("guardrail_look", t["project"], {}).get("rev", 0)
+    latest = c.get("guardrail_look", t["project"], {})
+    return t["consultation"].get("after") != latest.get("rev", 0) and (not t.get("look") or t["look"] != latest.get("look"))
 
 
 def queue_advice(c, gap, check):

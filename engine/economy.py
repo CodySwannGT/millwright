@@ -489,7 +489,7 @@ def _receipt(c, r, source, usage, terminal=False):
             if numeric(u.get(k)):
                 account[k] = account.get(k, 0) + u[k]
     if terminal:
-        r["elapsed"] = max(0, now() - r["at"])
+        r["elapsed"] = max(0, now() - r["at"] - r.get("waited", 0))
         # Preserve policy debits in whole seconds. Keep measured subsecond slot
         # occupancy when the monotonic and ledger clocks still agree.
         if "started_ns" in r:
@@ -508,7 +508,7 @@ def _receipt(c, r, source, usage, terminal=False):
             r["requested"]["mandatory"]
             and any(r["requested"].get(k) and usage.get(k) != r["requested"][k] for k in ("model", "effort"))
         )
-    elapsed = max(total.get("seconds", 0), r.get("elapsed", now() - r["at"]))
+    elapsed = max(total.get("seconds", 0), r.get("elapsed", now() - r["at"] - r.get("waited", 0)))
     # Credits only release funds against a confirmed gross charge on this attempt.
     net = max(0, total["cash"] - total.get("credit", 0)) if "cash" in total else None
     debit = dict(
