@@ -91,6 +91,7 @@ def idle(c, x, reason, at):
 
 
 def resume(c):
+    import knowledge
     import readiness
     import work
 
@@ -102,7 +103,9 @@ def resume(c):
         last = c.need("attempt", t["last_attempt"])
         if last.get("launching"):
             c.put("attempt", last["id"], dict(last, launching=False))  # Its container is gone, so its folder is free.
-        # A change that was already being checked is finished work. It needs no agent again.
+        # A change that was already being checked is finished work. It needs no agent again, unless what it had to keep to
+        # has changed since.
         draft = c.get("checkpoint", t.get("checkpoint") or "", {})
-        finished = draft.get("candidate") and draft["candidate"] == t.get("candidate")
+        finished = (draft.get("candidate") and draft["candidate"] == t.get("candidate")
+                    and last["version"] == t.get("version", 0) and last["intent"] == knowledge.pins(c, t))
         work.transition(c, t, "ready", "it was cut off and goes on", **({"drafted": t["checkpoint"]} if finished else {}))

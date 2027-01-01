@@ -176,19 +176,36 @@ class Going(Case):
                 self.c.db.execute("ROLLBACK TO one")
                 self.c.db.execute("RELEASE one")
 
-    def test_a_change_that_was_being_checked_needs_no_agent_again(self):
+    def cut_while_checked(self):
         class Killed(BaseException):
             pass
         with patch.object(delivery, "verify", side_effect=Killed), self.assertRaises(Killed):
             self.tick()
         self.c.lock()
-        slot, = self.c.all("attempt")
         self.assertEqual(self.of("1")["state"], "verifying")
         self.offset += 5000
+        return self.c.all("attempt")[0]
+
+    def test_a_change_that_was_being_checked_needs_no_agent_again(self):
+        slot = self.cut_while_checked()
         with patch.object(agents, "launch", side_effect=AssertionError("no agent is needed")):
             t = self.tick()
         self.assertEqual((t["state"], t["tries"], work.counted(t)), ("completed", 2, 1))
         self.assertEqual(self.c.need("attempt", slot["id"])["reason"], "stale_attempt")
+
+    def test_an_agent_looks_again_when_the_ticket_or_a_rule_has_changed_meanwhile(self):
+        slot = self.cut_while_checked()
+        for change in (dict(intent={"opening-hours": 3}), dict(version=slot["version"] + 1)):
+            with self.subTest(change):
+                self.c.db.execute("SAVEPOINT one")
+                self.c.put("attempt", slot["id"], dict(slot, **change))
+                work.recover(self.c)
+                t = self.again(self.of("1"))
+                self.assertEqual((t["state"], bool(t["checkpoint"]), t.get("drafted")), ("ready", True, None))
+                self.c.db.execute("ROLLBACK TO one")
+                self.c.db.execute("RELEASE one")
+        work.recover(self.c)
+        self.assertTrue(self.again(self.of("1"))["drafted"])
 
 
 class Waiting(Case):
