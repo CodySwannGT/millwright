@@ -1,7 +1,10 @@
 """Exercise the browser replay protocol at its subprocess boundary without starting a browser."""
 
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -101,6 +104,66 @@ class BrowserEvidence(unittest.TestCase):
             self.run_driver(driver)
         self.assertEqual(exc.exception.code, "executor_failed")
         self.assertEqual(str(exc.exception), "Browser replay timeout at dark.selection")
+
+    def start(self, platform, launch):
+        """Run both drivers of the engine with a browser whose start does only what the test says."""
+        found = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            module = root / "node_modules/playwright"
+            module.mkdir(parents=True)
+            (module / "index.js").write_text(f"exports.chromium = {{launch: async options => {{{launch}}}}};\n")
+            (root / "platform.js").write_text(
+                f"Object.defineProperty(process, 'platform', {{value:{json.dumps(platform)}}}); globalThis.began = {{...process.env}};\n")
+            shutil.copy(delivery_checks.ROOT / "delivery_ui.js", root)
+            env = {"PATH": os.environ["PATH"], "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/7/bus"}
+            for name, args in (("report", ["-e", economy_report.CHECK, str(module)]), ("delivery", ["delivery_ui.js"])):
+                found[name] = subprocess.run(["node", "-r", "./platform.js", *args], cwd=root, env=env, input="{}", text=True,
+                                             capture_output=True, timeout=30)
+        return found
+
+    def test_browser_starts_without_dbus_on_linux_only(self):
+        say = "process.stdout.write('<'+JSON.stringify({got:options.env,began})+'>'); throw Error('enough')"
+        for platform, own in (("linux", {"DBUS_SESSION_BUS_ADDRESS": "disabled:", "DBUS_SYSTEM_BUS_ADDRESS": "disabled:",
+                                         "VK_ICD_FILENAMES": "/nonexistent"}), ("darwin", {})):
+            for name, run in self.start(platform, say).items():
+                with self.subTest(platform=platform, driver=name):
+                    env = json.loads(run.stdout[1:run.stdout.rindex(">")])
+                    self.assertEqual(env["began"]["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/run/user/7/bus")
+                    # Compare with what node itself got. A wrapper around node may have changed PATH before.
+                    self.assertEqual(env["got"], {**env["began"], **own})
+
+    def test_crash_while_starting_names_only_the_signal(self):
+        closed = "Target page, context or browser has been closed\nBrowser logs: private log\n"
+        for log, kind, signal in (
+            (closed + "[pid=7][err] Received signal 11 SI_KERNEL000000000000", "Error", "SIGSEGV"),
+            (closed + "[pid=7] <process did exit: exitCode=null, signal=SIGTRAP>", "Error", "SIGTRAP"),
+            (closed + "[pid=7] <process did exit: exitCode=1, signal=null>", "Error", None),
+            (closed + "[pid=7] <kill>\n[pid=7] <process did exit: exitCode=null, signal=SIGKILL>", "Error", None),
+            (closed + "Received signal 999", "Error", None),
+            (closed + "signal=SIGPRIVATE", "Error", None),
+            ("Timeout exceeded\n[pid=7] <process did exit: exitCode=null, signal=SIGSEGV>", "TimeoutError", None),
+        ):
+            launch = f"throw Object.assign(Error({json.dumps(log)}), {{name:{json.dumps(kind)}}})"
+            with self.subTest(log=log.splitlines()[-1]):
+                found = self.start("linux", launch)
+                other = "timeout" if kind == "TimeoutError" else "error"
+                self.assertEqual(found["report"].stdout, f"Browser replay {'crash ' + signal if signal else other} at launch")
+                self.assertEqual({run.returncode for run in found.values()}, {1})
+                if signal:
+                    self.assertEqual(found["delivery"].stderr, f"The browser crashed while starting ({signal})\n")
+                else:
+                    self.assertNotIn("crashed while starting", found["delivery"].stderr)
+                    self.assertIn(log.splitlines()[-1], found["delivery"].stderr)
+
+    def test_report_passes_on_a_crash_of_the_start(self):
+        for text in ("Browser replay crash SIGSEGV at launch", "Browser replay crash SIGSEGV at light.content",
+                     "Browser replay crash private at launch"):
+            with self.subTest(text=text), self.assertRaises(core.Error) as exc:
+                self.measure(text, "private", 1)
+            self.assertEqual(exc.exception.code, "executor_failed")
+            exact = text == "Browser replay crash SIGSEGV at launch"
+            self.assertEqual(str(exc.exception), text if exact else "Browser replay exited with status 1")
 
     def test_malformed_diagnostics_cannot_label_a_failure(self):
         token = "Browser replay error at light.content"

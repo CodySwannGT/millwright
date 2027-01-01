@@ -34,6 +34,20 @@ class ResponseEdits(unittest.TestCase):
                 self.assertEqual(self.path.read_bytes(), b"def x():\r\n    return 1\r\n")
                 self.assertEqual((self.root/"other").read_text(),"unchanged")
 
+    def test_what_was_noticed_never_costs_the_edits(self):
+        edits, seen = json.dumps(dict(edits=[self.edit])), [dict(title="Fault", problem="Seen")]
+        for text in (json.dumps(dict(edits=[self.edit], noticed=seen)), json.dumps(dict(edits=[self.edit], noticed=7)),
+                     edits + "\n\n" + json.dumps(dict(noticed=seen)), edits + '{"noticed": [broken'):
+            with self.subTest(text=text):
+                self.path.write_bytes(self.input["files"]["repo/app.py"].encode())
+                response_edits.apply("claude", json.dumps(dict(result=text)), self.input, self.paths)
+                self.assertEqual(self.path.read_bytes(), b"def x():\r\n    return 1\r\n")
+        self.path.write_bytes(self.input["files"]["repo/app.py"].encode())
+        for text in (edits + edits, edits + " done", edits + '{"other": 1}', '{"noticed": []}' + edits):
+            with self.subTest(text=text), self.assertRaises(Error):
+                response_edits.apply("claude", json.dumps(dict(result=text)), self.input, self.paths)
+        self.assertEqual(self.path.read_bytes(), self.input["files"]["repo/app.py"].encode())
+
     def test_refuse_ambiguous_and_foreign_edits(self):
         for bad in [dict(before=" "),dict(before="missing"),dict(path="repo/other"),dict(path="../app.py"),
                     dict(after="\0"),dict(after=2)]:

@@ -147,7 +147,19 @@ fn serve() -> Result<()> {
             let reply = local(&json!({"schema":1,"op":"tick","args":{},"poll":poll}), true);
             poll = Value::Null;
             match reply {
-                Ok(r) if r["ok"] == true => poll = r["result"]["poll"].clone(),
+                Ok(r) if r["ok"] == true => {
+                    poll = r["result"]["poll"].clone();
+                    if r["result"]["start"] == true {
+                        // A ticket can take an hour. Everything else goes on meanwhile.
+                        thread::spawn(|| {
+                            match local(&json!({"schema":1,"op":"dispatch","args":{}}), false) {
+                                Ok(r) if r["ok"] == true => {}
+                                Ok(r) => eprintln!("dispatch: {}", r["reason"]),
+                                Err(e) => eprintln!("{e}"),
+                            }
+                        });
+                    }
+                }
                 Ok(r) => eprintln!("tick: {}", r["reason"]),
                 Err(e) => eprintln!("{e}"),
             }
@@ -281,6 +293,7 @@ fn run() -> Result<bool> {
                 | "foundation"
                 | "account"
                 | "gateway"
+                | "door"
         )
     ) {
         let (script, skip) = match (words[0].as_str(), words.get(1).map(String::as_str)) {
@@ -292,6 +305,7 @@ fn run() -> Result<bool> {
             ("login", _) => ("factory.py", 0),
             ("factory", _) => ("factory.py", 1),
             ("session", _) => ("session.py", 1),
+            ("door", _) => ("door.py", 1),
             ("cd", _) => ("promotion.py", 1),
             ("ci", Some("collect")) => ("ci_collect.py", 2),
             ("ci", Some("observe")) => ("ci_outcomes.py", 2),
@@ -306,9 +320,12 @@ fn run() -> Result<bool> {
         if script == "session.py" {
             cmd.env("MW_SESSION_BIN", env::current_exe()?);
         }
+        if script == "door.py" {
+            cmd.env("MW_DOOR_BIN", env::current_exe()?);
+        }
         if !matches!(
             script,
-            "session.py" | "enroll.py" | "ci_outcomes.py" | "ci_collect.py" | "ci_history.py"
+            "session.py" | "door.py" | "enroll.py" | "ci_outcomes.py" | "ci_collect.py" | "ci_history.py"
         ) && (script != "factory.py"
             || !matches!(
                 words.get(skip).map(String::as_str),
@@ -317,7 +334,7 @@ fn run() -> Result<bool> {
         {
             cmd.env_remove("MW_HOME");
         }
-        if words[0] == "gateway" {
+        if matches!(words[0].as_str(), "gateway" | "door") {
             // Stop the actual socket owner when an operator terminates the service.
             use std::os::unix::process::CommandExt;
             return Err(cmd.exec().into());

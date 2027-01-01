@@ -314,6 +314,7 @@ class _Report:
         self.links = []
         self.seen = set()
         self.signatures = set()
+        self.raw = self.hash = None
 
     def gap(self, reason, line=1):
         # One first occurrence per unresolved class and file.
@@ -325,7 +326,10 @@ class _Report:
         self, kind, key, line, raw, value=None, *, tool=None, end=None, column=None, scope=None, mode=None
     ):
         key = _name(key, kind)
-        h = _sha(raw)
+        # Thousands of rules can stand on one line. It is hashed once, not once for each of them.
+        if raw is not self.raw:
+            self.raw, self.hash = raw, _sha(raw)
+        h = self.hash
         identity = (kind, key, line, column, h, scope)
         if identity in self.signatures:
             return
@@ -424,6 +428,8 @@ _PLUGIN = re.compile(
 _SECTIONS = re.compile(r"^(?:gates|pushGate|quality|controls|verification|policy|lint|settings)$", re.I)
 _INHERIT = {"extends", "inherit_from", "inherit_gem", "require", "extendsconfig"}
 _FILTER = {"files", "ignores", "ignorepatterns", "exclude", "include", "patterns", "overrides", "skip"}
+# Every level is hashed with all it contains. No settings file comes near this.
+_DEEPEST = 200
 _JS_FORMAT = re.compile(r"\.(?:[cm]?[jt]sx?|jsonc?|json5)$", re.I)
 
 
@@ -442,6 +448,9 @@ def _js(r, text):
     for i, (v, no, _, _) in enumerate(tokens):
         if v in ("[", "{", "("):
             opens.append(i)
+            if len(opens) > _DEEPEST:
+                r.gap("nested too deeply for static extraction", no)
+                return
         elif v in ("]", "}", ")"):
             if opens and (tokens[opens[-1]][0], v) in (("[", "]"), ("{", "}"), ("(", ")")):
                 pairs[opens.pop()] = i

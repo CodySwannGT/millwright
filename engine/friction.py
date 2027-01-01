@@ -13,15 +13,17 @@ SAMPLES = 64
 
 # Never put ticket-supplied fragments or unrecognized strings in telemetry.
 CATEGORIES = {
-    "authorization": {"authorization", "scope_denied", "profile_denied", "controller_advice_only"},
-    "hold": {"held"},
+    "authorization": {"authorization", "scope_denied", "profile_denied", "controller_advice_only",
+                      "start_waiting", "start_outside", "start_not_chosen", "start_ready_is_default", "start_budget",
+                      "start_risk", "start_chain", "prepare_not_approved"},
+    "hold": {"held", "on_hold"},
     "inventory": {"incomplete_inventory"},
-    "tracker": {"tracker_incomplete", "reconciliation"},
+    "tracker": {"tracker_incomplete", "reconciliation", "start_unread"},
     "requirements": {"missing_value", "missing_scope", "missing_acceptance", "missing_risk",
                      "unverified_acceptance", "source_changed", "invalid_scope", "missing_recovery", "missing_budget", "prd_revision", "prd_coverage"},
     "attempt_limit": {"attempt_limit"},
-    "worker": {"revoked", "commission_required"},
-    "capacity": {"capacity", "worker_busy"},
+    "worker": {"revoked", "commission_required", "no_agent", "agent_stuck"},
+    "capacity": {"capacity", "worker_busy", "machine_busy", "start_day", "agent_limit"},
     "verification": {"ci_backpressure"},
 }
 STATIC = {r: category for category, reasons in CATEGORIES.items() for r in reasons}

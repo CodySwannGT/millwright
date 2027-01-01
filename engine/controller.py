@@ -45,6 +45,7 @@ def invoke(q, *, timer=False):
                     "enroll --help": "Preview, enroll or verify a project from GitHub or local Git sources",
                     "login --help": "Sign in to OpenAI or Anthropic on a factory or check both logins",
                     "session --help": "Measure one selected local session on an existing ticket",
+                    "door --help": "Let agents outside the factory ask and open tickets, each place with its own key",
                     "factory --help": "Local operator commands for AWS and SSH, agent skills and MCP",
                     "serve": "Run local controller until stopped",
                     "rpc": "JSON request on stdin",
@@ -69,6 +70,9 @@ def invoke(q, *, timer=False):
             return dict(r, result=pressure, next="Free unprotected storage and run health again.")
     storage_preview = op == "workspace.storage" and "approve" not in a
     snapshot = not restricted and "request" not in q and (op in ("record", "list", "backup.receipt") or storage_preview)
+    # Somebody outside may ask long questions. They read beside the factory's work and never hold it up.
+    outsider = restricted and str(q.get("token", "")).startswith("outside:")
+    snapshot = snapshot or outsider and "request" not in q and op in ("outside.ask", "outside.projects", "outside.tickets")
     c = Context(home, req, op == "setup", snapshot=snapshot)
     r.update(instance=c.instance)
     try:
@@ -77,6 +81,10 @@ def invoke(q, *, timer=False):
             import access
 
             access.authorize(c, q["token"], op, a)
+        elif outsider:
+            import outside
+
+            outside.authorize(c, q["token"], op)
         elif restricted:
             import ops
 
@@ -133,6 +141,8 @@ def invoke(q, *, timer=False):
         )
         if isinstance(result, dict):
             r["evidence"] = result.get("evidence", [])
+        if outsider:
+            outside.used(c)
         if c.db.in_transaction and not c.snapshot:
             if (
                 op
@@ -156,7 +166,13 @@ def invoke(q, *, timer=False):
                     "lanes.status",
                     "lanes.readiness",
                     "quality.guardrails",
+                    "ontology.ask",
+                    "outside.ask",
+                    "outside.projects",
+                    "outside.tickets",
+                    "outside.list",
                     "intake.status",
+                    "intake.past",
                     "objective.result",
                     "capability.inventory",
                     "github.inventory",
@@ -169,6 +185,7 @@ def invoke(q, *, timer=False):
                     "evidence",
                     "audit.verify",
                     "tick",
+                    "dispatch",
                     "logs",
                     "workspace.list",
                 )
@@ -182,7 +199,7 @@ def invoke(q, *, timer=False):
     except Error as e:
         c.db.rollback()
         return dict(
-            r, ok=False, reason=e.code, message=str(e), next="Review status, inputs and governing revisions."
+            r, ok=False, reason=e.code, message=str(e), next=e.next or "Review status, inputs and governing revisions."
         )
     finally:
         c.close()

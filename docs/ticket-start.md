@@ -1,0 +1,176 @@
+# Let tickets start by themselves
+
+Without this setting, every ticket waits until the owner approves it. The owner can give one standing yes for a project instead, with limits. After that, a new ticket starts as soon as it says enough and there is room. Nobody has to move it or approve it first.
+
+It is off until the owner turns it on, for new and for existing factories. `millwright start.show '{"project":"portal"}'`, `status` and the intake row of the readiness report say which it is.
+
+## Turn it on
+
+Preview first. The preview writes nothing. It shows the limits, how many open tickets would start and what the others would wait for.
+
+```sh
+millwright start.set '{"project":"portal","expected":0,"tickets":"everything"}'
+```
+
+Read it, then send the same request with the returned `approve` value. If a limit or the list of included tickets has changed in between, the value no longer fits and the preview has to be read again.
+
+| `tickets` | What starts |
+| --- | --- |
+| `everything` | Every new ticket, unless its status holds it back |
+| `chosen` | Only tickets that somebody gave one of the `ready` statuses |
+| `ask` | Nothing without its own approval |
+
+**Tickets that were there before do not start by surprise.** They wait, also when a tracker is connected later, when a list that the factory already reads becomes a trusted one, and when a list is taken out or removed and connected again. A GitHub App that is only switched off and on again is a pause: what was opened meanwhile starts like any other ticket. To take them along, connect the tracker, let it be read once, and preview with `"waiting":"include"`. The approval covers exactly the tickets that the preview listed. A closed issue is not on that list.
+
+**A closed issue that is opened again counts as a new ticket**, when the factory saw it closed after you made the setting, or after your last `include`. If it cannot tell, for example because the issue was opened again before the next read, the issue waits. Opening it again chooses nothing: with `chosen` it still needs a `ready` status, and a stranger's issue still waits for the team. An issue that the factory reads for the first time after your word counts as new, even if it was opened shortly before.
+
+When you go from `chosen` to `everything`, what nobody chose until then waits too.
+
+## Who works on it
+
+Nobody has to name an agent. A ticket that names none goes to one of the [enrolled agents](control.md#coding-profiles) that may work on this project. The factory picks among them at each start, by the usual rules for cost, quota and routing. `start.show` and the preview list them under `agents`.
+
+- An agent counts when it is enrolled, authorized, not expired, may do `implementation`, and is not limited to other projects. If the project's policy lists `profiles`, only those count.
+- An agent that costs money for each run counts only when the ticket's own budget covers it.
+- If one has used up its quota, the next one takes over. If all have, the tickets [wait and go on by themselves](#when-an-agent-reaches-its-limit).
+- If there is none, the ticket waits with `no_agent`. It goes on by itself as soon as there is one. A [worker on another machine](control.md) that the project's policy lists under `workers` can take it in the meantime. If the project has an agent, such a worker is refused this ticket.
+- A `profile` or `profiles` on the ticket decides instead. So does a change that the ticket brings along in `edits`. A ticket that the owner approved on its own is given to nobody by this rule.
+
+## When an agent reaches its limit
+
+A subscription limit, such as the one for five hours or for a week, resets by itself. Nobody has to do anything about it.
+
+- The agent rests for 10 minutes. After that, one ticket tries it. If the limit still holds, the next rest is twice as long, at most an hour. When the agent works again, the others follow.
+- Meanwhile a ticket goes to another agent that may do it. If there is none, it waits with `agent_limit`. Its draft is kept, and the start does not count as an attempt. `explain` shows in `waits_until` when the agent is tried again. `status` lists the agents that rest under `agents_at_limit`.
+- Work that already runs with this agent goes on.
+- When you change the agent, for example with another sign-in, it is tried at once.
+- After 8 days the reason is `agent_stuck`. No limit lasts that long, so somebody should look at the agent. It is still tried every hour.
+- Two cases still wait for a person with the state `suspended`: the draft could not be saved, or it was advice that somebody asked for.
+
+## Limits
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `ticket_seconds` | 3600 | The most work one ticket may ask for |
+| `ticket_cash` | 0 | The most money one ticket may ask for |
+| `day_tickets` | 20 | Tickets started in any 24 hours |
+| `day_seconds` | 28800 | Work in any 24 hours, with the time reserved for running work. Work that began earlier counts with the part that falls into them. Time in which a ticket [waits for others](execution.md#several-tickets-at-once) is no work and does not count |
+| `day_cash` | 0 | Money in any 24 hours, counted in full while any part of the work falls into them |
+| `chain` | 3 | How many tickets may come out of one another |
+
+A ticket above a limit, or with a risk other than `routine`, waits for its own approval. The setting only stands in for that approval. Missing details, open questions, checks, budgets, allowed paths, credentials and the rules for production stay as they are.
+
+## Whose tickets start
+
+- **The team's.** In Linear and Jira that is everybody except external users and customers. On GitHub it is owners, members and collaborators.
+- **Tools and bots** that open issues on GitHub, when their login is listed in `authors`, for example `["alerts[bot]"]`. `start.show` lists who is waiting outside.
+- **Alerts and the factory's own tickets.** They need no issue in the tracker, but the tracker must be readable.
+- **Not a stranger's.** Somebody on the team can take one over by giving it a `ready` label. That yes holds for the text at that moment. If the text changes, the label has to be removed and set again. A status that new tickets get by themselves is nobody's yes. In Jira, a stranger's ticket has to have been in another status first.
+
+On GitHub, an issue template can set labels by itself. Do not use a label from a template in `ready`.
+
+## Statuses
+
+`ready` and `hold` take the names your tracker shows: the status in Linear and Jira, a label on GitHub. Upper and lower case do not matter. `hold` stops a ticket that has the status, even one with its own approval. Work that is already running stops too, see below. It also counts with `ask`.
+
+With `chosen`, the status that new tickets get by default chooses nothing. For Linear the factory notices this and says `start_ready_is_default`. In Jira, check it yourself.
+
+Changed names in `ready` or `hold` count after the next read of the tracker. If there are `hold` names, no ticket from the tracker starts before that read, not even one with its own approval. Work that is running goes on. Changing only a limit needs no new read.
+
+## Keep one ticket back
+
+Use the `hold` status, `ticket.hold`, or `ticket.revise` with `"authorized":false`. A ticket submitted with `"authorized":false` waits as well.
+
+## Alerts
+
+If the project maps an alert to one known outcome (`review.signals` in its policy, see [ticket refinement](ticket-refinement.md)), the factory fills in that outcome, its check and its paths, and starts. An alert without such a mapping waits for somebody, or the agent below, to say what fixing it means. An alert that has stopped meanwhile is worked on as well, because its cause is usually still there.
+
+## Let an agent fill in what is missing
+
+A ticket from a tracker often has only a title and a few words. Work cannot start before it says which files may change and how to tell that it worked. Name an agent for that in `start.set`:
+
+```json
+{"agent": {"profile": "reader", "revision": 1, "until": 1830000000, "seconds": 900}}
+```
+
+The profile must be authorized for this project, have the `foreman` role and cost nothing extra for each run. `null` takes the agent away again. Without one, such a ticket waits for somebody to add the details.
+
+For each ticket that may start and only lacks details, one at a time for a project:
+
+1. The factory reads the ticket and its comments from the tracker again. If the text is not the one it knows, it waits for the next read.
+2. The agent gets a folder with that text and the current source. It has no network and can only write a report.
+3. The factory checks the report, fills in the ticket, and the ticket starts like any other.
+
+- **What a person wrote stays.** The agent fills only empty fields and what an agent filled in before.
+- **It cannot widen the request.** Whole repositories, files outside `allowed_scope`, more budget and an approval are refused. It can raise the risk to `high`, and then the ticket waits for the owner.
+- **What it wrote is marked.** `explain` and the brief of whoever does the work list the fields and its assumptions under `filled_in_by_agent`. It never counts as a person's answer.
+- **A person can correct it at any time** with `ticket.revise`, and nobody has to. A corrected field belongs to that person from then on, and no agent changes it without asking. Who corrects `verification` also keeps the results it names in `acceptance`. If the work already runs, use `ticket.hold` first.
+- **What only a person can decide becomes a question**, at most three for each ticket, each with a recommended answer. It reaches the project's chat like every other question. After the answer the agent looks again and finishes the ticket.
+- **A changed text is read again.** Only what an agent wrote is replaced. If what a person wrote does not fit the new text any more, the factory shows what would stand there instead and asks. A plain yes puts in exactly that, once, unless somebody wrote on the ticket or approved it in the meantime. After any other answer the person's words stay, and the agent reads the answer. The question does not repeat the old words.
+- **The time counts toward the project's day.** After three tries on the same text, or a report that does not hold up, the ticket waits for a person. That also holds when three answers settled nothing. `start.show` lists those under `filling`, and a `problem` there when the factory could not give out such work at all. When the agent reaches its [subscription limit](#when-an-agent-reaches-its-limit), the ticket waits for it, and that costs no try.
+
+The text of the ticket and its comments is not stored. A ticket whose text seems to hold a credential is not given to an agent. A comment or an answer that seems to hold one is left out.
+
+## Ask and report on the ticket itself
+
+People should not have to look anywhere else. Turn this on in `start.set`, with the names your tracker uses:
+
+```json
+{"tell": {"ask": true, "working": "In Progress", "person": "Needs input", "done": "Done"}}
+```
+
+Leave out what you do not want. The tracker connection must be allowed to write issues: `issue`, or `issues` for a GitHub App. On GitHub the names are labels.
+
+**Whoever can read a ticket can read what the factory writes there.** A question can mention files and details of the source, and a note can name the reason why work stopped. Where the tracker is open to more people than the source, such as public issues for private code, leave `ask` out. The questions then reach the project's chat only. The status tells nothing but where the work is.
+
+- **A question** appears as one comment, with a recommended answer. Somebody on the team answers in a comment below it, in their own words. "As recommended" is enough. An answer in chat counts too.
+- **Whose answer counts.** Only a person whom the tracker itself names as part of the team. On GitHub that is an owner, member or collaborator, in Linear a user of the workspace, in Jira an account that is not a customer or an app. These are the people whose tickets start by themselves. `authors` lets a tool open tickets, never answer. Names, bots and everything unclear do not count. On GitHub, somebody who hides their membership in the organization may count as outside. Add them to the repository. If anybody with an Atlassian account may comment in your Jira project, leave `ask` out.
+- **Give the factory an account of its own.** With a GitHub App it has one. A token may belong to a person. Then the factory's own comments are told apart only by their mark, and anything else that posts with that token can answer as that person. The preview of `start.set` and `start.show` warn about every connection where this is possible.
+- **What counts is their own words.** Quoted or copied lines of the question are left out. The answer is taken once. Changing or deleting the comment later changes nothing. If it settles nothing, the agent reads what was written since and asks again. An answer that seems to hold a password is not taken, and the ticket says so.
+- **The status** shows that the ticket is being worked on, needs a person or is done. After an answer the ticket goes back to where it was.
+- **Only questions from the agent that fills in tickets** are written on the ticket. A question for other people stays where it was asked, and the ticket only says that a decision is open. While `ask` is on, that agent does not see comments from outside the team, so that nobody there can steer what is asked.
+- **When an agent gives up**, work stops without a result, its tries are used up, only the owner can start it, or a ticket seems to hold a password, the ticket says so once. A fault that can pass bothers nobody.
+- **What was finished before** you turned this on is left alone.
+- **A ticket on hold or closed stays there.** The factory looks again just before each move. What it has to say, it says after the hold.
+- **The factory does not argue.** If somebody moves the ticket, it stays there until something new happens.
+- **When work is cancelled**, the factory takes its own status or label back and says nothing.
+- **Where the factory puts a ticket is nobody's yes.** With `chosen`, only a person's move to a `ready` status counts.
+- **A comment is never sent twice.** If the tracker did not confirm one, the question still waits in the factory and in chat.
+
+`start.show` lists under `on_the_tickets` how many tickets wait for an answer and what did not work, for example `unknown_status`. `null` turns it off.
+
+## When an agent notices something else
+
+An agent never widens its own ticket. While tickets start by themselves, it may end its work with a short list of faults it saw elsewhere. Each becomes a ticket of its own and follows the same rules as any other. An agent fills in what is missing if you allow that. Then the ticket starts as soon as there is room.
+
+- **At most three for each ticket**, however often it is tried. Only faults that would do harm, no wishes and no matters of taste.
+- **Nothing twice.** A fault with the same title as a ticket that is open, or that somebody cancelled, opens nothing. If it was fixed, or closed as done in the tracker, and is back, it does. A ticket that somebody closed there as "canceled", "not planned" or "won't do" is a no.
+- **A chain ends.** After `chain` tickets that came out of one another, the next one waits for the owner and says `start_chain`.
+- **It is not part of the first ticket.** It has its own budget and its own release note. `explain` shows where it was noticed under `noticed_in`.
+- **What came out of a stranger's ticket waits.** Somebody said yes to that ticket, not to what its text may lead an agent to.
+- **A key is not repeated.** A key or password in the source is worth a ticket. The ticket says where it is and leaves the value out.
+- **A bad list changes nothing** about the work it came with. What was wrong is in an event of kind `notice_ignored`.
+
+These tickets are in the factory only. They do not appear in Linear, Jira or GitHub.
+
+## Turn it off
+
+Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on the standing yes is not delivered. It stops when its current step ends, and goes on by itself when the setting comes back. Finished steps are kept. If an agent was in the middle of writing, that step is done again. Such a stop does not count as a failed try. The same happens when a ticket gets a `hold` status and later leaves it.
+
+When the owner changes who may start (`tickets`, `ready` or `authors`), work that has begun is checked again as if it were new. If it no longer fits, it stops in the same way. `start.show` and `status` then list it under `stopped`, with what was allowed before and what is allowed now. Limits for one ticket are checked again every time.
+
+## For maintainers
+
+One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). With an agent it also has `agent`. No record means `ask`. What an agent did with a ticket is in a record of kind `ticket_fill`, and what the factory said on it in one of kind `ticket_voice`. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
+
+An older version ignores the record. After a rollback every ticket needs its own approval again. The older version suspends running work that relied on the setting and does not deliver it. `explain` and `status` then say `authorization`. After the next update the setting counts again, and that work goes on by itself unless something had already landed or something else is in the way.
+
+An older version reads no status in the tracker, so a `hold` status is also kept on the ticket itself, as `"hold":"tracker"`. After a rollback:
+
+- A ticket that had a `hold` status at the last read stays back, also one with its own approval. `explain` then says `held`. Work that is running on it is suspended. If the ticket has its own approval, that work does not go on by itself later: approve the ticket again with `ticket.revise`.
+- A ticket that gets a `hold` status only then is not held back. Use `ticket.hold` for it.
+- A ticket that leaves its `hold` status only then stays back until somebody lifts it with `ticket.hold`, or until the next update.
+
+After the next update the status counts again. What was read before the rollback still counts for an issue that has not changed since. For a changed issue the older version has dropped it. If there are `hold` names, that ticket starts only after the next read. A hold that the owner set with `ticket.hold` is never changed by any of this. In this version `ticket.hold` with `false` lifts only the owner's own hold. If the status holds the ticket back too, or is not known yet, the answer says `"hold":"tracker"`.
+
+Projects with [delivery lanes](delivery-lanes.md) cannot use it. Their tickets need an approval for the exact branch.

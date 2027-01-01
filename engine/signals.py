@@ -11,6 +11,9 @@ import urllib.request
 import delivery_checks
 import ops
 import ticket_investigation
+import ticket_start
+import ticket_voice
+import trackers
 from core import Error, canonical, digest, now, require, safe
 from operations import SIGNALS as OPS
 
@@ -70,9 +73,13 @@ def plan(c, a):
         require(a.get("preference", "decisions") in ("decisions", "digest", "off"), "preference")
     if a.get("hosted"):
         require(
-            provider in TRACKERS and p.get("tracker", id) == id and "sync" in a["actions"],
+            provider in TRACKERS and "sync" in a["actions"],
             "authority_conflict",
         )
+        trackers.single(c, p, dict(id=id, provider=provider, origin=origin, target=target))
+    if "repo" in a:
+        require(provider in TRACKERS and a["repo"] in p["mirrors"], "route_repository",
+                "repo names the repository of this project that the issue list belongs to.")
     route = {
         k: a[k]
         for k in (
@@ -96,6 +103,7 @@ def plan(c, a):
             "service",
             "ticket",
             "thread",
+            "repo",
         )
         if k in a
     }
@@ -159,7 +167,8 @@ def http(c, r, path, body=None, key=None, method=None):
     if r.get("auth") == "public":
         require(r["provider"] == "github" and r["origin"] == "https://api.github.com"
                 and body is None and method in (None, "GET")
-                and path.startswith("/repos/" + r["target"] + "/issues?"), "public_read_only")
+                and re.fullmatch("/repos/" + re.escape(r["target"]) + r"/issues(\?.*|/\d+(/comments\?per_page=100(&page=\d+)?)?)", path),
+                "public_read_only")
         headers["Accept"] = "application/vnd.github+json"
     else:
         token = ops.secret(c, r["credential"], "integration:" + r["id"], r["project"])
@@ -201,7 +210,11 @@ def http(c, r, path, body=None, key=None, method=None):
         raise Error("unavailable")
 
 
-def tracked(c, r):
+FIXED = {"done", "fixed", "complete", "completed", "resolved", "closed", "released", "deployed", "shipped"}
+
+
+def tracked(c, r, *, facts=False):
+    """Every issue. With facts, also its status or labels, whether somebody outside opened it, and whether it was done."""
     provider = r["provider"]
     target = r["target"]
     cursor = None
@@ -231,6 +244,10 @@ def tracked(c, r):
                         x["state"] == "closed",
                         0,
                         x.get("body") or "",
+                        *([dict(finished=x["state"] == "closed" and x.get("state_reason") not in ("not_planned", "duplicate"),
+                                marks=[item["name"] for item in x["labels"]], author=(x.get("user") or {}).get("login"), default=False,
+                                outside=x.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"))]
+                          if facts else []),
                     )
                 )
             if len(data) < 100:
@@ -241,10 +258,15 @@ def tracked(c, r):
                 r,
                 "/graphql",
                 dict(
-                    query="query($id:String!,$after:String){team(id:$id){issues(first:100,after:$after){nodes{id title description updatedAt priority state{type}} pageInfo{hasNextPage endCursor}}}}",
+                    query="query($id:String!,$after:String){team(id:$id){" + ("defaultIssueState{name} " if facts else "")
+                    + "issues(first:100,after:$after){nodes{id title description updatedAt priority "
+                    + ("state{name type} externalUserCreator{id}" if facts else "state{type}")
+                    + "} pageInfo{hasNextPage endCursor}}}}",
                     variables=dict(id=target, after=cursor),
                 ),
-            )["data"]["team"]["issues"]
+            )["data"]["team"]
+            default = (data.get("defaultIssueState") or {}).get("name")
+            data = data["issues"]
             info = data["pageInfo"]
             require(isinstance(data["nodes"], list) and type(info["hasNextPage"]) is bool, "invalid_page")
             for x in data["nodes"]:
@@ -259,6 +281,8 @@ def tracked(c, r):
                         state in ("completed", "canceled"),
                         5 - (x.get("priority") or 5),
                         x.get("description") or "",
+                        *([dict(finished=state == "completed", marks=[x["state"]["name"]], author=None, outside=bool(x.get("externalUserCreator")),
+                                default=x["state"]["name"] == default)] if facts else []),
                     )
                 )
             if not info["hasNextPage"]:
@@ -267,7 +291,7 @@ def tracked(c, r):
         else:
             query = dict(
                 jql=f'project = "{target}" ORDER BY created ASC',
-                fields=["summary", "updated", "status", "priority", "description"],
+                fields=["summary", "updated", "status", "priority", "description", *(["creator", "reporter", "resolution"] if facts else [])],
                 maxResults=100,
             )
             if cursor:
@@ -287,6 +311,13 @@ def tracked(c, r):
                         state == "done",
                         -int((f.get("priority") or {}).get("id", 0)),
                         canonical(f.get("description")),
+                        # "Won't Do" or "Canceled" says that somebody decided against it. Projects have names of their own, so an
+                        # unknown one counts as that too. Either of the two may be the only one that says it.
+                        *([dict(finished=state == "done" and {f["status"]["name"].casefold(),
+                                                              ((f.get("resolution") or {}).get("name") or "Done").casefold()} <= FIXED,
+                                marks=[f["status"]["name"]], author=None, default=None,
+                                outside=any((f.get(who) or {}).get("accountType") == "customer" for who in ("creator", "reporter")))]
+                          if facts else []),
                     )
                 )
             if data.get("isLast") is True:
@@ -296,6 +327,76 @@ def tracked(c, r):
             require(isinstance(cursor, str) and cursor.strip() and cursor not in seen, "pagination_gap")
             seen.add(cursor)
     raise Error("page_budget")
+
+
+def plain(node):
+    """The words of a Jira document, one line for each paragraph or list item."""
+    if isinstance(node, dict):
+        inner = "".join(plain(child) for child in node.get("content") or [])
+        attrs = node.get("attrs") or {}
+        if node.get("type") == "blockquote":
+            return "".join("> " + line + "\n" for line in inner.splitlines())
+        own = node.get("text") or ("\n" if node.get("type") == "hardBreak" else "") or str(attrs.get("text") or attrs.get("url") or "")
+        return own + inner + ("\n" if node.get("type") in ("paragraph", "heading", "codeBlock", "tableRow") else "")
+    return node if isinstance(node, str) else ""
+
+
+def read_ticket(c, r, key):
+    """One issue as people wrote it, with every comment. For the moment only: nothing here is stored.
+
+    A comment is from the team only when the tracker says so. A name proves nothing, and what is unclear is outside.
+    """
+    require("sync" in r["actions"] and r["enabled"], "denied")
+    if r["provider"] == "github":
+        require(re.fullmatch("[0-9]{1,12}", key), "invalid_ticket")
+        base = f"/repos/{r['target']}/issues/{key}"
+        x, notes = http(c, r, base), []
+        for page in range(1, 11):
+            more = http(c, r, base + "/comments?per_page=100" + (f"&page={page}" if page > 1 else ""))
+            notes += more
+            if len(more) < 100:
+                break
+        else:
+            raise Error("page_budget")
+        rows = [dict(id=str(n.get("id")), at=n["created_at"], bot=(who := n.get("user") or {}).get("type") == "Bot", by=who.get("login"),
+                     outside=who.get("type") != "User" or n.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"),
+                     text=n.get("body") or "") for n in notes]
+        return dict(title=x["title"], text=x.get("body") or "", comments=rows)
+    if r["provider"] == "linear":
+        rows, after = [], None
+        for page in range(10):
+            x = http(c, r, "/graphql", dict(query="query($id:String!,$after:String){issue(id:$id){title description "
+                     "comments(first:100,after:$after){nodes{id body createdAt user{id app} externalUser{id} botActor{id}} "
+                     "pageInfo{hasNextPage endCursor}}}}", variables=dict(id=key, after=after)))["data"]["issue"]
+            rows += [dict(id=str(n.get("id")), at=n["createdAt"], by=(who := n.get("user") or {}).get("id"),
+                          bot=bool(n.get("botActor") or who.get("app")),
+                          outside=bool(who.get("app") is not False or n.get("externalUser") or n.get("botActor")),
+                          text=n["body"])
+                     for n in x["comments"]["nodes"]]
+            after = x["comments"]["pageInfo"]["endCursor"]
+            if not x["comments"]["pageInfo"]["hasNextPage"]:
+                break
+        else:
+            raise Error("page_budget")
+        return dict(title=x["title"], text=x.get("description") or "", comments=sorted(rows, key=lambda n: n["at"]))
+    require(r["provider"] == "jira" and re.fullmatch("[A-Za-z][A-Za-z0-9_]*-[0-9]+", key), "invalid_ticket")
+    f = http(c, r, f"/rest/api/3/issue/{key}?fields=summary,description,comment")["fields"]
+    notes = f.get("comment") or {}
+    rows = notes.get("comments", [])
+    if notes.get("total", len(rows)) > len(rows):
+        rows = []
+        for page in range(10):
+            more = http(c, r, f"/rest/api/3/issue/{key}/comment?maxResults=100&startAt={len(rows)}")
+            rows += more["comments"]
+            if len(rows) >= more["total"] or not more["comments"]:
+                break
+        else:
+            raise Error("page_budget")
+    rows = [dict(id=str(n.get("id")), at=n["created"], outside=(who := n.get("author") or {}).get("accountType") != "atlassian" or who.get("active") is False,
+                 bot=who.get("accountType") == "app", by=who.get("accountId"), text=plain(n["body"]).strip())
+            for n in rows]
+    return dict(title=f["summary"], text=plain(f.get("description")).strip(), comments=sorted(rows, key=lambda n: n["at"]),
+                body_hash=digest(canonical(f.get("description"))))
 
 
 def clean(text, *, limit=500):
@@ -318,7 +419,19 @@ def heading(title):
     try:
         return clean(title) or NO_TITLE
     except Error:
-        return LEFT_OUT + digest(title)[:12] + "]"
+        return _note(title)
+
+
+def _note(title):
+    return LEFT_OUT + digest(title)[:12] + "]"
+
+
+def same_title(kept, title):
+    """Whether an unchanged issue explains the title kept here. Which titles get a note depends on the rules of each version.
+
+    The digest in a note is short, so two titles can share one. This never keeps an approval.
+    """
+    return (kept or NO_TITLE) in (heading(title), _note(title), " ".join(title.split())[:500])
 
 
 def stands_in(title):
@@ -368,7 +481,7 @@ def handoff(c, r, a):
                 and link["id"] == digest([project, link["external"]]) == ticket["dedup"]
                 and ticket["external"] == link["external"] == prior["id"] + "/" + number
                 and revision == link["revision"] == ticket["tracker_revision"]
-                and heading(title) == (ticket["title"] or NO_TITLE) and closed == ticket["external_closed"]
+                and same_title(ticket["title"], title) and closed == ticket["external_closed"]
                 and priority == ticket["priority"] and digest(body) == link.get("body_hash"),
                 "handoff_mismatch")
         changes.append(dict(number=number, ticket=ticket["id"], ticket_rev=ticket["rev"],
@@ -399,8 +512,9 @@ def handoff(c, r, a):
 def sync(c, r, *, open_only=False):
     require("sync" in r["actions"] and r["enabled"], "denied")
     snapshot = False
+    rule = ticket_start.watched(c, r["project"])
     try:
-        rows = tracked(c, r)
+        rows = tracked(c, r, facts=bool(rule))
         c.db.execute("SAVEPOINT tracker_snapshot")
         snapshot = True
         require(len(rows) == len({x[0] for x in rows}), "overlap")
@@ -415,8 +529,8 @@ def sync(c, r, *, open_only=False):
             taken = {s["external"].split("/", 1)[1] for s in github_links(c, r) if s["route"] != r["id"]}
             require(not any(row[0] in taken for row in rows), "github_handoff_required")
         seen = set()
-        for key, rev, title, closed, priority, body in rows:
-            title = heading(title)
+        for key, rev, title, closed, priority, body, *fact in rows:
+            title, given = heading(title), title
             require(isinstance(rev, str) and rev, "source_revision")
             ext = r["id"] + "/" + key
             seen.add(ext)
@@ -438,9 +552,9 @@ def sync(c, r, *, open_only=False):
                 )
             else:
                 t = c.need("ticket", old["ticket"])
-            body_hash = digest(body)
+            body_hash, again = digest(body), bool(old and t.get("external_closed") and not closed)
             if old and old["revision"] == rev:
-                require((t["title"] or NO_TITLE) == title and old.get("body_hash", body_hash) == body_hash
+                require(same_title(t["title"], given) and old.get("body_hash", body_hash) == body_hash
                         and t.get("external_closed") == closed and t["priority"] == priority,
                         "conflicting_revision")
             # Preserve only the digest. Changes to free-form requirements need
@@ -475,9 +589,11 @@ def sync(c, r, *, open_only=False):
                         authorized=False if changed else t["authorized"],
                     ),
                 )
-            if old.get("revision") != rev or "body_hash" not in old:
+            noted = dict(seen=ticket_start.observe(rule, old, title, body_hash, fact[0], lambda marks: ticket_voice.placed(c, t, r, marks), closed, again)) if rule else {}
+            if old.get("revision") != rev or "body_hash" not in old or noted and old.get("seen") != noted["seen"]:
                 c.put("source", source, dict(route=r["id"], revision=rev, ticket=t["id"],
-                                             external=ext, body_hash=body_hash))
+                                             external=ext, body_hash=body_hash, **noted))
+            ticket_start.mirror(c, t, bool(noted and noted["seen"]["hold"]))
             for marker in re.findall("mw-([a-f0-9]{64})", body):
                 e = c.get("effect", marker)
                 if e and e["route"] == r["id"] and e["action"] == "issue" and e["state"] == "uncertain":
@@ -493,6 +609,8 @@ def sync(c, r, *, open_only=False):
                 if link and link["route"] == r["id"] and link["external"] in seen:
                     ticket_investigation.linked(c, c.put("signal", signal["id"], dict(
                         signal, ticket=link["ticket"], disposition="linked", pending_source=None)))
+        if rule and rule["tickets"] != "ask":
+            ticket_start.first_read(c, rule, r["id"])
         c.db.execute("RELEASE tracker_snapshot")
         return c.put("sync", r["id"], dict(complete=True, count=len(seen), cursor=digest(rows), failures=0, **options))
     except (Error, KeyError, ValueError, TypeError) as e:
@@ -518,7 +636,7 @@ def outbound(r, action, b, key):
     target = r.get("target")
     marker = "mw-" + key
     if action == "notify":
-        text = clean(b["text"])
+        text = clean(b["text"], limit=4000)  # Whoever answers has to see all of the question, and its number at the end.
         thread = b.get("thread")
         if p == "slack":
             payload = dict(channel=r["channel"], text=text, mrkdwn=False, unfurl_links=False)
@@ -561,6 +679,19 @@ def outbound(r, action, b, key):
                     ),
                 )
             )
+    if action == "comment":
+        # Keep the lines of a list. The marker shows later whether an unanswered request arrived.
+        clean(b["text"])
+        require(len(b["text"]) <= 4500, "oversize")
+        body, ident = b["text"] + "\n\n" + marker, b["ticket"]
+        if p == "github":
+            return f"/repos/{target}/issues/{int(ident)}/comments", dict(body=body)
+        if p == "linear":
+            return "/graphql", dict(query="mutation($input:CommentCreateInput!){commentCreate(input:$input){success comment{id}}}",
+                                    variables=dict(input=dict(issueId=ident, body=body)))
+        require(re.fullmatch("[A-Za-z][A-Za-z0-9_]*-[0-9]+", ident), "invalid_ticket")
+        return f"/rest/api/3/issue/{ident}/comment", dict(body=dict(type="doc", version=1, content=[
+            dict(type="paragraph", content=[dict(type="text", text=line)]) for line in body.splitlines() if line]))
     require(p == "github", "unsupported")
     base = "/repos/" + target
     if action == "pr":
@@ -597,7 +728,7 @@ def outbound(r, action, b, key):
 
 
 def send(c, r, action, key, b, *, question=None):
-    require(action in r["actions"] and r["enabled"], "denied")
+    require({"comment": "issue"}.get(action, action) in r["actions"] and r["enabled"], "denied")
     eid = digest([c.instance, r["id"], action, key])
     fp = digest(b)
     old = c.get("effect", eid)
@@ -650,9 +781,9 @@ def send(c, r, action, key, b, *, question=None):
             require(guard(c, ticket["id"], ticket["attempt"]) == ticket, "review_changed")
         result = http(c, r, path, body, eid)
         if r["provider"] == "linear":
-            record = result["data"]["issueCreate"]
+            record = result["data"]["commentCreate" if action == "comment" else "issueCreate"]
             require(record["success"], "provider_error")
-            result = record["issue"]
+            result = record["comment" if action == "comment" else "issue"]
         if r["provider"] == "telegram":
             result = result["result"]
         receipt = next((result[k] for k in ("id", "key", "message_id", "ts") if k in result), None)
@@ -1149,7 +1280,7 @@ def chat(c, r, e):
             require(isinstance(external, str) and external, "hosted_issue_required",
                     "Create or select an issue in the hosted tracker and supply its route/ID.")
             link = c.get("source", digest([project["id"], external]))
-            require(link and link["route"] == project["tracker"], "pending_sync")
+            require(link and link["route"] in trackers.of(project), "pending_sync")
             return dict(ticket=link["ticket"], linked=True, authorized=False)
         t = c.call("ticket.submit", dict(project=r["project"], title=clean(x["title"]), source=r["provider"]))
         return dict(ticket=t["id"], authorized=False)
@@ -1314,7 +1445,7 @@ def handle(c, op, a):
             return r
         if r.get("hosted"):
             p = c.need("project", r["project"])
-            c.put("project", p["id"], dict(p, tracker=r["id"]))
+            trackers.save(c, p, trackers.joined(p, r["id"]))
         return save_route(c, r, a.get("expected", 0))
     if op == "integrations.status":
         return [dict(route=r, sync=c.get("sync", r["id"]), health=health(c, r)) for r in c.all("route")]
@@ -1323,6 +1454,7 @@ def handle(c, op, a):
         return dict(
             routes=[r for r in c.all("route") if r["project"] == p["id"]],
             tracker=p.get("tracker", "local"),
+            trackers=trackers.of(p),
             sources=c.call("ontology.search", dict(project=p["id"], query="webhook integration workflow"))[
                 "sources"
             ],
@@ -1343,8 +1475,11 @@ def handle(c, op, a):
     r = c.need("route", a.get("route", a.get("id")))
     if op == "integrations.remove":
         require(r.get("owned"), "not_owned")
+        ticket_start.start_anew(c, r["project"], {r["id"]})
         if r.get("hosted"):
             c.put("sync", r["id"], dict(complete=False, reason="disabled"))
+            p = c.need("project", r["project"])
+            trackers.save(c, p, trackers.without(p, r["id"]))
         return c.put("route", r["id"], dict(r, enabled=False), a["expected"])
     require(r["enabled"], "disabled")
     if op == "integrations.handoff":
