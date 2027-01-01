@@ -183,7 +183,7 @@ def run(s, head):
         except subprocess.TimeoutExpired:
             stop(1, "timeout")
         if gone.is_set():
-            stop(1, "the connection ended")
+            stop(75, "the connection ended")
         if rc not in (0, 1):
             stop(75, "the container did not start or was ended on this machine")
         return rc
