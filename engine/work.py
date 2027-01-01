@@ -295,21 +295,26 @@ def goes_out(t, worker="local", moves=None):
     return worker == "local" and moves is not False and not drafted(t)
 
 
-def placement(c, p, t, worker="local", reads=None, moves=None):
-    """What keeps this machine from one more session, and the other machine that takes it instead."""
+def occupied(c, t, worker="local", reads=None):
+    """Which limits of this machine leave no place. Work that has begun and needs no agent any more asks only for these."""
     reads = reads or _QueueReads(c)
     s, w = c.need("system", "instance"), c.need("worker", worker)
     here = [a for a in reads.active if not reach.out(a) and not faults.rests(a)]
     reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
+    return [name for name, yes in (
+        ("worker_busy", sum(a["worker"] == worker for a in here) >= w["slots"]),
+        ("capacity", len(here) >= s["slots"] - reserve),
+        ("machine_busy", s["autonomous"] and worker == "local" and reads.machine_busy)) if yes]
+
+
+def placement(c, p, t, worker="local", reads=None, moves=None):
+    """What keeps this machine from one more session, and the other machine that takes it instead."""
+    reads = reads or _QueueReads(c)
     agents = ticket_start.workers(c, p, t)
     names = economy._options(t) if agents is None else agents
     # The limit belongs to the login of this machine. Another one has its own.
     rest = agent_limit.waiting(c, names, reads.active) if worker == "local" else None
-    full = [rest["reason"]] if rest else []
-    full += [name for name, yes in (
-        ("worker_busy", sum(a["worker"] == worker for a in here) >= w["slots"]),
-        ("capacity", len(here) >= s["slots"] - reserve),
-        ("machine_busy", s["autonomous"] and worker == "local" and reads.machine_busy)) if yes]
+    full = ([rest["reason"]] if rest else []) + occupied(c, t, worker, reads)
     return full, reach.free(c, p, t, names, reads.active) if full and goes_out(t, worker, moves) else None
 
 
@@ -1176,8 +1181,7 @@ def returns(c, x, early=False):
     """Whether an attempt that rests takes a place again. After its pause it waits for a free one like any other ticket."""
     if faults.until(x) and not early:
         return False
-    t = c.need("ticket", x["ticket"])
-    return not placement(c, c.need("project", t["project"]), t, moves=False)[0]
+    return not occupied(c, c.need("ticket", x["ticket"]))
 
 
 def _lost(c):
