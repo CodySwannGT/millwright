@@ -32,6 +32,13 @@ jobs:
           persist-credentials: false
       - name: Fetch what the tests need
         run: make deps
+      - name: Fetch the age tools that checks.yml uses
+        run: |
+          curl --fail --silent --show-error --retry 2 --max-time 30 \
+            https://deb.debian.org/debian/pool/main/a/age/age_1.1.1-1+b3_amd64.deb -o "$RUNNER_TEMP/age.deb"
+          echo "574664c44f1c69ec9cb8f6f25ae3eaba647c923f62b65cca5086c899c1c26e09  $RUNNER_TEMP/age.deb" | sha256sum -c -
+          dpkg-deb --extract "$RUNNER_TEMP/age.deb" "$RUNNER_TEMP/age"
+          echo "$RUNNER_TEMP/age/usr/bin" >> "$GITHUB_PATH"
       - name: Let Playwright's browser use its sandbox
         run: |
           # Ubuntu allows user namespaces only for programs with a profile. The runner's Chrome has one.
