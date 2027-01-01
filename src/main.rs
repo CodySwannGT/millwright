@@ -21,6 +21,7 @@ mod ci;
 mod engine;
 mod gateway;
 mod mcp;
+mod operator;
 mod pyj;
 mod session;
 mod tunnel;
@@ -343,6 +344,10 @@ fn run() -> Result<bool> {
                 "gateway.py" => match gateway::main(&root()?, &words[skip..]) {
                     Ok(ok) => return Ok(ok),
                     Err(why) => engine::record(&home(), "gateway", why),
+                },
+                "operator_agent.py" => match operator::main(&root()?, &words[skip..]) {
+                    Ok(ok) => return Ok(ok),
+                    Err(why) => engine::record(&home(), "operator_agent", why),
                 },
                 _ => {}
             }

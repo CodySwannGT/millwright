@@ -142,7 +142,12 @@ identical results.
   `scripts/gateway.py`) and `src/mcp.rs` (from `examples/product/mcp_stdio.py`); `--remote`, the
   gateway host commands and the AWS helpers stay in the scripts for now.
   `tests/test_gateway_engines.py` answers both from one scripted stand-in gateway and compares
-  output, exit and every request the gateway received. Differentials run the scripts on Python
+  output, exit and every request the gateway received. `millwright factory agent` and `factory
+  mcp` run `src/operator.rs` (from `scripts/operator_agent.py`); `mcp --update-holds` and
+  `--approve-hold` stay in the script until the update checks are ported.
+  `tests/test_operator_engines.py` rebuilds each case at one path for both engines and compares
+  output, exit and the files left behind. The new ports read JSON with `signed_zero`, as Python's
+  float keeps `-0.0`. Differentials run the scripts on Python
   3.14 (`MW_PYTHON314` in CI): older versions differ in nesting limits and argparse text, which
   the ports follow only for 3.14. `tools/pin-sources.py` pins the scripts too, so a change on
   main flags the port.

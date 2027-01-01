@@ -161,12 +161,7 @@ impl Client {
             )],
             true,
         );
-        if let J::Dict(pairs) = &mut call
-            && let Some((_, J::Dict(notes))) = pairs.iter_mut().find(|(k, _)| k == b"annotations")
-            && let Some((_, v)) = notes.iter_mut().find(|(k, _)| k == b"openWorldHint")
-        {
-            *v = J::Bool(true);
-        }
+        open_world(&mut call);
         Client {
             path: path.to_string(),
             tools: vec![("gateway_list".into(), list), ("gateway_call".into(), call)],
@@ -198,8 +193,18 @@ impl Product for Client {
     }
 }
 
+/// `spec["annotations"]["openWorldHint"] = True`.
+pub(crate) fn open_world(spec: &mut J) {
+    if let J::Dict(pairs) = spec
+        && let Some((_, J::Dict(notes))) = pairs.iter_mut().find(|(k, _)| k == b"annotations")
+        && let Some((_, v)) = notes.iter_mut().find(|(k, _)| k == b"openWorldHint")
+    {
+        *v = J::Bool(true);
+    }
+}
+
 /// `VERSION` from `factory_common`: the newest release in docs/changelog.json.
-fn version(root: &Path) -> Option<String> {
+pub(crate) fn version(root: &Path) -> Option<String> {
     let raw = std::fs::read(root.join("docs/changelog.json")).ok()?;
     let v: serde_json::Value = serde_json::from_slice(&raw).ok()?;
     v["history"][0]["version"].as_str().map(str::to_string)

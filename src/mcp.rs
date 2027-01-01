@@ -250,6 +250,7 @@ pub fn serve<P: Product>(server: &mut Server<P>) -> std::io::Result<()> {
                 text,
                 Options {
                     unique_keys: true,
+                    signed_zero: true,
                     ..Options::default()
                 },
             )

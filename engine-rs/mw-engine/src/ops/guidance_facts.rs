@@ -88,6 +88,7 @@ pub fn parse(text: &str) -> Result<J, Invalid> {
             decimal: true,
             no_constants: true,
             unique_keys: true,
+            ..Options::default()
         },
     )
 }

@@ -197,8 +197,6 @@ fn seconds(micros: i64) -> f64 {
 
 // ---- subprocesses ----
 
-/// `subprocess.run(cmd, input=, capture_output=True, timeout=)`: the exit code (`None` for a
-/// signal) and stdout. TimeoutExpired kills the child.
 /// `subprocess.run(cmd, input=, capture_output=True, timeout=)` for other ported helpers: the
 /// exit status and standard output, or `None` where Python raises (OSError, TimeoutExpired).
 pub(crate) fn run(

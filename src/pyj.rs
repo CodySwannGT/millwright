@@ -215,7 +215,12 @@ fn string(x: &[u8], out: &mut String) {
 
 /// `json.loads(bytes)` as Python reads a reply: `None` where Python raises ValueError, or where
 /// the bytes hold a lone surrogate Rust cannot keep.
+/// A float zero keeps its sign, as Python's float does.
 pub fn loads_bytes(data: &[u8], o: Options) -> Option<J> {
+    let o = Options {
+        signed_zero: true,
+        ..o
+    };
     let decoded = mw_engine::pylib::json::decode(data).ok()?;
     if decoded.surrogates {
         return None;
@@ -228,7 +233,11 @@ mod tests {
     use super::*;
 
     fn enc(text: &str) -> String {
-        let j = mw_engine::pylib::json::loads(text, Options::default()).unwrap();
+        let o = Options {
+            signed_zero: true,
+            ..Options::default()
+        };
+        let j = mw_engine::pylib::json::loads(text, o).unwrap();
         encode(&j).unwrap_or_else(|_| "ValueError".into())
     }
 
@@ -248,6 +257,7 @@ mod tests {
             (r#"{"a":1,"a":2}"#, r#"{"a":2}"#),
             ("12345678901234567890123", "12345678901234567890123"),
             ("-100", "-100"),
+            ("[-0.0,0.0,-0e5,-0,0e-3]", "[-0.0,0.0,-0.0,0,0.0]"),
             ("1e400", "ValueError"),
             ("NaN", "ValueError"),
             (

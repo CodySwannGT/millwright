@@ -51,7 +51,7 @@ OK_LIST = b'{"ok":true,"result":[{"operation":"views.read","fields":["views"]},{
 # The deepest values a reply line of 65537 bytes can hold.
 DEEP_DICT = b'{"ok":true,"result":' + b'{"":' * 13000 + b'1' + b'}' * 13000 + b'}\n'
 DEEP_LIST = b'{"ok":true,"result":' + b'[' * 32700 + b']' * 32700 + b'}\n'
-OK_CALL = b'{"ok": true, "result": {"views": 12345678901234567890, "rate": 1.5e3, "note": "caf\\u00e9 \\ud83d\\ude00", "x": null}}\n'
+OK_CALL = b'{"ok": true, "result": {"views": 12345678901234567890, "rate": 1.5e3, "note": "caf\\u00e9 \\ud83d\\ude00", "x": null, "z": -0.0, "w": [0.0, -0e3, 1.5e-7]}}\n'
 
 
 class GatewayEngines(unittest.TestCase):

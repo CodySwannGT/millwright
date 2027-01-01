@@ -156,6 +156,9 @@ pub struct Options {
     pub no_constants: bool,
     /// An `object_pairs_hook` that rejects a repeated key.
     pub unique_keys: bool,
+    /// Keep the sign of a float zero (`-0.0`), which Python's `float` keeps and prints. Without
+    /// it a zero is unsigned, as Python's `==` sees it.
+    pub signed_zero: bool,
 }
 
 enum Frame {
@@ -464,7 +467,15 @@ fn scalar(s: &[u8], i: &mut usize, o: Options) -> Result<J, Invalid> {
             return Err(Invalid);
         }
     }
-    Ok(J::Float(Num::new(neg, &coefficient, e)))
+    let n = Num::new(neg, &coefficient, e);
+    if o.signed_zero && neg && !o.decimal && n.digits == "0" {
+        return Ok(J::Float(Num {
+            neg: true,
+            digits: "0".into(),
+            exp: 0,
+        }));
+    }
+    Ok(J::Float(n))
 }
 
 fn hex4(s: &[u8], at: usize) -> Result<u32, Invalid> {
@@ -593,6 +604,7 @@ mod tests {
             decimal: true,
             no_constants: true,
             unique_keys: true,
+            ..Options::default()
         };
         assert!(loads("{\"a\":1,\"a\":2}", strict).is_err());
         assert!(loads("NaN", strict).is_err());

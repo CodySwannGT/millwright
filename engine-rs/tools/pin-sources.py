@@ -22,6 +22,7 @@ CLI = {
     "src/session.rs": ["scripts/session.py", "scripts/agent_usage.py"],
     "src/gateway.rs": ["scripts/gateway.py"],
     "src/mcp.rs": ["examples/product/mcp_stdio.py"],
+    "src/operator.rs": ["scripts/operator_agent.py"],
 }
 
 

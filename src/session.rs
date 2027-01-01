@@ -185,7 +185,7 @@ fn parse(argv: &[String]) -> Option<Args> {
 
 /// `pathlib.PurePosixPath(text)` as a string: repeated and trailing slashes and `.` parts go, two
 /// leading slashes stay.
-fn pure_path(s: &str) -> String {
+pub(crate) fn pure_path(s: &str) -> String {
     let root = if s.starts_with("//") && !s.starts_with("///") {
         "//"
     } else if s.starts_with('/') {
