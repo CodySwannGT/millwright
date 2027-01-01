@@ -85,6 +85,12 @@ def placed(c, t, route, marks):
     return False
 
 
+def unmoved(c, t, marks):
+    """Whether it is where the factory put it last, or the factory never moved it."""
+    at = c.get(KIND, t["id"], {}).get("status")
+    return not at or at.casefold() in {m.strip().casefold() for m in marks}
+
+
 def _arrived(c, t, name, origin):
     """Remember where the ticket was before the factory first moved it."""
     row = c.get(KIND, t["id"], {})
@@ -357,7 +363,9 @@ def _move(c, t, r, key, name, hold):
         return True
     current, closed, go = _ways(c, r, key, name)
     there = current.casefold() == name.casefold()
-    if closed and not there or current.casefold() in hold:
+    began = t.get("own_issue") and unmoved(c, t, [current]) and (
+        row.get("status") or current.casefold() in ticket_start.link(c, t).get("seen", {}).get("free", ()))
+    if closed and not there or current.casefold() in hold and not began:
         return False
     if again and not there and current != row["origin"]:
         _save(c, t, status=None, before=None, moving=None)  # Somebody else moved it in the meantime.

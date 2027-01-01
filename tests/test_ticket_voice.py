@@ -54,7 +54,7 @@ class Case(shared.Case):
                 self.issue(ident, status=body["variables"]["state"].removeprefix("id-"))
                 return dict(data=dict(issueUpdate=dict(success=True)))
             if "states(" in q:
-                names = ("Todo", "Ready", "In Progress", "Needs input", "Later", "Done", "Canceled")
+                names = ("Backlog", "Todo", "Ready", "In Progress", "Needs input", "Later", "Done", "Canceled")
                 state = dict(name=self.rows[ident]["status"], type="canceled" if self.closed(ident) else "started")
                 return dict(data=dict(issue=dict(state=state, team=dict(states=dict(
                     nodes=[dict(id="id-" + n, name=n) for n in names])))))
@@ -73,7 +73,7 @@ class Case(shared.Case):
                 if body:
                     self.issue(ident, status=body["transition"]["id"].removeprefix("to-"))
                     return {}
-                return dict(transitions=[dict(id="to-" + n, to=dict(name=n)) for n in ("In Progress", "Needs input", "Done", "Todo")])
+                return dict(transitions=[dict(id="to-" + n, to=dict(name=n)) for n in ("Backlog", "In Progress", "Needs input", "Done", "Todo")])
             if body:
                 return dict(id=str(self.note(ident, "\n".join(p["content"][0]["text"] for p in body["body"]["content"]))))
             if "/comment?" in path:

@@ -136,6 +136,10 @@ def observe(rule, old, title, body_hash, fact, ours=lambda marks: False, closed=
     default = bool(given and marks & set(rule["ready"]))
     chosen = None
     placed = ours(marks)
+    # A new issue begins somewhere. Where the factory's own one began, nobody has said "not now" by that.
+    held = sorted(marks & set(rule["hold"]))
+    free = bool(held and fact.get("own") and (placed or fact["unmoved"] and (
+        before.get("free") == held if old else fact.get("triage") or fact["default"] is not False)))
     if placed:
         chosen = before.get("chosen")
     elif marks & set(rule["ready"]) and not default:
@@ -149,7 +153,7 @@ def observe(rule, old, title, body_hash, fact, ours=lambda marks: False, closed=
             opened = now()
     return dict(**({"placed": True} if placed else {}), **({"closed": shut} if shut else {}), **({"opened": opened} if opened else {}), **({"finished": True} if fact.get("finished") else {}),
                 names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
-                hold=bool(marks & set(rule["hold"])), chosen=chosen, default=default)
+                hold=bool(held and not free), chosen=chosen, default=default, **({"free": held} if free else {}))
 
 
 def first_read(c, rule, route):

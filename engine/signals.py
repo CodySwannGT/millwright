@@ -283,7 +283,7 @@ def tracked(c, r, *, facts=False):
                         5 - (x.get("priority") or 5),
                         x.get("description") or "",
                         *([dict(finished=state == "completed", marks=[x["state"]["name"]], author=None, outside=bool(x.get("externalUserCreator")),
-                                default=x["state"]["name"] == default)] if facts else []),
+                                default=x["state"]["name"] == default, triage=state == "triage")] if facts else []),
                     )
                 )
             if not info["hasNextPage"]:
@@ -584,7 +584,8 @@ def sync(c, r, *, open_only=False):
                     ),
                 )
             if fact and t.get("own_issue"):
-                fact[0].update(outside=False)  # The factory's account may look like a stranger's. It opened this one.
+                # The factory's account may look like a stranger's. It opened this one.
+                fact[0].update(outside=False, own=True, unmoved=ticket_voice.unmoved(c, t, fact[0]["marks"]))
             noted = dict(seen=ticket_start.observe(rule, old, title, body_hash, fact[0], lambda marks: ticket_voice.placed(c, t, r, marks), closed, again)) if rule else {}
             if old.get("revision") != rev or "body_hash" not in old or noted and old.get("seen") != noted["seen"]:
                 c.put("source", source, dict(route=r["id"], revision=rev, ticket=t["id"],

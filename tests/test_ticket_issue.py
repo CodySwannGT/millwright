@@ -18,7 +18,7 @@ FOUND = dict(title="Phone number is missing", problem="The contact page has no p
 
 
 class Own(shared.Case):
-    KEY = "1"
+    KEY, begins = "1", "Todo"
 
     def setUp(self):
         super().setUp()
@@ -41,7 +41,12 @@ class Own(shared.Case):
             self.issue(path.rpartition("/")[2], closed=body["state"] == "closed")
             return {}
         if not fresh:
-            return super().reply(c, r, path, body, key, method)
+            found = super().reply(c, r, path, body, key, method)
+            if self.provider == "linear" and "defaultIssueState" in str((body or {}).get("query")):
+                found["data"]["team"]["defaultIssueState"] = dict(name="Todo" if self.begins == "Triage" else self.begins)
+                for node in found["data"]["team"]["issues"]["nodes"]:
+                    node["state"]["type"] = "triage" if node["state"]["name"] == "Triage" else node["state"]["type"]
+            return found
         if self.quiet == "refused":
             raise core.Error("http_422")
         if self.quiet == "busy":
@@ -52,7 +57,7 @@ class Own(shared.Case):
             name = ("SHOP-" if self.provider == "jira" else "") + str(50 + len(self.made))
             self.made.append(name)
             # The account of the factory is a stranger to GitHub.
-            self.issue(name, title=given.get("title", given.get("summary")), status="Todo", **{
+            self.issue(name, title=given.get("title", given.get("summary")), status=self.begins, **{
                 "body": signals.plain(text) if self.provider == "jira" else text}, **({"who": "NONE", "login": "factory[bot]"} if self.provider == "github" else {}))
         if self.quiet:
             raise core.Error("unavailable")
@@ -254,6 +259,83 @@ class Own(shared.Case):
         self.issue(key, status="Canceled", closed=True)
         self.sync()
         self.assertIn("external_closed", work.blockers(self.c, self.now(t)))
+
+    def test_where_every_new_issue_begins_is_nobodys_not_now(self):
+        if self.provider == "github":
+            return  # A new issue has no label there.
+        self.begins = "Backlog"
+        self.turn_on(tell=OPEN, hold=["Backlog", "Later"])
+        t = self.notice()
+        waits = lambda: "on_hold" in work.blockers(self.c, self.now(t))
+        key = self.open(t)
+        self.issue(key)  # A comment.
+        self.sync()
+        self.assertFalse(waits())
+        # The factory moves it, and back to where it was.
+        rest = {k: FILL[k] for k in ("scope", "acceptance", "verification")}
+        self.answers = [dict(fill=rest), dict(fill={}, ask=[ASK]), dict(fill=rest)]
+        for _ in range(2):
+            self.turn()
+        self.losing(OPEN["person"])
+        self.speak(later=400)
+        self.assertEqual(self.status(key), OPEN["person"])
+        self.note(key, "As recommended")
+        self.losing("Backlog")
+        self.speak(later=400)
+        self.assertEqual((self.status(key), waits()), ("Backlog", False))
+        self.turn()
+        self.speak(later=4000)  # It waits longer after each answer that was lost.
+        self.c.call("claim", dict(ticket=t["id"]))
+        self.speak(later=200)
+        self.assertEqual(self.status(key), OPEN["working"])
+        # Now somebody moves it there, and the factory has not read the list in between.
+        for status, held in (("Backlog", True), ("Todo", False), ("Backlog", True)):
+            self.issue(key, status=status)
+            self.sync()
+            self.assertEqual((waits(), self.status(key)), (held, status))
+            self.speak()
+            self.assertEqual(self.status(key) == "Backlog", held)
+
+    def test_somebody_moves_it_there_between_two_reads(self):
+        if self.provider == "github":
+            return
+        self.begins = "Backlog"
+        self.turn_on(tell=OPEN, hold=["Backlog"])
+        t = self.notice()
+        key = self.open(t)
+        go = lambda ticket, name: ticket_voice._move(self.c, self.now(ticket), self.c.need("route", "tracker"), ticket_start.link(self.c, self.now(ticket))["external"].split("/")[1], name, ["backlog"])
+        with patch.object(signals, "http", side_effect=self.reply):
+            self.assertTrue(go(t, OPEN["working"]))
+            self.assertEqual(self.status(key), OPEN["working"])
+            self.issue(key, status="Backlog")
+            self.assertFalse(go(t, OPEN["person"]))
+            # Where the factory put a ticket of the team, a hold that the owner named later counts.
+            self.issue(self.KEY, status="Backlog")
+            ticket_voice._save(self.c, self.work, status="Backlog")
+            self.assertFalse(go(self.work, OPEN["person"]))
+        self.assertEqual((self.status(key), self.status(self.KEY)), ("Backlog", "Backlog"))
+
+    def test_triage_is_where_linear_puts_what_an_app_opens(self):
+        if self.provider != "linear":
+            return
+        self.begins = "Triage"
+        self.turn_on(tell=OPEN, hold=["Triage"])
+        t = self.notice()
+        key = self.open(t)
+        self.assertNotIn("on_hold", work.blockers(self.c, self.now(t)))
+        for status, held in (("Todo", False), ("Triage", True)):
+            self.issue(key, status=status)
+            self.sync()
+            self.assertEqual("on_hold" in work.blockers(self.c, self.now(t)), held)
+
+    def test_a_hold_before_the_first_read_counts(self):
+        self.turn_on(tell=OPEN, hold=["Later"])
+        t = self.notice()
+        self.speak()
+        self.issue(self.made[-1], status="Later")
+        self.sync()
+        # Jira does not say where new issues begin. There it counts once it is moved there after that.
+        self.assertEqual("on_hold" in work.blockers(self.c, self.now(t)), self.provider != "jira")
 
     def test_a_title_that_may_hold_a_key_is_not_sent(self):
         t = self.notice()
