@@ -325,7 +325,12 @@ fn run() -> Result<bool> {
         }
         if !matches!(
             script,
-            "session.py" | "door.py" | "enroll.py" | "ci_outcomes.py" | "ci_collect.py" | "ci_history.py"
+            "session.py"
+                | "door.py"
+                | "enroll.py"
+                | "ci_outcomes.py"
+                | "ci_collect.py"
+                | "ci_history.py"
         ) && (script != "factory.py"
             || !matches!(
                 words.get(skip).map(String::as_str),

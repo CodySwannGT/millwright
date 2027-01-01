@@ -909,6 +909,13 @@ class Jira(Voice):
     def test_jira(self):
         self.round()
 
+    # The provider runs of shared cases are written out, so the case list can be read without running this file.
+    def test_an_old_comment_changed_later_is_not_the_question(self):
+        super().test_an_old_comment_changed_later_is_not_the_question()
+
+    def test_cancelled_work_takes_its_sign_back(self):
+        super().test_cancelled_work_takes_its_sign_back()
+
     def test_who_counts_in_jira(self):
         self.strangers(dict(outside=True), dict(bot=True), dict(author=None), dict(author=dict(accountId="a", accountType="atlassian", active=False)),
                        dict(author=dict(displayName="Owner")))
@@ -987,6 +994,13 @@ class GitHub(Voice):
 
     def test_github(self):
         self.round()
+
+    # The provider runs of shared cases are written out, so the case list can be read without running this file.
+    def test_an_old_comment_changed_later_is_not_the_question(self):
+        super().test_an_old_comment_changed_later_is_not_the_question()
+
+    def test_cancelled_work_takes_its_sign_back(self):
+        super().test_cancelled_work_takes_its_sign_back()
 
     WRITE = "Before work can start"
 
