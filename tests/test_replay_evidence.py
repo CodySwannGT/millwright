@@ -116,7 +116,7 @@ class BrowserEvidence(unittest.TestCase):
             (root / "platform.js").write_text(
                 f"Object.defineProperty(process, 'platform', {{value:{json.dumps(platform)}}});\n")
             shutil.copy(delivery_checks.ROOT / "delivery_ui.js", root)
-            env = {"PATH": os.environ["PATH"], "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/7/bus"}
+            env = {"PATH": os.environ["PATH"], "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/7/bus", "KEPT": "as it was"}
             for name, args in (("report", ["-e", economy_report.CHECK, str(module)]), ("delivery", ["delivery_ui.js"])):
                 found[name] = subprocess.run(["node", "-r", "./platform.js", *args], cwd=root, env=env, input="{}", text=True,
                                              capture_output=True, timeout=30)
@@ -124,14 +124,16 @@ class BrowserEvidence(unittest.TestCase):
 
     def test_browser_starts_without_dbus_on_linux_only(self):
         say = "process.stdout.write('<'+JSON.stringify(options.env)+'>'); throw Error('enough')"
-        for platform, session, system in (("linux", "disabled:", "disabled:"),
-                                          ("darwin", "unix:path=/run/user/7/bus", None)):
+        for platform, session, system, graphics in (("linux", "disabled:", "disabled:", "/nonexistent"),
+                                                    ("darwin", "unix:path=/run/user/7/bus", None, None)):
             for name, run in self.start(platform, say).items():
                 with self.subTest(platform=platform, driver=name):
                     env = json.loads(run.stdout[1:run.stdout.index("}>") + 1])
                     self.assertEqual(env["DBUS_SESSION_BUS_ADDRESS"], session)
                     self.assertEqual(env.get("DBUS_SYSTEM_BUS_ADDRESS"), system)
-                    self.assertEqual(env["PATH"], os.environ["PATH"])
+                    self.assertEqual(env.get("VK_ICD_FILENAMES"), graphics)
+                    self.assertEqual(env["KEPT"], "as it was")  # PATH may differ. Some installations of node put a folder in front.
+                    self.assertTrue(env["PATH"].endswith(os.environ["PATH"]), env["PATH"])
 
     def test_crash_while_starting_names_only_the_signal(self):
         closed = "Target page, context or browser has been closed\nBrowser logs: private log\n"
