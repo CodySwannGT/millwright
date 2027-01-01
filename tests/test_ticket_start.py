@@ -667,6 +667,23 @@ class Tracker(Start):
         self.sync()
         self.assertEqual(self.waits("1"), ["authorization", "start_not_chosen"])
 
+    def test_a_yes_for_a_hidden_title_is_asked_for_again(self):
+        """An older version may have kept a note for the same title. Nobody saw it here when they said yes."""
+        self.set("chosen", ready=["Ready"])
+        self.connect("jira")
+        self.sync()
+        self.issue("1", "Ready", title="Offer 1")
+        with patch.object(signals, "clean", side_effect=core.Error("sensitive")):
+            self.sync()
+        self.assertTrue(signals.stands_in(self.of("1")["title"]))
+        for _ in range(2):
+            self.sync()
+            self.assertEqual((self.of("1")["title"], self.waits("1")), ("Offer 1", ["authorization", "start_not_chosen"]))
+        for status in ("Todo", "Ready"):
+            self.issue("1", status)
+            self.sync()
+        self.assertEqual(self.waits("1"), [])
+
     def test_a_status_new_tickets_get_by_themselves_chooses_nothing(self):
         self.set("chosen", ready=["Todo"])
         self.connect("linear")
