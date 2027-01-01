@@ -55,6 +55,9 @@ def plan(path, c):
         p.update(target={k: c[k] for k in ("host", "hostname", "home", "prefix", "feed")},
                  signer=sha(Path(c["trust"]).read_bytes()),
                  installer=sha((SCRIPTS / "release.py").read_bytes() + (SCRIPTS / "provision.py").read_bytes()),
+                 placement="A factory works best on a machine of its own. If other work runs on this one, give the factory a virtual "
+                           "machine with reserved processors and memory. A container does not help: its limit holds back the "
+                           "factory and not the others.",
                  resources=["Latest signed stable package at the selected remote path", "User service and data home"],
                  permissions=["Named SSH account with private host key verification and controller owner access"])
     p["updates"] = ("A Linux x86-64 host that trusts the public signing key installs each new Millwright release by "

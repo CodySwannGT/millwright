@@ -79,7 +79,7 @@ The number is the most the factory may run, not what it always runs. One ticket 
 
 ### Is there enough room on this machine?
 
-`health` answers this under `machine`, once for the whole factory. The factory measures it by itself while it works, and looks at the last seven days:
+`health` answers this under `machine`, once for the whole factory. If something is short, `mission status` and the guardrail report of each project point to it. The factory measures it by itself while it works, and looks at the last seven days:
 
 - **`ready`:** there was enough room.
 - **`short`:** work lost at least a fifth of its time waiting for a processor, for memory or for the disk, and that on three days. With fewer than five days of work, more than half of them are enough. `short` says which of the three it was, on how many days, about how many minutes a day, and what can help.
@@ -87,7 +87,9 @@ The number is the most the factory may run, not what it always runs. One ticket 
 
 A busy day or two changes nothing, and neither does other work on the machine while the factory has none. Whether the machine is shared does not matter as long as there is room. On a machine with a new name or another number of processors it starts anew.
 
-It is no alert and blocks nothing. A busy machine is a reason to wait or to send work elsewhere, never to skip a check. The console shows the sentence, because someone may want to do something about it: keep temporary files in memory, work on fewer tickets at once, [use another machine as well](other-machines.md), or get a bigger one. Whatever costs money is the owner's decision.
+It is no alert and blocks nothing. A busy machine is a reason to wait or to send work elsewhere, never to skip a check. The console shows the sentence, because someone may want to do something about it. `options` names what can help, the cheapest first: keep temporary files in memory, work on fewer tickets at once, [use another machine as well](other-machines.md), limit the other programs, or [give the factory a machine of its own](operator.md#where-to-put-it). Whatever costs money is the owner's decision.
+
+In a virtual machine, its host can give processor time to somebody else. Where Linux shows that, it counts as waiting, and `taken_by_host` says how many minutes it was. Fewer tickets help little then. Ask for reserved processors, or move the virtual machine.
 
 What it cannot see:
 

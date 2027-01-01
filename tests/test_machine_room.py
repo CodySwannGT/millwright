@@ -23,7 +23,7 @@ class Room(shared.Case):
         self.proc = self.root / "proc"
         (self.proc / "pressure").mkdir(parents=True)
         self.at, self.busy, self.real = MONDAY, True, False
-        self.ran = self.processor = self.memory = self.disk = 1000.0
+        self.ran = self.processor = self.memory = self.disk = self.host = 1000.0
         self.show()
         place = lambda *parts: Path(*parts) if not str(parts[0]).startswith("/proc") else self.proc / Path(*parts).relative_to("/proc")
         for name, value in dict(Path=place, now=lambda: self.at).items():
@@ -36,15 +36,18 @@ class Room(shared.Case):
         """What a Linux machine shows. Two processors, and lines that do not matter here."""
         rows = [f"cpu{n} 0 0 9 9 9 9 {int(self.ran * 5e8)} {int(self.processor * 5e8)} 77" for n in (0, 1)]
         (self.proc / "schedstat").write_text("\n".join(["version 17", "timestamp 5", rows[0], "domain0 03 1 2 3", rows[1]]) + "\n")
+        (self.proc / "stat").write_text(f"cpu  5 5 5 5 5 5 5 {int(self.host * os.sysconf('SC_CLK_TCK'))} 9 9\ncpu0 1 1 1 1 1 1 1 1 1 1\n")
         for name, full in (("memory", self.memory), ("io", self.disk)):
             (self.proc / "pressure" / name).write_text(
                 f"some avg10=9.00 avg60=9.00 avg300=9.00 total=99999999999\nfull avg10=0.00 avg60=0.00 avg300=0.00 total={int(full * 1e6)}\n")
 
-    def step(self, seconds=STEP, processor=0, memory=0, disk=0):
-        """Time goes on. The others say which part of it work had to wait for that."""
+    def step(self, seconds=STEP, processor=0, memory=0, disk=0, host=0):
+        """Time goes on. The others say which part of it work had to wait for that, or the host took."""
         self.at += seconds
         self.ran += seconds
-        self.processor += seconds * processor / (1 - processor)
+        waited = seconds * processor / (1 - processor)
+        self.processor += waited
+        self.host += host * (seconds + waited)
         self.memory += seconds * memory
         self.disk += seconds * disk
         self.show()
@@ -84,6 +87,55 @@ class Room(shared.Case):
                 self.assertEqual((found["state"], self.short()), ("short", [(what, 7, 7, 60)]))
                 self.assertEqual(found["short"][0]["say"], f"Work waited for the {what} on 7 of 7 days, about 60 minutes a day.")
                 self.assertEqual(any("TMPDIR" in x for x in found["short"][0]["options"]), what == "disk")
+
+    def test_time_that_the_host_of_a_virtual_machine_takes_is_named(self):
+        ask = "Ask for reserved processors"
+        for _ in range(4):
+            self.day(processor=.1, host=.15)  # Neither would be a shortage alone.
+        row, = self.report()["short"]
+        self.assertEqual((row["what"], row["minutes_a_day"], row["taken_by_host"]), ("processor", 30, 18))
+        self.assertIn("The host of this virtual machine took about 18 of them.", row["say"])
+        self.assertTrue(row["options"][0].startswith(ask))
+        self.c.delete("telemetry", "machine")
+        for _ in range(4):
+            self.day(processor=.3, disk=.3)
+        for row in self.report()["short"]:
+            self.assertEqual(("taken_by_host" in row, "virtual machine" in row["say"], any(ask in x for x in row["options"])), (False, False, False))
+        # A system that does not show it still shows the rest.
+        self.c.delete("telemetry", "machine")
+        (self.proc / "stat").unlink()
+        write, self.show = self.show, lambda: (write(), (self.proc / "stat").unlink())
+        for _ in range(3):
+            self.day(processor=.5, host=.4)
+        self.assertEqual(self.short(), [("processor", 3, 3, 60)])
+
+    def test_on_a_shared_machine_a_virtual_one_is_offered_and_a_container_is_not(self):
+        for what in machine_room.WHAT:
+            last = machine_room.options(self.c, what)[-1]
+            for part in ("machine of its own", "virtual machine with reserved processors and memory", "the owner decides", "A container does not help"):
+                self.assertIn(part, last)
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        import factory_common
+        import factory_control
+
+        trust = self.root / "trust.pem"
+        trust.write_text("x")
+        plan = factory_control.plan(self.root / "forge", dict(factory_common.example("ssh"), trust=str(trust)))
+        self.assertIn("virtual machine with reserved processors and memory", plan["placement"])
+
+    def test_the_reports_of_a_project_point_to_it(self):
+        ask = lambda op, **a: self.c.call(op, dict(a, project="one")).get("machine")
+        both = lambda: (ask("mission.status"), ask("quality.guardrails"))
+        self.assertEqual(both(), (None, None))
+        for _ in range(3):
+            self.day(disk=.5)
+        with patch.object(machine_room, "now", lambda: self.at - DAY // 2):
+            found, again = both()
+            # Once in each report, also when one holds the other.
+            self.assertNotIn("machine", self.c.call("mission.status", dict(project="one", guardrails=True))["guardrails"])
+        self.assertEqual(found, again)
+        self.assertEqual((found["state"], found["say"]), ("short", ["Work waited for the disk on 3 of 3 days, about 60 minutes a day."]))
+        self.assertIn("health", found["next"])
 
     def test_several_shortages_are_all_named(self):
         for _ in range(3):
@@ -178,7 +230,7 @@ class Room(shared.Case):
         self.step()
         self.assertEqual(self.c.need("telemetry", "machine")["days"], {})
         self.step(disk=.5)
-        self.assertEqual(list(self.c.need("telemetry", "machine")["days"].values()), [dict(worked=300, processor=0, memory=0, disk=150)])
+        self.assertEqual(list(self.c.need("telemetry", "machine")["days"].values()), [dict(worked=300, processor=0, host=0, memory=0, disk=150)])
 
     def test_another_machine_starts_anew(self):
         for _ in range(3):

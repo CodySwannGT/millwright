@@ -31,6 +31,8 @@ def waits():
         # Waiting tasks alone would say too much: one more than there are processors already keeps one waiting all the time.
         if ran := sum(int(row[7]) for row in rows) / 1e9:
             seen = dict(ran=ran, processor=sum(int(row[8]) for row in rows) / 1e9)
+            # In a virtual machine: what ran for these processors while their host gave the time to somebody else.
+            seen["host"] = int(Path("/proc/stat").read_text().split(None, 9)[8]) / os.sysconf("SC_CLK_TCK")
     except (OSError, IndexError, ValueError):
         pass
     for what, name in (("memory", "memory"), ("disk", "io")):
@@ -48,15 +50,17 @@ def lost(then, seen, seconds):
     found = {}
     if "share" in then and "share" in seen:
         found["processor"] = seconds * (then["share"] + seen["share"]) / 2
-    for what in WHAT:
-        if what in then and what in seen:
-            more = seen[what] - then[what]
-            ran = seen["ran"] - then["ran"] if what == "processor" else 0
-            if more < 0 or ran < 0:
-                return None
-            if what == "processor":
-                more = seconds * more / (more + ran) if more else 0
-            found[what] = min(seconds, more)
+    more = {k: seen[k] - then[k] for k in then.keys() & seen.keys() - {"share"}}
+    if any(value < 0 for value in more.values()):
+        return None
+    if "processor" in more:
+        taken = more.get("host", 0)  # It counts as time that ran, but nothing was done in it.
+        wanted = more["processor"] + more["ran"]
+        found["processor"] = seconds * min(1, (more["processor"] + taken) / wanted) if wanted else 0
+        found["host"] = seconds * min(1, taken / wanted) if wanted else 0
+    for what in ("memory", "disk"):
+        if what in more:
+            found[what] = min(seconds, more[what])
     return found
 
 
@@ -88,13 +92,17 @@ def report(c):
     short, hidden = [], []
     for what in WHAT:
         known = [v for v in days if what in v]
-        bad = [v[what] for v in known if v[what] >= LOST * v["worked"]]
+        bad = [v for v in known if v[what] >= LOST * v["worked"]]
         if len(days) >= ENOUGH and not known:
             hidden.append(what)
         elif len(known) >= ENOUGH and len(bad) >= min(ENOUGH, len(known) // 2 + 1):
-            minutes = round(sum(bad) / len(bad) / 60)
-            short.append(dict(what=what, days=len(bad), of=len(known), minutes_a_day=minutes, options=options(c, what),
-                              say=f"Work waited for the {what} on {len(bad)} of {len(known)} days, about {minutes} minutes a day."))
+            minutes = lambda key: round(sum(v.get(key, 0) for v in bad) / len(bad) / 60)
+            host = minutes("host") if what == "processor" else 0
+            say = f"Work waited for the {what} on {len(bad)} of {len(known)} days, about {minutes(what)} minutes a day."
+            short.append(dict(
+                what=what, days=len(bad), of=len(known), minutes_a_day=minutes(what), **({"taken_by_host": host} if host else {}),
+                say=say + (f" The host of this virtual machine took about {host} of them." if host else ""),
+                options=options(c, what, host)))
     told = len(days) >= ENOUGH and len(hidden) < len(WHAT)
     return dict(
         state="short" if short else "ready" if told else "unknown", days=len(days), **({"short": short} if short else {}),
@@ -103,13 +111,24 @@ def report(c):
         **({} if told else dict(next=f"An answer needs {ENOUGH} days of a week on which the factory works on this machine.")))
 
 
-def options(c, what):
+def options(c, what, host=0):
     """What can help, the cheapest first. Nobody has to do any of it."""
     slots = c.need("system", "instance")["slots"]
     return [
+        *(["Ask for reserved processors where this virtual machine runs, or move it to another host."] if host else []),
         *(["Keep temporary files in memory, if there is enough: start the service with TMPDIR on a disk in memory."]
           if what == "disk" else []),
         *([f"Work on fewer tickets at once. Now it may be {slots}."] if slots > 1 else []),
         "Let another approved machine take part of the work.",
-        f"Use {'a faster disk' if what == 'disk' else 'a bigger machine'} or a separate one. That can cost money, so the owner decides.",
+        "If other programs run here: limit them, or give the factory priority over them.",
+        f"Give the factory a machine of its own{' with a faster disk' if what == 'disk' else ''}. Where it has to be shared, a virtual "
+        "machine with reserved processors and memory. That can cost money, so the owner decides. A container does not help: its "
+        "limit holds back the factory and not the others.",
     ]
+
+
+def pointer(c):
+    """For the reports of one project. Whoever reads only those should not miss it. `health` has all of it."""
+    found = report(c).get("short", [])
+    return dict(machine=dict(state="short", say=[row["say"] for row in found],
+                             next="This concerns the whole factory. health says what can help.")) if found else {}

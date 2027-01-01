@@ -5,6 +5,7 @@ from collections import Counter
 import blind_checks
 import delivery_readiness
 import knowledge
+import machine_room
 import standing
 from core import Error, canonical, digest, now, require, safe, uid
 from operations import READINESS as OPS
@@ -486,6 +487,7 @@ def handle(c, op, a):
         result = report(c, p, safe(a["id"]) if "id" in a else None)[0]
         if "id" not in a:
             result["announcement_readbacks"] = announcement_readbacks(c, project)
+            result.update(machine_room.pointer(c))
         if a.get("guardrails"):
             import guardrails
             result["guardrails"] = guardrails.report(c, p)
