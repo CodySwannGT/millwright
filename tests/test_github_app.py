@@ -63,9 +63,10 @@ class AppBinding(unittest.TestCase):
 
     def test_asking_too_often_is_not_a_lost_right(self):
         app, c = self.authorize(), self.c
-        for status, headers, code in ((403, {}, "http_403"), (403, {"retry-after": "60"}, "http_429"), (403, {"x-ratelimit-remaining": "0"}, "http_429"),
+        for status, headers, code in ((403, {}, "http_403"), (403, {"body": b'{"message": "You have exceeded a secondary rate limit."}'}, "http_429"), (403, {"retry-after": "60"}, "http_429"), (403, {"x-ratelimit-remaining": "0"}, "http_429"),
                                       (403, {"x-ratelimit-remaining": "12"}, "http_403"), (404, {"x-ratelimit-remaining": "0"}, "http_404"), (429, {}, "http_429")):
             self.response.status, self.response.getheader = status, headers.get
+            self.response.read.return_value = headers.get("body", b'{"message": "Resource not accessible by integration"}')
             with self.assertRaises(Error) as caught:
                 github_app.api(c, app, "GET", "/branches/main", {"checks": "read"})
             self.assertEqual(caught.exception.code, code, (status, headers))

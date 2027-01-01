@@ -14,13 +14,12 @@ from core import Error, canonical, digest, now, require
 
 KIND = "host_settings"
 DAY = 86400
-FRESH = 3600
 GOOD = 7 * DAY
 # Each setting with the question it speaks to.
 SETTINGS = {
     "merge.checks": ("The checks that must pass before a merge to the main branch", "shipping.gate"),
     "merge.skip": ("Who can merge although such a check failed", "shipping.gate"),
-    "merge.approvals": ("How many others must approve before a merge to the main branch", "review.independent"),
+    "merge.approvals": ("At least how many others must approve before a merge to the main branch", "review.independent"),
     "secrets.scan": ("Whether the host looks for credentials in the code", "secrets.new"),
     "secrets.push": ("Whether the host refuses a push that holds a credential", "secrets.new"),
     "dependencies.alerts": ("Whether the host reports known holes in dependencies", "security.dependencies"),
@@ -126,17 +125,17 @@ def read(c, p, repo):
     return c.put(KIND, name, row)
 
 
-def _due(c, p, repo, age):
+def _due(c, p, repo, age=0):
     found = _connection(c, p["id"], repo)
     row = c.get(KIND, key(p["id"], repo), {})
     return bool(found) and (row.get("connection") != [found[1]["id"], found[1]["rev"]] or row["tried"] <= now() - age)
 
 
-def refresh(c, p, age=FRESH):
-    """Before somebody examines the project."""
+def refresh(c, p):
+    """Before somebody examines the project. When the host has a bad moment, the others would only wait for it too."""
     for repo in sorted(p["mirrors"]):
-        if _due(c, p, repo, age):
-            read(c, p, repo)
+        if _due(c, p, repo) and read(c, p, repo)["problem"] not in (None, "invalid_response", *REFUSED):
+            return
 
 
 def schedule(c):
@@ -166,12 +165,16 @@ def current(c, p):
     return result
 
 
+def _counts(row):
+    return row["readable"] and now() < row["until"]
+
+
 def shown(settings):
     """For the agent that examines the project. What is unreadable is said once for each reason."""
     repos = {}
     for (repo, name), row in settings.items():
         place = repos.setdefault(repo, dict(settings=[], unreadable={}))
-        if row["readable"] and now() < row["until"]:
+        if _counts(row):
             place["settings"].append(dict(setting=name, about=SETTINGS[name][0], value=row["value"], read=row["at"]))
         else:
             place["unreadable"].setdefault("It was read too long ago" if row["readable"] else row["why"], []).append(name)
@@ -182,29 +185,35 @@ def leads(settings):
     """A setting that is on can answer a question that nobody could answer before."""
     found = {}
     for (repo, name), row in settings.items():
-        if row["readable"] and row["value"] and name != "merge.skip":
+        if _counts(row) and row["value"] and name != "merge.skip":
             found.setdefault(SETTINGS[name][1], {}).setdefault(name, set()).add(repo)
     return found
 
 
 def kept(settings):
-    """What an agent was shown, to compare with when its report comes."""
-    return [dict(repo=repo, setting=name, value=row["value"]) for (repo, name), row in settings.items() if row["readable"]]
+    """What an agent was shown. Its report is held against this, not against what the host says by then."""
+    return [dict(repo=repo, setting=name, value=row["value"]) for (repo, name), row in settings.items() if _counts(row)]
 
 
 def was(rows):
-    return {(row["repo"], row["setting"]): dict(readable=True, value=row["value"]) for row in rows}
+    return {(row["repo"], row["setting"]): dict(readable=True, value=row["value"], until=now() + 1) for row in rows}
 
 
-def cite(settings, item, shown=None):
-    """Accept a setting as evidence. An older version reads the same record as a dated result."""
+def seen(shown, item):
+    """An agent that looks names only the setting. The value is the one it was shown, and none when it saw none."""
+    place = item.get("repo"), item.get("setting")
+    return dict(item, value=shown.get(place, {}).get("value") if all(isinstance(x, str) for x in place) else None)
+
+
+def cite(settings, item):
+    """Accept a setting as evidence if it still says what was seen. An older version reads the record as a dated result."""
     row = settings.get((item["repo"], item["setting"])) if isinstance(item["repo"], str) and isinstance(item["setting"], str) else None
     require(row, "invalid_evidence", "repo and setting are those listed under host in questions.json.")
-    require(row["readable"] and now() < row["until"], "setting_unreadable", row.get("why") or "It was read too long ago.")
-    before = (shown or {}).get((item["repo"], item["setting"]))
-    require(shown is None or before and digest(before["value"]) == digest(row["value"]), "stale_source",
-            "This setting changed since the look began. Look at it again.")
-    return dict(item, mark=digest(row["value"]), at=row["at"], until=row["until"], caught="nothing")
+    require(_counts(row), "setting_unreadable", row.get("why") or "It was read too long ago.")
+    require(digest(item["value"]) == digest(row["value"]), "stale_source", "This setting does not say that now. Look at it again.")
+    # The name is there a second time as `id`, because an older version tells two findings apart by that.
+    return dict({k: v for k, v in item.items() if k != "value"}, id=item["setting"],
+                mark=digest(row["value"]), at=row["at"], until=row["until"], caught="nothing")
 
 
 def observe(settings, item):

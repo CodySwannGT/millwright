@@ -88,9 +88,11 @@ There is no time at which something has to run. The agent judges whether it is i
 | --- | --- |
 | `merge.checks` | The checks, workflows, scans and deployments that must pass before a merge to the main branch |
 | `merge.skip` | Who can merge although such a check failed: `nobody`, `administrators` or `everybody` |
-| `merge.approvals` | How many others must approve |
+| `merge.approvals` | At least how many others must approve |
 | `secrets.scan`, `secrets.push` | Whether the host looks for credentials, and refuses a push that holds one |
 | `dependencies.alerts` | Whether it reports known holes in dependencies |
+
+Cite one as `{"kind":"host","repo":"web","setting":"merge.checks","value":["build"]}`, with the value you saw. In the report of a look, leave the value out: the factory knows what it showed.
 
 An answer that cites a setting is looked at again when the setting changes, and so is one that did not know of a setting when it is switched on. A report is held against what its look showed: an answer that cites a setting which changed in between is refused (`stale_source`). A reading counts for seven days. After that, or when the connection may not see a setting, it is `unreadable` with the reason, never off. On GitHub the connection needs `contents` to read, which `checks` and `fetch` include. It sees the required checks. It sees who can skip them, and how many must approve, except where GitHub shows those only to administrators. GitHub also shows the last three settings only to administrators. The factory does not take that access, so for these look yourself or ask the client. Alerts and their content are never read.
 

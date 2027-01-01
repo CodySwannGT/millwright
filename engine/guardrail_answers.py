@@ -210,7 +210,7 @@ def _citable(p, item):
 # What each kind of evidence has besides its kind.
 EVIDENCE = dict(source={"repo", "path", "line", "revision"}, check={"id"},
                 run={"ref", "at", "until", "caught"}, statement={"from", "note", "at", "until"},
-                host={"repo", "setting"})
+                host={"repo", "setting", "value"})
 
 
 def _runs(value):
@@ -224,12 +224,14 @@ def _runs(value):
             and 0 < value["every_days"] <= YEAR // 86400, "invalid_runs", "every_days goes with schedule, 1 to 400.")
 
 
-def _evidence(c, p, pins, items, shown=None):
+def _evidence(c, p, pins, items):
     """Validate new evidence. Keep a digest of a cited line, never its text."""
     require(isinstance(items, list) and len(items) <= ITEMS, "invalid_evidence", f"Give at most {ITEMS} items.")
     for item in items:
-        require(isinstance(item, dict) and isinstance(item.get("kind"), str) and item["kind"] in EVIDENCE
-                and set(item) - {"runs"} == EVIDENCE[item["kind"]] | {"kind"}, "invalid_evidence")
+        require(isinstance(item, dict) and isinstance(item.get("kind"), str) and item["kind"] in EVIDENCE, "invalid_evidence",
+                "kind is one of " + ", ".join(EVIDENCE) + ".")
+        require(set(item) - {"runs"} == EVIDENCE[item["kind"]] | {"kind"}, "invalid_evidence",
+                item["kind"] + " takes " + ", ".join(sorted(EVIDENCE[item["kind"]])) + ".")
         if "runs" in item:
             _runs(item["runs"])
         kind = item["kind"]
@@ -270,7 +272,7 @@ def _evidence(c, p, pins, items, shown=None):
             # A miss the author already knew about is part of the answer, not news.
             item = dict(item, missed=item["id"] in missed)
         elif item["kind"] == "host":
-            item = host_settings.cite(settings, item, shown)
+            item = host_settings.cite(settings, item)
         result.append(item)
     return result
 
@@ -599,7 +601,7 @@ def _decision(c, area, state, risks, *records):
 def assess(c, p, a, context, shown=None):
     """Record one answer. Evidence must hold now. The result grants no authority.
 
-    `shown` holds the host's settings as the agent saw them. What changed since then is news, not part of its answer.
+    `shown` holds the host's settings as the agent saw them. One that was switched on since then is news to it.
     """
     require(set(a) <= {"project", "question", "state", "why", "ask", "replaces", "importance", "evidence", "options",
                        "ask_client", "respondent_kind", "expected"} and {"question", "state", "why"} <= set(a),
@@ -635,7 +637,7 @@ def assess(c, p, a, context, shown=None):
     require(index in ("current", "partial"), "index_not_current",
             "Run ontology.index for this project, then record the answer. Use project.refresh to fetch newer source.")
     pins = _pins(p)
-    evidence = _evidence(c, p, pins, a.get("evidence", []), shown)
+    evidence = _evidence(c, p, pins, a.get("evidence", []))
     require(evidence or state not in ("covered", "partial"), "evidence_required")
     if "options" in a:
         require(state in ("missing", "partial"), "options_need_a_gap")
