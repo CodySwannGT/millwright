@@ -42,7 +42,7 @@ name, box = args[args.index("--name") + 1], Path(tempfile.mkdtemp(dir=root))
 places = dict(mounts, **{"/login": str(root / "volumes" / mounts.get("/login", "")), "/tmp": str(box)})
 inside = [re.sub(r"/(seed|login|tmp|input\.tar)\b", lambda m: places[m[0]], a) for a in args[args.index("--entrypoint") + 3:]]
 p = subprocess.Popen(["/bin/sh", *inside], cwd=box, start_new_session=True,
-                     env=dict(PATH=os.environ["PATH"], HOME=str(box / "home"), MACHINE=str(root)))
+                     env=dict(PATH=os.environ["PATH"], HOME=str(box / "home"), TMPDIR=str(box), MACHINE=str(root)))
 (names / name).write_text(str(p.pid))
 rc = p.wait(); (names / name).unlink(missing_ok=True); shutil.rmtree(box, ignore_errors=True)
 sys.exit(rc if rc >= 0 else 137)
