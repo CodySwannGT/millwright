@@ -46,6 +46,10 @@ def validate(c, project, rule, value):
     require(len(set(names)) == len(names) and not set(names) & {*rule["ready"], *rule["hold"]}, "status_conflict")
     require(any(r["project"] == project and {"sync", "issue"} <= set(r["actions"]) and r["enabled"] for r in c.all("route")),
             "tracker_read_only", "This project's tracker connection may only read. Allow it to write issues first.")
+    # Taking this one off after a move would also take the ticket out of the factory's list.
+    apps = [c.get("github_app", r["github_app"], {}) for r in c.all("route") if r["project"] == project and r.get("github_app")]
+    require(not {(app.get("label") or "").casefold() for app in apps} & set(names), "status_conflict",
+            "The GitHub App uses this label to tell which issues are the factory's. Choose another one for the status.")
     return value
 
 
@@ -183,8 +187,9 @@ def _one(c, t, rule, route):
     used, key, tell, row = 0, t["external"].split("/", 1)[1], rule["tell"], c.get(KIND, t["id"], {})
     pending, mine = _questions(c, t)
     if tell.get("ask") and not _dropped(t) and (heard := [q for q in mine if row.get("asked", {}).get("questions", {}).get(q["id"]) == digest(q["question"])]):
-        used += 1
-        if _listen(c, t, route, key, row, heard):
+        comments = signals.read_ticket(c, route, key)["comments"]
+        used += 1 + len(comments) // 100  # The tracker gives a hundred at a time.
+        if _listen(c, t, route, key, row, heard, comments):
             pending, mine = _questions(c, t)
         row = _save(c, t, next=now() + LISTEN)
     wanted = _wanted(c, t, rule, row, pending)
@@ -194,12 +199,13 @@ def _one(c, t, rule, route):
         name = digest([t["id"], questions or [body, ticket_start.text(t), t.get("last_attempt")]])
         if new or not questions and row.get("note") != name:
             used += 1
-            # Kept before it is sent. After a crash it still says from when on a comment can be the question.
+            # Kept before it is sent. After a crash it still says from when on a comment can be the question. What is
+            # sent again is what was sent first, although the title may have changed since.
             began = row.get("asking") or {}
-            began = began if began.get("name") == name else dict(name=name, at=now())
+            began = {"body": body, **began} if began.get("name") == name else dict(name=name, at=now(), body=body)
             _save(c, t, asking=began)
             c.commit()
-            sent = _comment(c, route, key, name, body)
+            sent = _comment(c, route, key, name, began["body"])
             row = _save(c, t, tries=0, problem=None, asking=None, **(
                 {"asked": dict(sent, name=name, questions=questions, at=began["at"])} if questions else {"note": name}))
     # Without a wish of its own the factory only takes back "needs a person", and every sign when the work is dropped.
@@ -264,9 +270,8 @@ def _comment(c, route, key, name, body):
     return dict(state=sent["state"], mark="mw-" + sent["id"], comment=str(sent["receipt"]) if sent.get("receipt") else None)
 
 
-def _listen(c, t, route, key, row, asked):
+def _listen(c, t, route, key, row, asked, comments):
     """An answer is what somebody on the team wrote below the question, in their own words. It is taken once."""
-    comments = signals.read_ticket(c, route, key)["comments"]
     place = next((n for n, note in enumerate(comments) if _asks(note, row["asked"])), None)
     # Somebody removed or changed it. The question is still in the factory and in chat.
     require(place is not None, "question_not_on_ticket")
@@ -327,19 +332,21 @@ def _move(c, t, r, key, name, hold):
     False when a person put it on hold or closed it a moment ago. Then it stays there.
     """
     row = c.get(KIND, t["id"], {})
-    said, again = row.get("status") or row.get("moving"), row.get("moving") == name
+    again = row.get("moving") == name
     if r["provider"] == "github":
-        _save(c, t, moving=name)
+        # Every label of ours that can still be there, also one whose reply was lost. Only these may be taken off.
+        leaving = sorted({*(row.get("leaving") or ()), row.get("status"), row.get("moving")} - {name, None, ""})
+        _save(c, t, moving=name, leaving=leaving)
         c.commit()
         base = f"/repos/{r['target']}/issues/{int(key)}/labels"
         if name:
             signals.http(c, r, base, dict(labels=[name]))
-        if said and said != name:
+        for label in leaving:
             try:
-                signals.http(c, r, base + "/" + signals.quote(said), method="DELETE")
+                signals.http(c, r, base + "/" + signals.quote(label), method="DELETE")
             except Error as e:
                 require(e.code == "http_404", e.code)  # Somebody took it off already.
-        _save(c, t, status=name, moving=None)
+        _save(c, t, status=name, moving=None, leaving=[])
         return True
     current, closed, go = _ways(c, r, key, name)
     there = current.casefold() == name.casefold()
