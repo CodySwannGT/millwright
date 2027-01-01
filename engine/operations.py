@@ -84,6 +84,16 @@ ACCESS = {
     "access.revoke": "Disable diagnostic access {id,expected}",
 }
 
+OUTSIDE = {
+    "outside.allow": "Preview or give a place outside its own key {id,projects,may?,source?,output?,expires?,expected?,approve?}. may is read or tickets. source true adds text from documents and code",
+    "outside.list": "List the places with a key, what each may do and when it was last used",
+    "outside.revoke": "Take away the key of one place {id,expected}",
+    "outside.projects": "With such a key: which projects it covers",
+    "outside.ask": "With such a key: ask what is known about a project {project?,query,limit?}",
+    "outside.tickets": "With such a key: list tickets of a project {project?,state?,offset?}. state is open or all",
+    "outside.open": "With such a key: open a ticket {project?,title,text,link?}",
+}
+
 WORK = {
     "ticket.submit": "Capture {project,title,scope?,acceptance?,verification?,authorized?,edits?,rules?,dependencies?,risk?,budget?,execution?}",
     "ticket.refine": "Inspect local investigation, implementation readiness and proof gaps without writing {ticket,project?,changes?,baseline?}",
@@ -436,6 +446,7 @@ HANDLERS = {
     "github_app": GITHUB_APP,
     "github_actions": GITHUB_ACTIONS,
     "access": ACCESS,
+    "outside": OUTSIDE,
     "work": WORK,
     "friction": FRICTION,
     "metrics": METRICS,
