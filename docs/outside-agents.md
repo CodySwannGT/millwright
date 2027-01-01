@@ -15,11 +15,11 @@ People plan with agents in a chat channel, an editor or a planning tool. Such an
 
 What is known are decisions, words, goals, answers, observations and open questions. Paragraphs from the projects' documents and lines of their code stay out, because somebody who may know a decision may not for that reason read the source. Add `"source":true` when everybody in the place may read that too. An agent plans better with it.
 
-A ticket from a key is an ordinary ticket of the team. It starts by itself when the project [lets tickets start](ticket-start.md), within the same limits. Otherwise it waits. A project that works from its [issue lists](factory-github.md#choose-the-primary-queues) takes tickets here only when every ticket may start. Otherwise the answer names the lists, and the agent can open an issue there. One place can open 50 tickets a day.
+A ticket from a key is an ordinary ticket of the team. Your tracker shows it when the factory may [put its own tickets on the list](ticket-start.md#put-the-factorys-own-tickets-on-the-list). It starts by itself when the project [lets tickets start](ticket-start.md), within the same limits. Otherwise it waits. A project that works from its [issue lists](factory-github.md#choose-the-primary-queues) takes tickets here only when every ticket may start. Otherwise the answer names the lists, and the agent can open an issue there. One place can open 50 tickets a day.
 
 No key approves anything, answers for a person, changes a setting or sees another project. The owner's own operations are refused.
 
-What an agent reads here leaves the factory and may stay with its tool. Passwords and keys are left out of the answers and out of new tickets, as far as they can be recognized. So are signs that nobody can see, because whoever approves a ticket must see all that an agent will read. `left_out` in the answer says so. A ticket's text, its budget and who works on it are not shown.
+What an agent reads here leaves the factory and may stay with its tool. Every key shows the titles of all tickets in its projects, also of those that fix a security hole. Passwords and keys are left out of the answers and out of new tickets, as far as they can be recognized. So are signs that nobody can see, because whoever approves a ticket must see all that an agent will read. `left_out` in the answer says so. A ticket's text, its budget and who works on it are not shown.
 
 ## 1. Make a key
 

@@ -6,19 +6,22 @@ for people. When the factory moves a ticket, that is nobody's yes.
 from datetime import datetime
 import re
 
+import cut_off
 import delivery_checks
 import signals
+import ticket_issue
 import ticket_start
 from core import Error, digest, now, require
 
 KIND = "ticket_voice"
-STATES = ("working", "person", "done")
+STATES, SWITCHES = ("working", "person", "done"), ("ask", "open")
 MARK = re.compile(r"mw-(?:comment-)?[0-9a-f]{64}")
 EACH, WAIT, LISTEN, SETTLED, CLOCKS = 5, 300, 120, 300, 120
 REFUSED = ("The answer seems to hold a password or a key, so it was not taken. Please take it out of the comment, replace that "
            "password or key wherever it is used, and answer without it.")
 ELSEWHERE = "This waits for a decision that the people who run the factory were asked for. There is nothing to do here."
 STOPPED = "An agent began with this and could not finish it (`{}`). Somebody who runs the factory has to look at it."
+CUT_OFF = "Work on this was cut off and does not go on by itself, because {}. Somebody who runs the factory has to look at it."
 APPROVAL = "This needs a yes from the people who run the factory before work starts, because {}. There is nothing to do here."
 BIG = dict(start_risk="it could do harm if it goes wrong", start_budget="it is bigger than what may start by itself",
            start_chain="it came out of a long row of other tickets")
@@ -38,10 +41,11 @@ NOT_MOVED = re.compile(r"http_4(?!08|09|25|29)\d\d|unknown_status")
 
 
 def validate(c, project, rule, value):
-    require(isinstance(value, dict) and set(value) <= {"ask", *STATES} and value and type(value.get("ask", False)) is bool
+    require(isinstance(value, dict) and set(value) <= {*SWITCHES, *STATES} and value and type(value.get("ask", False)) is bool
+            and ticket_issue.valid(value.get("open", False))
             and all(isinstance(value[k], str) and 0 < len(value[k].strip()) <= 100 for k in STATES if k in value),
-            "invalid_tell", "tell takes ask (true or false) and the names for working, person and done.")
-    value = {k: v if k == "ask" else v.strip() for k, v in value.items()}
+            "invalid_tell", "tell takes ask (true or false), open (true, false or private_lists) and the names for working, person and done.")
+    value = {k: v if k in SWITCHES else v.strip() for k, v in value.items()}
     names = [value[k].casefold() for k in STATES if k in value]
     require(len(set(names)) == len(names) and not set(names) & {*rule["ready"], *rule["hold"]}, "status_conflict")
     require(any(r["project"] == project and {"sync", "issue"} <= set(r["actions"]) and r["enabled"] for r in c.all("route")),
@@ -54,13 +58,21 @@ def validate(c, project, rule, value):
 
 
 def warnings(c, project, tell):
-    """Connections that may sign in as a person. Only a GitHub App is sure to have an account of its own."""
+    """Connections that may sign in as a person, and lists that nobody has vouched for.
+
+    Only a GitHub App is sure to have an account of its own.
+    """
     routes = sorted(r["id"] for r in c.all("route") if r["project"] == project and r["enabled"] and not r.get("github_app")
                     and {"sync", "issue"} <= set(r["actions"])) if tell and tell.get("ask") else []
-    return [dict(code="account_may_be_a_person", routes=routes, meaning=(
+    found = [dict(code="account_may_be_a_person", routes=routes, meaning=(
         "This connection signs in with a token. If the token belongs to a person, the factory's own comments are told "
         "apart only by their mark, and whatever else posts with that token can answer as that person. Use a GitHub App "
         "or an account that only the factory uses."))] if routes else []
+    if lists := ticket_issue.unnamed(c, project, tell):
+        found.append(dict(code="list_not_named", routes=lists, meaning=(
+            "Nobody has said who can read these lists, so the factory opens no issue there. Name them under private_lists "
+            "if only people who may know of a security hole can read them.")))
+    return found
 
 
 def placed(c, t, route, marks):
@@ -80,6 +92,12 @@ def placed(c, t, route, marks):
     if row.get("status"):  # A move that failed is over as well. Otherwise it would later pass for the factory's.
         c.put(KIND, t["id"], dict(row, status=None, before=None, moving=None))
     return False
+
+
+def unmoved(c, t, marks):
+    """Whether it is where the factory put it last, or the factory never moved it."""
+    at = c.get(KIND, t["id"], {}).get("status")
+    return not at or at.casefold() in {m.strip().casefold() for m in marks}
 
 
 def _arrived(c, t, name, origin):
@@ -150,7 +168,7 @@ def schedule(c):
     left, due = EACH, []
     rules = {r["project"]: r for r in c.all(ticket_start.KIND) if r.get("tell") and r["tickets"] != "ask"}
     for t in c.all("ticket") if rules else ():
-        if t["project"] in rules and t.get("external"):
+        if t["project"] in rules and (t.get("external") or ticket_issue.missing(t, rules[t["project"]])):
             at = c.get(KIND, t["id"], {}).get("next", t["created"])
             if at <= now():
                 due.append((at, t["id"]))
@@ -159,8 +177,8 @@ def schedule(c):
             return
         t = c.need("ticket", key)
         route = c.get("route", ticket_start.link(c, t).get("route") or "", {})
-        if (not route.get("enabled") or not {"sync", "issue"} <= set(route.get("actions", ()))
-                or t.get("external_closed") and route["provider"] != "github"):
+        if t.get("external") and (not route.get("enabled") or not {"sync", "issue"} <= set(route.get("actions", ()))
+                                  or t.get("external_closed") and route["provider"] != "github"):
             continue
         if ticket_start.held(c, t):
             # A person said not now. The ticket stays where it is. What there is to say comes after the hold.
@@ -169,7 +187,7 @@ def schedule(c):
                 c.put(KIND, key, dict(row, wanted=None))
             continue
         try:
-            left -= _one(c, t, rules[t["project"]], route)
+            left -= _one(c, t, rules[t["project"]], route) if t.get("external") else ticket_issue.open_one(c, t)
         except (Error, KeyError, TypeError, ValueError) as e:
             left -= 1
             row = c.get(KIND, key, {})
@@ -220,6 +238,9 @@ def _one(c, t, rule, route):
     news = wanted != row.get("wanted") or row.get("moving") or status and name and name != status
     if not news or row.get("move_after", 0) > now():
         return used
+    if wanted == "done" and t.get("own_issue") and route["provider"] == "github" and not t.get("external_closed"):
+        used += 1
+        ticket_issue.close(c, route, key)
     if name is not None and name != status and (name or status):
         used += 1
         try:
@@ -253,7 +274,8 @@ def _text(c, t, pending, mine):
             return LOOK.format(why) if why in INSIDE else STUCK, {}
         return TITLE if signals.stands_in(t["title"]) and t["title"] != signals.NO_TITLE else SECRET, {}
     if _stopped(c, t):
-        return STOPPED.format(t["cause"]), {}
+        cut = cut_off.why(c, t)
+        return CUT_OFF.format(cut_off.MEANING[cut]) if cut else STOPPED.format(t["cause"]), {}
     return APPROVAL.format(_too_big(c, t)), {}
 
 
@@ -350,7 +372,9 @@ def _move(c, t, r, key, name, hold):
         return True
     current, closed, go = _ways(c, r, key, name)
     there = current.casefold() == name.casefold()
-    if closed and not there or current.casefold() in hold:
+    began = t.get("own_issue") and unmoved(c, t, [current]) and (
+        row.get("status") or current.casefold() in ticket_start.link(c, t).get("seen", {}).get("free", ()))
+    if closed and not there or current.casefold() in hold and not began:
         return False
     if again and not there and current != row["origin"]:
         _save(c, t, status=None, before=None, moving=None)  # Somebody else moved it in the meantime.
