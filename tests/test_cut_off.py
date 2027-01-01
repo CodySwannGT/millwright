@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import test_commission_inventory
+from test_control import repo
 import test_ticket_agent as shared
 from test_ticket_agent import agents, core, work
 from test_ticket_start import ticket_start
@@ -330,6 +331,27 @@ class Overtaken(Case):
 
     def test_finished_work_is_only_checked_again_also_on_newer_source(self):
         t = self.goes_on(delivery, "verify", self.read_again, "stale_policy")
+        self.assertEqual(work.counted(t), 1)
+
+    def take_in(self):
+        root = self.c.home / "prices"
+        repo(root, {"list.html": "Bread 3\n"})
+        asked = dict(project="docs", expected=self.c.need("project", "docs")["rev"], name="prices", path=str(root))
+        shown = self.c.call("project.extend", asked)
+        self.assertEqual((shown["tickets"], shown["by_hand"]), ([self.of("1")["id"]], []))
+        self.c.call("project.extend", dict(asked, approve=shown["approve"]))
+
+    def test_a_project_that_took_in_another_repository(self):
+        scope = self.of("1")["scope"]
+        t = self.goes_on(worker_io, "exchange", self.take_in, "stale_policy")
+        first, last = (self.c.need("workspace", a["id"]) for a in self.c.all("attempt") if a["ticket"] == t["id"])
+        self.assertEqual((set(first["paths"]), set(last["paths"])), ({"site"}, {"site", "prices"}))
+        self.assertEqual(t["scope"], scope)
+        sent = self.c.need("release", t["release"])["manifest"]
+        self.assertEqual((set(sent["pins"]), sent["reconciliation"]["material"]), ({"site", "prices"}, ["site/hours.html"]))
+
+    def test_finished_work_is_only_checked_again_when_the_project_took_in_another_repository(self):
+        t = self.goes_on(delivery, "verify", self.take_in, "stale_policy")
         self.assertEqual(work.counted(t), 1)
 
     def test_an_agent_looks_at_finished_work_again_when_a_rule_has_changed(self):

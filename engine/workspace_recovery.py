@@ -6,6 +6,7 @@ import tempfile
 
 import agents
 import delivery
+import delivery_inputs
 from core import Error, digest, require, safe
 
 
@@ -36,7 +37,7 @@ def link(c, project, w, repo, pin):
 
 
 def inspect(c, project, w, pins, saved):
-    require(set(pins) == set(w["paths"]) == set(project["mirrors"]), "workspace_changed")
+    require(set(pins) == set(w["paths"]) == set(delivery_inputs.spoken(project, pins)), "workspace_changed")
     missing = {}
     for repo, path in w["paths"].items():
         dst = c.home / "workspaces" / w["id"] / safe(repo)

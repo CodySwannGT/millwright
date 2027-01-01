@@ -386,7 +386,7 @@ def _exposed(area, risks, since):
     return any(area in RISKS[risk] for risk in set(risks) - set(since))
 
 
-def _settle(record, items, factory, leads, risks, current):
+def _settle(record, items, factory, leads, risks, current, joined=()):
     """Reduce the recorded answer to what the evidence still supports."""
     state = record["state"] if record else "unknown"
     reason = "recorded" if record else "not_examined"
@@ -404,6 +404,11 @@ def _settle(record, items, factory, leads, risks, current):
         recheck = "missed_fault" if "new" in missed else None
         if state == "covered":
             state, reason = "partial", "missed_fault"
+    if record and not recheck and set(joined) - record.get("pins", {}).keys():
+        # Nobody has asked this about the repository that came later. What holds for the others still does.
+        recheck = "new_repository"
+        if state == "covered":
+            state = "partial"
     if factory and state in ("unknown", "missing"):
         state = "partial"
         reason = "factory_only"
@@ -471,7 +476,8 @@ def view(c, p, index, records, verified, risks):
             items = [_observe(i, pins, lines, registered, controls, missed, settings) for i in (record or {}).get("evidence", [])]
             own = factory.get(source, [])
             leads = _leads(source, tools, hosted)
-            state, reason, recheck = _settle(record, items, own, leads, risks, current)
+            state, reason, recheck = _settle(record, items, own, leads, risks, current,
+                                             p.get("joined", {}).keys() & pins.keys())
             found_, standing, said, checked = state, None, None, True
             if record:
                 state, standing, said, checked = corrections.weigh(

@@ -57,7 +57,9 @@ def observe(config):
                     if "route" in proof:
                         revision = proof.get("route_revision") if check["state"] == "ready" else None
                         observations.setdefault((name, proof["route"]), set()).add(revision)
-            projects.append(dict(name=name, state=report["state"], gaps=bool(registered[name]["gaps"]),
+            # A repository that was added later is marked for versions that cannot handle that. Nothing is missing.
+            gaps = [why for why in registered[name]["gaps"].values() if why != "needs_a_newer_version"]
+            projects.append(dict(name=name, state=report["state"], gaps=bool(gaps),
                                  human=len(report["human"]), agent=len(report["agent"])))
     routes = {r["id"]: r for r in rpc("list", kind="route") if r["enabled"]}
     # Every required action must have succeeded on the current route revision.

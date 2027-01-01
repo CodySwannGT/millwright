@@ -8,6 +8,7 @@ import delivery_cases
 import execution
 import delivery_checks as checks
 from delivery_scope import selected_files
+import project_extend
 from core import Error, digest, now, require, uid
 
 
@@ -93,8 +94,7 @@ def archive(c, project, baseline):
     require(sources.keys() == pins.keys(), "untracked_commit")
     deployment = c.get("deployment", project["id"], {})
     previous = deployment.get("active")
-    prior = (c.need("release", previous)["manifest"]["pins"] if previous else
-             {name: entry["head"] for name, entry in project["inventory"].items()})
+    prior, _ = delivery.since(c, project, previous)
     require(prior.keys() == pins.keys(), "stale_base")
     commits = {}
     for repo, path in project["mirrors"].items():
@@ -141,7 +141,7 @@ def run_at(c, project, pins, ids):
     """Run selected registered checks on explicit pins, such as a deployed release.
 
     Issues no candidate, proof, release or baseline. The current policy defines each check."""
-    require(not project.get("gaps"), "missing_sources")
+    require(not project_extend.unread(project), "missing_sources")
     plan = execution.attach(c, resolve(project, pins), project)
     require(not plan["conflicts"], "control_conflict", str(plan["conflicts"][:3]))
     commands = [spec for spec in plan["commands"] if spec["id"] in ids]
@@ -162,7 +162,7 @@ def run_at(c, project, pins, ids):
 def measure(c, args):
     require(c.role == "owner", "denied")
     project = c.need("project", args["project"])
-    require(not project.get("gaps"), "missing_sources")
+    require(not project_extend.unread(project), "missing_sources")
     pins = delivery.heads(project)
     policy = project["policy"]
     plan = execution.attach(c, resolve(project, pins), project)

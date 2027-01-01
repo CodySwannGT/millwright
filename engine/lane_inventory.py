@@ -4,6 +4,7 @@ from pathlib import Path
 
 from core import Error, digest, require, safe
 from knowledge import git
+import project_extend
 
 # Bound the amount of repository prose processed. Keep citations and branch names,
 # never arbitrary workflow lines, command text, repository paths or commit messages.
@@ -214,7 +215,7 @@ def _basis(row, branch):
 def assess(project, rules=None, *, pins=None):
     rules = {} if rules is None else rules
     require(isinstance(rules, dict) and rules.keys() <= project["repos"].keys(), "invalid_branch_rules")
-    require(not project["gaps"], "incomplete_inventory")
+    require(not project_extend.unread(project), "incomplete_inventory")
     observed = {k: repository(repo, project["branch"], rules.get(k),
                               observed=project.get("lane_branches", {}).get(k),
                               revision=(pins or {}).get(k))

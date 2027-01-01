@@ -15,6 +15,7 @@ import credential_text
 import index_rows
 import intent
 import known
+import project_extend
 import prose
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
@@ -754,6 +755,10 @@ def handle(c, op, a):
     if op in ("project.create", "project.adopt"):
         return adopt(c, op, a)
     if op == "project.refresh":
+        # Somebody who passes repos here means to add one. Saying yes to it and doing nothing would mislead them.
+        unknown = sorted(set(a) - {"project", "expected", "branch_rules"})
+        require(not unknown, "unexpected_arguments", ", ".join(unknown) + ". This only fetches the repositories that "
+                "the project already has. Use project.extend to add one.")
         p = c.need("project", a["project"])
         require(p["rev"] == a["expected"], "stale_revision")
         reviewed = {}
@@ -766,7 +771,7 @@ def handle(c, op, a):
                 quality_assets.verify(meta["path"], meta["head"], files, git)
                 reviewed[name] = meta
         # Validate all missing roots before writing any persistent mirrors.
-        available = {name: inspect(p["repos"][name], p["branch"]) for name in p["gaps"]}
+        available = {name: inspect(p["repos"][name], p["branch"]) for name in project_extend.unread(p)}
         for name, meta in available.items():
             dest = c.home / "repos" / p["id"] / (name + ".git")
             require(not dest.exists(), "existing_mirror")
@@ -855,7 +860,7 @@ def handle(c, op, a):
         rows = json.loads(c.read(idx["inventory"]))[a["repo"]].get(a["kind"], [])
         return dict(project=a["project"], repo=a["repo"], kind=a["kind"], revision=idx["sources"][a["repo"]],
                     entries=rows[start:start+100], next=start+100 if len(rows) > start+100 else None,
-                    gaps=c.need("project", a["project"])["gaps"], coverage="static declarations only")
+                    gaps=project_extend.unread(c.need("project", a["project"])), coverage="static declarations only")
     if op == "ontology.index":
         return index(c, c.need("project", a["project"]))
     if op == "ontology.ask":

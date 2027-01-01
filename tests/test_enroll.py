@@ -1,13 +1,15 @@
 """Exercise the installed operator and real Git/controller, without network or project execution."""
 
+import base64
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from helper import BIN, Factory
+from helper import BIN, ROOT, Factory
 
 
 class Enroll(unittest.TestCase):
@@ -106,6 +108,56 @@ class Enroll(unittest.TestCase):
         self.assertEqual(result["state"], "enrolled")
         self.assertEqual(result, self.command(other, "--check"))
         self.assertEqual(self.command(other)["placement"]["already_here"], ["web"])
+
+    def test_another_repository_for_a_project_that_is_here(self):
+        for args in (["--add", self.src], ["--add", self.src, self.src, "--project", "web"], ["--add", "--project", "web"]):
+            self.assertEqual(self.command(*args, fail=True), "add_requires_project_and_one_repository")
+        tools = self.repo("tools", {"name": "tools"})
+        add = ["--add", tools, "--project", "web"]
+        self.assertEqual(self.command(*add, fail=True), "project_not_here")
+        self.command(self.src, "--approve", self.command(self.src)["plan_sha256"])
+        self.assertEqual(self.command("--add", tools, "--project", "other", fail=True), "project_not_here")
+        self.assertEqual(self.command("--add", "site=" + str(self.src), "--project", "web", fail=True),
+                         "controller_repository_already_here")
+        ctl = Factory(self.home)
+        before = ctl("record", kind="project", id="web")
+        plan = self.command(*add)
+        self.assertEqual((plan["observed"]["state"], plan["observed"]["repositories"], list(plan["plan"]["add"])),
+                         ("new", ["web"], ["tools"]))
+        self.assertEqual(plan["placement"]["already_here"], ["web"])
+        self.assertIn("Nothing is published", plan["observed"]["effect"])
+        self.assertEqual(ctl("record", kind="project", id="web"), before)
+        self.assertFalse((self.home / "projects/web/tools").exists())
+        self.assertEqual(self.command(*add, "--approve", "0" * 64, fail=True), "approval_mismatch")
+        # A checkout that an earlier request left when it was cut off is kept aside, not used.
+        (self.home / "projects/web/tools").mkdir()
+        (self.home / "projects/web/tools/half").write_text("half")
+        approval = ["--approve", plan["plan_sha256"]]
+        result = self.command(*add, *approval)
+        pin = self.git(tools, "rev-parse", "HEAD")
+        self.assertEqual((result["state"], result["sources"]), ("enrolled", {"web": self.pin, "tools": pin}))
+        self.assertEqual(result["relationships"]["edges"][0]["to"], "tools")
+        self.assertEqual([p.read_text() for p in (self.home / "projects/web").glob(".interrupted-*/tools/half")], ["half"])
+        again = self.command(*add, *approval)
+        self.assertEqual((again["replayed"], again["repositories"]), (True, ["tools", "web"]))
+        after = ctl("record", kind="project", id="web")
+        self.assertEqual((after["rev"], sorted(after["repos"])), (before["rev"] + 1, ["tools", "web"]))
+        self.assertEqual(self.command(*add, "--check")["state"], "enrolled")
+        other = self.repo("elsewhere/tools", {"name": "tools"})
+        self.assertEqual(self.command("--add", other, "--project", "web", fail=True), "repository_name_taken")
+        # It now reads back like a project that had both from the start.
+        both = [self.src, tools, "--project", "web"]
+        self.assertEqual(self.command(*both, "--check")["sources"], result["sources"])
+        self.assertTrue(ctl("audit.verify"))
+        # The factory's own status does not report the mark for older versions as something that is missing.
+        self.assertEqual(list(after["gaps"]), ["tools"])
+        asked = base64.b64encode(json.dumps(dict(op="status", agents=[], slots=1, projects=["web"], routes=[])).encode())
+        told = subprocess.run([sys.executable, "-IB", ROOT / "scripts/factory_host.py", asked], env=self.env, capture_output=True, timeout=90)
+        self.assertEqual(told.returncode, 0, told.stderr)
+        self.assertEqual([(p["name"], p["gaps"]) for p in json.loads(told.stdout)["projects"]], [("web", False)])
+        # A project that only names a folder on the controller has no source to enroll from.
+        ctl("project.adopt", id="plain", repos={"web": str(self.src)}, policy=dict(static_only=True))
+        self.assertEqual(self.command("--add", tools, "--project", "plain", fail=True), "enrolled_project_required")
 
     def test_changed_source_and_scope(self):
         plan = self.command(self.src)

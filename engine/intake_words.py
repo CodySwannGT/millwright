@@ -108,6 +108,8 @@ LIMITS = ("Session names are what the caller says they are. Use a session with n
           "new_work counts tasks finished after the last pages were written. Those are the strongest evidence, because "
           "a page can give older work away. untested_pages are pages no other session has worked from yet.")
 
+NEW = "The project has a repository that no session has worked in yet. Choose work from there too."
+
 CREDENTIAL = "Say where the credential is kept. Never record the credential."
 
 # Whoever answers has to see that a yes is more than an answer.

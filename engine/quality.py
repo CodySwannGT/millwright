@@ -9,6 +9,7 @@ import sys
 import time
 
 from core import Error, canonical, digest, require
+import project_extend
 import quality_git
 import quality_learning as learning
 import quality_packs as packs
@@ -148,7 +149,7 @@ def ingest(c, p, pins=None, reports=None):
             report=blob,
             summary=summary,
             controls=controls,
-            gaps=p.get("gaps", {}),
+            gaps=project_extend.unread(p),
         ),
     )
     if controls["packs"]:

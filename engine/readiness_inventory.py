@@ -6,6 +6,7 @@ import re
 import subprocess
 
 import embedded as guides
+import project_extend
 import quality_inventory
 from core import Error, digest, require
 
@@ -101,7 +102,7 @@ def _current(c, p, *, for_guidance=False):
         if pins != idx["sources"] or pins != delivery.heads(p):
             return "stale", {}
         if data["platform"] != platform_digest(c.root):
-            if not for_guidance or p["gaps"] or not re.fullmatch(r"[0-9a-f]{64}", data["platform"]):
+            if not for_guidance or project_extend.unread(p) or not re.fullmatch(r"[0-9a-f]{64}", data["platform"]):
                 return "stale", {}
             # An upgrade changed the renderer. Recheck only the fixed integration
             # paths on the indexed commits. Never refresh the saved inventory here.
@@ -117,7 +118,7 @@ def _current(c, p, *, for_guidance=False):
                 return "stale", {}
     except (Error, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         return "unknown", {}
-    return ("partial" if p["gaps"] or not pins else "current"), data
+    return ("partial" if project_extend.unread(p) or not pins else "current"), data
 
 
 def _summary(state, data):
@@ -137,7 +138,7 @@ def discovery(c, p):
         state = "partial"
     return dict(state=state, advisory=True, embedded=summary,
                 pins={name: r["revision"] for name, r in summary["repositories"].items()},
-                coverage=dict(coverage, unavailable=len(p["gaps"]), limits=_LIMITS),
+                coverage=dict(coverage, unavailable=len(project_extend.unread(p)), limits=_LIMITS),
                 references=data.get("references", []),
                 limitations=["Selected committed code and configuration on indexed local mirrors only.",
                              "Lexical matches can include examples or miss dynamic use. Review with the owner.",

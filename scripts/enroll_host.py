@@ -170,12 +170,51 @@ def neighbors(rpc, project):
             for p in rpc("list", kind="project", workloads=True) if p["id"] != project}
 
 
+def unread(record):
+    """Repositories that could not be read. One that was added later is only marked for versions that cannot handle that."""
+    return [name for name, why in record["gaps"].items() if why != "needs_a_newer_version"]
+
+
+def extend(rpc, home, ctl, project, record, repos, apply):
+    """Add one repository to an enrolled project. The engine says whether that fits and keeps everything else."""
+    require(record, "project_not_here")
+    (name, spec), = repos.items()
+    sources = record["dependencies"].get("sources") or {}
+    require(sources and set(sources) == set(record["repos"]), "enrolled_project_required")
+    require("project.extend" in rpc("help")["operations"], "update_controller")
+    about = dict(controller=ctl, project=project, branch=record["branch"],
+                 issue_ownership=record.get("issue_ownership", "factory"))
+    if name in sources:
+        require(sources[name] == spec, "repository_name_taken")
+        return dict(about, state="enrolled", repositories=sorted(sources))
+    asked = dict(project=project, expected=record["rev"], name=name, source=spec)
+    seen = rpc("project.extend", **asked)
+    if not apply:
+        return dict(about, state="new", **{k: seen[k] for k in ("repositories", "tickets", "by_hand", "answers", "effect")},
+                    others=dict(neighbors(rpc, project), **{project: [
+                        dict(repo=s["repo"], private=s.get("private")) if "url" in s else None for s in sources.values()]}))
+    root = home / "projects" / project
+    ref = safe(root / name)
+    if ref.exists():
+        # Left by a request that was cut off. The project never knew it, and what is asked for now may be newer.
+        ref.rename(Path(tempfile.mkdtemp(dir=root, prefix=".interrupted-")) / name)
+    receive(root, repos, record["branch"], [name])
+    asked["path"] = str(ref)
+    seen = rpc("project.extend", **asked)
+    rpc("project.extend", approve=seen["approve"], **asked)
+    record, intel = rpc("record", kind="project", id=project), home / "intelligence"
+    tips = {k: git(path, "rev-parse", "refs/heads/" + record["branch"] + "^{commit}") for k, path in record["mirrors"].items()}
+    return enroll_readback(rpc, ctl, project, record, intel, intel / project / "project" / (project + ".md"), tips,
+                           {k: str(home / "repos" / project / (k + ".git")) for k in record["repos"]})
+
+
 def enroll(target, mode, project, repos, issue_ownership=None, recovery=None):
     home = Path(target["home"])
     require(home.is_absolute() and home == home.resolve(), "unsafe_factory_home")
     os.environ["MW_HOME"] = str(home)
     ctl = target.get("controller")
-    apply = mode == "apply"
+    adding = mode in ("extend", "inspect-extend")
+    apply = mode in ("apply", "extend")
     repairing = mode == "recover"
 
     def rpc(op, *, request=None, **args):
@@ -196,6 +235,7 @@ def enroll(target, mode, project, repos, issue_ownership=None, recovery=None):
     fresh = not (home / "state.db").is_file()
     if fresh:
         require(not repairing, "paused_restore_required")
+        require(not adding, "project_not_here")
         require(not ctl and target["name"] == "local" and (not home.exists() or not any(home.iterdir())),
                 "existing_controller_required")
         if not apply:
@@ -212,11 +252,13 @@ def enroll(target, mode, project, repos, issue_ownership=None, recovery=None):
     require(not apply or ctl == instance["uuid"] or fresh, "changed_controller")
     ctl = instance["uuid"]
     record = rpc("record", kind="project", id=project)
+    if adding:
+        return extend(rpc, home, ctl, project, record, repos, apply)
     if repairing:
         restores = rpc("list", kind="restore")
         require(restores and restores[-1]["instance"] == ctl and instance["paused"]
                 and not instance["autonomous"], "paused_restore_required")
-        require(record and not record["managed"] and record["id"] == project and not record["gaps"],
+        require(record and not record["managed"] and record["id"] == project and not unread(record),
                 "managed_references_required")
         repos = record["dependencies"].get("sources")
         require(isinstance(repos, dict) and repos and set(repos) == set(record["repos"]),
@@ -359,7 +401,7 @@ def enroll(target, mode, project, repos, issue_ownership=None, recovery=None):
 
 
 def enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors, *, missing=()):
-    require(record["mirrors"] == mirrors and not record["gaps"], "adoption_incomplete")
+    require(record["mirrors"] == mirrors and not unread(record), "adoption_incomplete")
     assets = record.get("preserved_assets", {})
     summary = assets_match(record["dependencies"]["sources"], assets)
     for key, files in assets.items():

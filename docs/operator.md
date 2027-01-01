@@ -224,6 +224,38 @@ After an interruption, inspect with `--check`. Replaying an identical completed 
 
 Enrollment grants no write access, tracker connection, execution budget or automatic dispatch. Check `millwright mission status --project store` on the controller before assigning work. Use existing adoption below for a trusted checkout already maintained at a custom path.
 
+### Add a repository to a project that is already here
+
+A project can grow. Add one repository at a time, with the same preview and approval as the first enrollment:
+
+```sh
+millwright enroll --add github.com/example/prices --project store --factory forge
+millwright enroll --add github.com/example/prices --project store --factory forge --approve REVIEWED_PLAN_SHA256
+```
+
+Use `NAME=SOURCE` to choose its name in the project. The preview changes nothing. `result.observed` lists the repositories the project has, the `tickets` that agents are working on, the ones somebody works on `by_hand` and the `effect`. Sending the same approval twice adds the repository once. `result.placement` says whether the same people can open it as the rest.
+
+What happens:
+
+* **Everything stays:** written knowledge, decisions, tickets, answers, approvals, settings and releases.
+* **Work in progress** stops once, keeps its draft and goes on by itself. Work by hand has to be started again. What a ticket may change stays as it is.
+* **New tickets** can change the new repository too, under the limits that hold now. Where the project has an `allowed_scope`, they cannot until the owner adds it there.
+* **Readiness answers** are looked at again, also the ones that say a need does not exist. [Intake](intake.md) needs clean rounds that had the new repository.
+* **The next release** contains it for the first time. Its manifest names it under `first_release`, with the commit it came with.
+* **Nothing is published** from it, and no issue list is read. Connect its [issue list](factory-github.md#choose-the-work) and its publication like those of the others. Add its checks to the policy.
+
+It is refused while a release or a landing is on its way (`pending_release`, `landing_in_progress`). Ask again when that is through. So is a repository that every ticket of the project would stumble over, because it is too large for the project's [limits](delivery.md#qualify-an-enrolled-project) or holds links or submodules (`source_budget`, `unsupported_file`). A project with [delivery lanes](delivery-lanes.md) cannot take in another repository yet (`lane_project`). Preserved archives cannot come with it. Removing or renaming a repository is not possible.
+
+Without the operator, for instance for a project that was adopted from a folder on the controller, the owner can use the controller itself. Without `approve` it only shows what will happen and returns the value to approve:
+
+```sh
+millwright project extend '{"project":"store","expected":4,"name":"prices","path":"/srv/projects/prices"}'
+```
+
+`project.refresh` only fetches the repositories that are there. It refuses anything else by name.
+
+**Going back to an older version.** A version that cannot do this starts nothing in this project: its tickets say `incomplete_inventory`, and the project lists the repository under `gaps` as `needs_a_newer_version`. The other projects work as before. A ticket that was being worked on at that moment ends as `ineligible` with its draft saved. After the next update the project goes on, and that ticket needs a `ticket.revise`.
+
 ### Preserve reviewed archives in Git
 
 Before the first enrollment with preserved assets, verify a full backup and a compatible recovery binary. Applying that enrollment raises the minimum database reader for the whole controller. Versions before 1.36 refuse to open it, including after a binary rollback. Recover with an asset-aware version. To return to an older binary, restore the separate pre-enrollment backup in isolation and reconcile subsequent work before enabling dispatch. Ordinary enrollment and previews leave the database version unchanged.

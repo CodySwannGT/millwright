@@ -11,6 +11,7 @@ from guardrail_history import breakages
 import guardrail_inventory as inventory
 import guardrail_look
 import host_settings
+import project_extend
 import quality
 
 
@@ -58,7 +59,7 @@ def _scope(c, p):
             return "stale", {}, None
     except (Error, KeyError, TypeError, OSError, ValueError, subprocess.TimeoutExpired):
         return "unknown", {}, None
-    return ("partial" if p.get("gaps") else "current"), records, data.get("guardrail_changes")
+    return ("partial" if project_extend.unread(p) else "current"), records, data.get("guardrail_changes")
 
 
 def _controls(c, p, pins, plan):

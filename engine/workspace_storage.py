@@ -8,6 +8,7 @@ import stat
 
 import agents
 import delivery
+import delivery_inputs
 import economy
 import workspace_recovery
 from core import digest, require, safe
@@ -21,7 +22,7 @@ def committed(c, w):
     pins = candidate["pins"]
     require(candidate["attempt"] == w["id"] and candidate["ticket"] == w["ticket"]
             and candidate["project"] == w["project"] and candidate["bases"] == w["bases"]
-            and set(pins) == set(w["paths"]) == set(project["mirrors"]), "workspace_changed")
+            and set(pins) == set(w["paths"]) == set(delivery_inputs.spoken(project, pins)), "workspace_changed")
     for repo, path in w["paths"].items():
         root = c.home / "workspaces" / safe(w["id"]) / safe(repo)
         require(str(root) == path and root.resolve() == root and root.is_dir()

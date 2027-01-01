@@ -32,6 +32,8 @@ def parse():
     p.add_argument("--workspace", type=Path, help="Discover immediate Git roots in this operator directory")
     p.add_argument("--project", help="Stable project ID. Defaults to first repository or workspace name")
     p.add_argument("--branch", help="Explicit source branch for all selected repositories")
+    p.add_argument("--add", action="store_true",
+                   help="Add one repository to the project named with --project. What the project knows and did stays")
     p.add_argument("--recover-references", action="store_true",
                    help="Recover original managed checkouts from verified mirrors after a paused restore")
     p.add_argument("--preserve-assets", type=Path,
@@ -185,6 +187,31 @@ def host(target, transport, mode, project, repos, stream=None, issue_ownership=N
     return data["result"]
 
 
+def extend(a, base):
+    """Preview or add one repository to an existing project."""
+    require(valid(ID, a.project) and len(a.sources) == 1 and not (a.workspace or a.issue_ownership or a.preserve_assets
+            or a.recover_references or a.create_private), "add_requires_project_and_one_repository")
+    target, transport = destination(a, base)
+    project, repos = sources(a)
+    observed = host(target, transport, "inspect-extend", project, repos)
+    others = observed.pop("others", {})
+    if a.check:
+        return observed
+    target["controller"] = observed["controller"]
+    plan = dict(schema=1, target=target, project=project, add=repos, host_sha256=sha(HOST.read_bytes()),
+                effect="Add a private checkout, a Git mirror and the inventory of this repository. No publishing grants.")
+    digest = sha(encode(plan))
+    if a.approve is None:
+        place = {} if observed["state"] == "enrolled" else dict(
+            placement=enroll_placement.advise(next(iter(repos)), repos, others))
+        return dict(place, plan=plan, observed=observed, plan_sha256=digest)
+    require(a.approve == digest, "approval_mismatch")
+    if observed["state"] == "enrolled":
+        return dict(observed, replayed=True)
+    with tempfile.TemporaryDirectory(dir=base) as tmp, packet(Path(tmp), repos, {}) as stream:
+        return host(target, transport, "extend", project, repos, stream)
+
+
 def enroll(a):
     if getattr(a, "branch_rules", False):
         require(len(a.sources) == 1 and not any([a.workspace, a.project, a.factory, a.local, a.ssh_config, a.branch,
@@ -196,6 +223,8 @@ def enroll(a):
         return dict(component=name, repository=result["repository"], heads=result["heads"],
                     rules={name: result["rules"]}, authorized=False)
     base = directory()
+    if getattr(a, "add", False):
+        return extend(a, base)
     require(a.create_private or a.approve_create is None, "creation_requires_create_private")
     if a.recover_references:
         require(valid(ID, a.project) and not (a.sources or a.workspace or a.branch or a.issue_ownership
