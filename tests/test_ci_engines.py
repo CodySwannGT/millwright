@@ -21,20 +21,12 @@ import time
 from pathlib import Path
 import unittest
 
-from helper import BIN, Factory
+from helper import BIN, Factory, reproduced_python
 from test_control import repo
 
 SOURCE = "github-actions:sample/garden:checks.yml"
 
 
-def reproduced_python():
-    """The directory of the Python 3.14 the port reproduces, or None."""
-    exe = os.environ.get("MW_PYTHON314") or shutil.which("python3")
-    if not exe:
-        return None
-    p = subprocess.run([exe, "-I", "-c", "import sys; print(sys.version_info[:2] == (3, 14))"],
-                       capture_output=True, text=True, timeout=60)
-    return str(Path(exe).parent) if p.stdout.strip() == "True" else None
 FAKE_GH = r'''#!/usr/bin/env python3
 import json, os, re, sys
 world = json.loads(open(os.environ["FAKE_GH_WORLD"]).read())

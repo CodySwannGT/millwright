@@ -137,8 +137,15 @@ identical results.
   exactly; any other (help, abbreviations, usage errors) and a session file Rust cannot hold
   exactly go to the script before anything is sent, with a line in the fallback record.
   `tests/test_session_engines.py` takes both through one measured session on twin homes and
-  compares output, exit, the controller's request IDs and fingerprints, and the effort records. `tools/pin-sources.py` pins the scripts too, so a change on main flags
-  the port.
+  compares output, exit, the controller's request IDs and fingerprints, and the effort records.
+  `millwright gateway list`, `call` and `mcp` with `--socket` run `src/gateway.rs` (from
+  `scripts/gateway.py`) and `src/mcp.rs` (from `examples/product/mcp_stdio.py`); `--remote`, the
+  gateway host commands and the AWS helpers stay in the scripts for now.
+  `tests/test_gateway_engines.py` answers both from one scripted stand-in gateway and compares
+  output, exit and every request the gateway received. Differentials run the scripts on Python
+  3.14 (`MW_PYTHON314` in CI): older versions differ in nesting limits and argparse text, which
+  the ports follow only for 3.14. `tools/pin-sources.py` pins the scripts too, so a change on
+  main flags the port.
 - **Separate engine processes** (`engine/delivery_gateway.py`, started by `delivery.gateway`): the
   per-request decisions live in `mw-engine` (`delivery_gateway::serve`, one request in, status,
   headers and body out); the HTTP listener and process entry move into the `millwright` binary with

@@ -19,6 +19,9 @@ use std::{
 mod argparse;
 mod ci;
 mod engine;
+mod gateway;
+mod mcp;
+mod pyj;
 mod session;
 mod tunnel;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -336,6 +339,10 @@ fn run() -> Result<bool> {
                 "session.py" => match session::main(&words[skip..]) {
                     Ok(ok) => return Ok(ok),
                     Err(why) => engine::record(&home(), "session", why),
+                },
+                "gateway.py" => match gateway::main(&root()?, &words[skip..]) {
+                    Ok(ok) => return Ok(ok),
+                    Err(why) => engine::record(&home(), "gateway", why),
                 },
                 _ => {}
             }

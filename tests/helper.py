@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,17 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN = os.getenv("MW_BIN") or str(
     ROOT / ("bin/millwright" if (ROOT / "bin/millwright").exists() else "target/release/millwright")
 )
+
+
+def reproduced_python():
+    """The directory of the Python 3.14 the ports reproduce, or None. A differential runs the scripts
+    on it: older versions differ in ways the ports need not follow (nesting limits, argparse text)."""
+    exe = os.environ.get("MW_PYTHON314") or shutil.which("python3")
+    if not exe:
+        return None
+    p = subprocess.run([exe, "-I", "-c", "import sys; print(sys.version_info[:2] == (3, 14))"],
+                       capture_output=True, text=True, timeout=60)
+    return str(Path(exe).parent) if p.stdout.strip() == "True" else None
 
 
 class Factory:
