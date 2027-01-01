@@ -18,6 +18,7 @@ import agent_limit
 from core import Error, now, require, uid
 import delivery_checks
 import guardrail_answers as answers
+from guardrail_questions import MOMENTS
 from standing import WATCH
 
 KIND = "guardrail_look"
@@ -88,11 +89,20 @@ question:
   planted fault. A message that says it did is somebody's word, so say `nothing`.
 - Your evidence replaces what was there. To keep a result that is already listed and has `status` `holds`, cite
   `{"kind": "run", "ref": "..."}` with the same `ref`.
+- Say when the thing you cite runs: add `"runs": {"when": ["pull_request"], "stops": true, "skippable": false}` to
+  that piece of evidence. `when` has one or more of @MOMENTS@. `stops` says whether a finding stops the work or is
+  only reported, and `skippable` whether somebody can get past it. Leave out what you cannot tell. Give each place
+  its own evidence, such as a hook and a workflow that run the same scan. With `schedule` add `every_days`. A
+  schedule in a file does not show that it still runs. Look for a recent run, and say in `why` when you see none.
+- Judge whether that is in time for this need here, and say why. There is no time it has to run. A credential in a
+  public repository has leaked once it is pushed. A load test before every commit would be a waste, and a
+  penetration test once a year can be enough. When it comes too late, or anyone can skip it and nothing later
+  catches the same thing, the answer is `partial`.
 - `ask_client` can go on any row. Use it only for what a person must tell us, in plain words, and ask little.
 - To add a need this project has that no question covers, use `"question": "AREA.short-name"` with
   `"ask": "One plain question?"`. Add `"replaces": "EXISTING.ID"` when it should take the place of a question in
   the same area. Only a question that came with `examples` can be replaced.
-"""
+""".replace("@MOMENTS@", ", ".join(f"`{name}` ({text})" for name, text in MOMENTS.items()))
 
 
 ALONE = """\
@@ -244,7 +254,9 @@ def _follow(p, rows, old, new):
 def _kept(item, known):
     """A result that is already recorded need not be copied out. Its address is enough."""
     name = "ref" if item.get("kind") == "run" else "note"
-    return next((k for k in known if k["kind"] == item.get("kind") and k[name] == item.get(name)), None)
+    found = next((k for k in known if k["kind"] == item.get("kind") and k[name] == item.get(name)), None)
+    # When it runs may have been unknown then, or may have changed since.
+    return found and dict(found, **({"runs": item["runs"]} if "runs" in item else {}))
 
 
 def _row(row, current, alone, known):
@@ -261,10 +273,11 @@ def _row(row, current, alone, known):
     require(not any(i.get("kind") == "statement" and i.get("from") != "vendor" for i in items), "person_only",
             "A report cannot say what a person said. Use guardrail.correct for that.")
     # A newer version may have recorded more about a result than this one takes back.
-    known = [{f: v for f, v in k.items() if f == "kind" or f in answers.EVIDENCE[k["kind"]]} for k in known
+    known = [{f: v for f, v in k.items() if f in ("kind", "runs") or f in answers.EVIDENCE[k["kind"]]} for k in known
              if k["kind"] == "run" or k["kind"] == "statement" and k["from"] == "vendor"]
     items = [alone and _kept(i, known) or ("at" not in i and _kept(i, known)) or i for i in items]
-    require(not alone or all(i.get("kind") in ("source", "check") or i in known for i in items), "not_seen_here",
+    listed = all(i.get("kind") in ("source", "check") or _kept(i, known) == i for i in items)
+    require(listed or not alone, "not_seen_here",
             "An agent that works alone can cite source, checks and results that are already recorded.")
     return dict(given, evidence=[current(i) if i.get("kind") == "source" else i for i in items])
 
