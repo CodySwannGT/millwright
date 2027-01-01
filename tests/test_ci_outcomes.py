@@ -320,25 +320,21 @@ class Observations(unittest.TestCase):
             self.assertEqual((calls, first["runs"], len(pages.calls)), ([30], 30, 30))
             start = 0
             pages.calls.clear()
-            # The previously recorded head is just outside this ceiling. Do not fetch jobs or write.
+            # The previously recorded head is just outside this ceiling. A preview says so and writes nothing.
             argv = ["ci", "Sample/Garden", "--project", "garden", "--objective", "speed",
-                    "--workflow", "checks.yml", "--lookback", "87", "--record"]
+                    "--workflow", "checks.yml", "--lookback", "87"]
             read = ci.observe
             with patch.object(ci, "observe", lambda a: read(a, fetch)), patch.object(sys, "argv", argv), \
                     patch.object(sys, "stdout", StringIO()) as stdout:
-                self.assertEqual(ci.main(), 2)
-            error = json.loads(stdout.getvalue())
-            self.assertEqual((error["reason"], error["gap"], error["recorded"]),
-                             ("ci_gap_previous_head_not_found", True, False))
-            self.assertEqual(error["coverage"]["previous_head"], 100)
-            self.assertEqual(pages.calls, [])
-            self.assertTrue(observe()["gap"])
-            pages.calls.clear()
-            short = observe(lookback=87)
-            self.assertTrue(short["gap"])
-            self.assertIsNone(short["coverage"]["position"])
-            self.assertEqual((short["runs"], short["runs_omitted"]), (30, 157))
+                self.assertEqual(ci.main(), 0)
+            short = json.loads(stdout.getvalue())["result"]
+            self.assertEqual((short["gap"], short["recorded"], short["coverage"]["previous_head"], short["coverage"]["position"]),
+                             (True, False, 100, None))
+            # Every run that can be seen is read, not only the usual number.
+            self.assertEqual((short["runs"], short["runs_omitted"], len(pages.calls)), (87, 100, 87))
             self.assertEqual(len(f("list", kind="measurement")), 30)
+            pages.calls.clear()
+            self.assertTrue(observe()["gap"])
             self.assertEqual(pages.calls, [])
             preview = observe(lookback=100)
             self.assertFalse(preview["gap"])
@@ -353,12 +349,143 @@ class Observations(unittest.TestCase):
             repeat = observe(lookback=100, record=True)
             self.assertEqual((repeat["runs"], repeat["coverage"]["position"]), (30, 1))
             self.assertEqual(len(f("list", kind="measurement")), 118)
-            self.assertEqual(calls, [30, 87, 30, 87, 100, 88, 100])
+            self.assertEqual(calls, [30, 87, 30, 100, 88, 100])
             self.assertEqual(len(pages.calls), 58)
+
+    def history(self, newest):
+        """A host with one short successful run a minute, and everything that reads from it."""
+        f, pages = self.controller(), Pages()
+        begun = int(time.time()) - 86400
+
+        def add(newest):
+            for i in range(len(pages.runs) + 1, newest + 1):
+                pages.runs.append(run(i, created_at=timestamp(begun + i * 60)))
+                pages.jobs[i] = [job(i, i * 10, 50)]
+        pages.runs, pages.jobs = [], {}
+        add(newest)
+        asked = []
+
+        def fetch(path, kind, limit, *, fields):
+            if kind != "workflow_runs":
+                return pages(path, kind, limit, fields=fields)
+            number = int(path.split("&page=")[1]) if "&page=" in path else 1
+            asked.append(number)
+            rows = sorted(pages.runs, key=lambda r: -r["id"])
+            part = rows[(number - 1) * limit:number * limit]
+            return part, len(rows) - len(part)
+        env = patch.dict(os.environ, MW_HOME=str(f.home), MW_OPERATOR_HOME=str(f.home / "operator"))
+        env.start()
+        self.addCleanup(env.stop)
+
+        def observe(fetch=fetch, **kw):
+            return ci.observe(args(**dict(dict(limit=30, lookback=1000, record=True), **kw)), fetch)
+
+        def alerts():
+            return [a for a in f("health")["alerts"] if a[0].startswith("observation_")]
+        return SimpleNamespace(f=f, pages=pages, add=add, asked=asked, fetch=fetch, observe=observe, alerts=alerts)
+
+    def test_every_run_since_the_last_recorded_one_is_read_over_several_pages(self):
+        h = self.history(30)
+        self.assertEqual(h.observe()["runs"], 30)
+        h.add(280)
+        h.pages.runs[59].update(conclusion="failure")
+        h.pages.jobs[60] = [job(60, 600, 50, "failure")]
+        h.asked.clear()
+        report = h.observe()
+        self.assertEqual((report["gap"], report["runs"], report["coverage"]["position"], report["runs_omitted"]),
+                         (False, 251, 251, 29))
+        self.assertEqual(h.asked, [1, 2, 3] * 2)  # A second look shows that nothing moved in between.
+        self.assertEqual(report["outcome"]["guards"], {"failed": 1})  # It is on the third page.
+        self.assertEqual(len(h.f("list", kind="measurement")), 281)
+        self.assertEqual(h.alerts(), [])
+
+    def test_runs_that_move_while_they_are_read_are_read_again(self):
+        h = self.history(30)
+        h.observe()
+        h.add(230)
+
+        def moving(times):
+            def fetch(path, kind, limit, *, fields):
+                found = h.fetch(path, kind, limit, fields=fields)
+                if "&page=2" in path and len(moved) < times:
+                    moved.append(1)
+                    h.add(len(h.pages.runs) + 1)
+                return found
+            moved = []
+            return fetch
+        with self.assertRaisesRegex(ci.Invalid, "ci_runs_changed_while_reading"):
+            h.observe(moving(99))
+        self.assertEqual(len(h.f("list", kind="measurement")), 30)
+        self.assertEqual(h.alerts(), [["observation_failed", "speed", "ci_runs_changed_while_reading"]])
+        newest = len(h.pages.runs)
+        report = h.observe(moving(1))
+        self.assertEqual((report["coverage"]["head"], report["runs"], report["gap"]), (newest + 1, newest + 1 - 29, False))
+        self.assertEqual(h.alerts(), [])
+
+    def test_a_gap_is_written_down_and_stops_nothing_after_it(self):
+        h = self.history(30)
+        h.observe()
+        h.add(200)
+        report = h.observe(lookback=100)
+        self.assertEqual((report["recorded"], report["gap"], report["runs"], report["coverage"]["position"]),
+                         (True, True, 100, None))
+        seen = h.f("objective.result", id="speed")["observation"]
+        self.assertEqual((seen["state"], [(g["after"], g["before"]) for g in seen["gaps"]]), ("gap", [(30, 101)]))
+        self.assertEqual(h.alerts(), [["observation_gap", "speed"]])
+        h.add(210)
+        report = h.observe(lookback=100)
+        self.assertEqual((report["recorded"], report["gap"], report["coverage"]["previous_head"]), (True, False, 200))
+        self.assertEqual(h.alerts(), [])
+        seen = h.f("objective.result", id="speed")["observation"]
+        self.assertEqual((seen["state"], len(seen["gaps"])), ("complete", 1))  # What is missing stays on record.
+
+    def test_a_recorded_run_that_is_gone_or_started_again_is_no_gap(self):
+        h = self.history(40)
+        h.observe()
+        h.add(45)
+        again = h.pages.runs.pop(39)
+        report = h.observe()
+        self.assertEqual((report["gap"], report["coverage"]["previous_head"], report["coverage"]["position"]), (False, 40, None))
+        self.assertEqual(h.alerts(), [])
+        # One that an older version recorded has no time. Then only the run itself proves the overlap.
+        h.pages.runs.insert(39, again)
+        h.observe()
+        file, = (h.f.home / "operator/.ci-observe").glob("*.json")
+        kept = json.loads(file.read_text())
+        kept.pop("checksum")
+        kept.pop("recorded_created")
+        ci.save(file, dict(kept, checksum=ci.sha(ci.encode(kept))))
+        h.pages.runs.pop()
+        self.assertTrue(h.observe()["gap"])
+
+    def test_a_reading_that_fails_is_shown_and_keeps_what_it_read(self):
+        h = self.history(30)
+        h.observe()
+        h.add(50)
+        good, h.pages.jobs[35] = h.pages.jobs[35], []
+        with self.assertRaisesRegex(ci.Invalid, "run_without_jobs"):
+            h.observe()
+        self.assertEqual(h.alerts(), [["observation_failed", "speed", "run_without_jobs"]])
+        seen = h.f("objective.result", id="speed")["observation"]
+        self.assertEqual((seen["state"], seen["reason"], bool(seen["complete"])), ("failed", "run_without_jobs", True))
+        self.assertEqual(len(h.f("list", kind="measurement")), 30)
+        with self.assertRaises(ci.Invalid):
+            h.observe(record=False)  # A preview only tells whoever asked.
+        h.pages.jobs[35] = good
+        h.pages.calls.clear()
+        report = h.observe()
+        self.assertEqual((report["recorded"], report["gap"], len(h.pages.calls)), (True, False, 5))  # 31 to 35. The rest was kept.
+        self.assertEqual(h.alerts(), [])
+        # What is said about a reading has to fit it.
+        for seen, events in ((dict(state="fine"), []), (dict(state="gap", after=1), []), (dict(state="failed"), []),
+                             (dict(state="failed", reason="no good"), []), (dict(state="complete", reason="x"), [])):
+            with self.subTest(seen):
+                self.assertIn(h.f.fail("objective.record", id="speed", revision=1, events=events, observation=seen),
+                              ("measurement_schema", "invalid_id"))
 
     def test_lookback_rejects_ambiguous_pages_and_cannot_waive_a_gap(self):
         pages = Pages()
-        for change in (dict(lookback=1), dict(lookback=101), dict(lookback=3, allow_gap=True, record=True)):
+        for change in (dict(lookback=1), dict(lookback=1001), dict(lookback=3, allow_gap=True, record=True)):
             with self.subTest(change=change), self.assertRaisesRegex(ci.Invalid, "lookback"):
                 ci.observe(args(**change), pages)
         self.assertFalse(pages.calls)
