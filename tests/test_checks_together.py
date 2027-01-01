@@ -1,4 +1,6 @@
 """Checks of different projects run beside each other while the machine has room. Those of one project never do."""
+import ctypes
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -312,6 +314,31 @@ class Counter(unittest.TestCase):
         took = metric_events.idle_seconds() - before
         self.assertGreaterEqual(took, 0)
         self.assertLessEqual(took, (time.monotonic() - at + .1) * os.cpu_count())
+
+    def test_a_processor_that_waits_for_the_disk_is_not_free(self):
+        tick = os.sysconf("SC_CLK_TCK")
+        line = "cpu  " + " ".join(str(n * tick) for n in (1, 2, 3, 40, 500, 6, 7, 8, 9, 10)) + "\n"
+        with mock("metric_events.sys.platform", "linux"), mock("metric_events.Path") as path:
+            path.return_value.open.return_value = io.StringIO(line)
+            self.assertEqual(metric_events.idle_seconds(), 40)
+        path.assert_called_once_with("/proc/stat")
+
+    @unittest.skipUnless(sys.platform == "darwin", "only a Mac counts these references")
+    def test_reading_it_keeps_nothing_open(self):
+        system = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        system.mach_host_self.restype = ctypes.c_uint
+        me, host = ctypes.c_uint.in_dll(system, "mach_task_self_"), system.mach_host_self()
+        self.addCleanup(system.mach_port_deallocate, me, host)
+
+        def held():
+            n = ctypes.c_uint()
+            self.assertEqual(system.mach_port_get_refs(me, host, 0, ctypes.byref(n)), 0)
+            return n.value
+
+        before = held()
+        for _ in range(50):
+            self.assertIsNotNone(metric_events.idle_seconds())
+        self.assertEqual(held(), before)
 
 
 if __name__ == "__main__":
