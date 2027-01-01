@@ -311,7 +311,8 @@ class Counter(unittest.TestCase):
         time.sleep(.5)
         took = metric_events.idle_seconds() - before
         self.assertGreaterEqual(took, 0)
-        self.assertLessEqual(took, (time.monotonic() - at + .1) * os.cpu_count())
+        # A Mac books the time of a sleeping processor only when that wakes up: up to 5 s too much here with 18 of them.
+        self.assertLessEqual(took, (time.monotonic() - at + 1) * os.cpu_count())
 
 
 if __name__ == "__main__":
