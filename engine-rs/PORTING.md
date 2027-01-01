@@ -80,16 +80,29 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
 - Each fallback of an owner request appends `{"at", "op", "reason", "release"}` to
   `NAME.engine-fallbacks.jsonl` (0600) beside the home, e.g. `~/.millwright.engine-fallbacks.jsonl`.
   Never inside the home: retirement refuses files it does not own (`UNOWNED_MATERIAL`). Reasons are `Decline::code()`: `unported`, `timer`,
-  `restricted`, `python_only`, `store_...`, `pending`, `inexact`, `malformed`, and `panic` for an
+  `restricted`, `python_only`, `store_...`, `pending`, `inexact`, `malformed`, `routed_MODULE`
+  (below), and `panic` for an
   engine panic (reported to the caller as an interrupted operation). Worker and token requests are
   not recorded. Count them with
   `jq -r '"\(.op) \(.reason)"' ~/.millwright.engine-fallbacks.jsonl | sort | uniq -c`.
 - `tests/engine_switch.rs` compares the built binary with `MW_ENGINE=python` on twin homes.
 - A new operation stays with Python (reason `unported`) until its owner lists it. After a merge
-  from main, `tools/pin-sources.py` names each port whose Python changed: port the change or keep
-  the affected operations out of `OWNER.ops` before the binary ships. Since 1.40.49,
-  `guardrail.look` and `guardrail.record` (engine/guardrail_look.py) are served by Python this way;
-  `guardrail.correct` and the kept-corrections logic (engine/guardrail_corrections.py) are ported.
+  from main, `tools/pin-sources.py` names each port whose Python changed: port the change, or
+  route it. Routing is the standing policy until step 6 for a change too large to port before the
+  merge ships: every path that would reach the change hands the request to Python before any
+  effect, with `mw_engine::routed("MODULE")` (fallback reason `routed_MODULE`, so the fallback
+  file and the shadow runs count how often Python still serves it), and
+  `pin-sources.py --route engine/MODULE.py WHAT` records it in `engine-rs/routed.json`.
+  `mw_engine::ROUTED` lists the same modules (`sources.rs` checks both). If a routed path is
+  reached after an effect, the request fails with `routed_after_effect` instead of running twice.
+- **`engine-rs/routed.json` is the step-6 blocker list.** Step 6 cannot start while any entry
+  remains. An entry goes stale, and `pin-sources.py` fails, when its Python file changes again, so
+  nothing drifts in silence. Port the routed modules in order of how often they fire, then re-pin
+  each file, which drops its entry. Since 1.40.60 (the merge of main at 1.40.61): `knowledge`
+  (prose, credential_text and known: the index, search, brief and `ontology.ask`), `reach`
+  (another machine), `ticket_prepare`, `ticket_voice` and `guardrail_look` (their agent runs and
+  schedules; their checks, summaries and blockers are ported). `guardrail.correct` and the
+  kept-corrections logic (engine/guardrail_corrections.py) are ported.
 - `dispatch` resolves the home first, as `engine/controller.py` does with `Path(MW_HOME).resolve()`,
   so paths stored through a linked home name the real folder in both engines.
 

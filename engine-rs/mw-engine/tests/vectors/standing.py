@@ -110,6 +110,7 @@ others = [
     ["objective", "o4", objective(id="o4", standing=dict(seconds=60, protect=["o1"]))],
     ["objective", "o5", objective(id="o5", standing=dict(seconds=60, protect=["o2"]))],
     ["profile", "adv", profile()],
+    ["project", "p", dict(id="p", policy={})],
 ]
 for name, o in variants.items():
     add(f"validate {name}", "validate", [o], rows=others)
@@ -233,13 +234,20 @@ for name, p in {
     "projects ok": profile(projects=["p"]), "expired": profile(expires=CLOCK),
     "no expiry": {k: v for k, v in profile().items() if k != "expires"},
 }.items():
-    add(f"advisor_available {name}", "advisor_available", [advised], rows=[["profile", "adv", p]])
-add("advisor_available missing", "advisor_available", [advised], rows=[])
+    add(f"advisor_available {name}", "advisor_available", [advised],
+        rows=[["profile", "adv", p], ["project", "p", dict(id="p", policy={})]])
+add("advisor_available missing", "advisor_available", [advised], rows=[["project", "p", dict(id="p", policy={})]])
+add("advisor_available no project", "advisor_available", [advised], rows=[["profile", "adv", profile()]])
+# The project may name the agents it allows (policy.profiles).
+for name, allowed in {"allowed": ["adv"], "not allowed": ["other"], "none named": []}.items():
+    add(f"advisor_available {name}", "advisor_available", [advised],
+        rows=[["profile", "adv", profile()], ["project", "p", dict(id="p", policy=dict(profiles=allowed))]])
 
 # queue_advice and current_advice
 system = ["system", "instance", dict(uuid="u", paused=False, autonomous=True, slots=1)]
 ticket = ["ticket", "t1", dict(id="t1", rev=1, state="submitted")]
-base = [system, ["objective", "o1", advised], ["profile", "adv", profile()], ticket]
+project = ["project", "p", dict(id="p", policy={})]
+base = [system, ["objective", "o1", advised], ["profile", "adv", profile()], project, ticket]
 gap = dict(id="g1", ticket="t1")
 check = dict(kind="objective", id="o1", reason="objective_drift", evidence=dict(measurement=dict(
     estimate=1, denominator=2, direction="maximize", breaches=0, period=[1, 2], standing={})))
@@ -249,11 +257,11 @@ for name, (rows, g, ch) in {
     "paused": ([["system", "instance", dict(uuid="u", paused=True, autonomous=True)], *base[1:]], gap, check),
     "reason": (base, gap, dict(check, reason="other")),
     "kind": (base, gap, dict(check, kind="mission")),
-    "no advisor": ([system, ["objective", "o1", objective()], ticket], gap, check),
-    "unavailable": ([system, ["objective", "o1", advised], ticket], gap, check),
-    "ticket revised": ([*base[:3], ["ticket", "t1", dict(id="t1", rev=2, state="submitted")]], gap, check),
+    "no advisor": ([system, ["objective", "o1", objective()], project, ticket], gap, check),
+    "unavailable": ([system, ["objective", "o1", advised], project, ticket], gap, check),
+    "ticket revised": ([*base[:4], ["ticket", "t1", dict(id="t1", rev=2, state="submitted")]], gap, check),
     "used up": ([*base, ["advisor_usage", "__key__", dict(count=2)]], gap, check),
-    "missing ticket": (base[:3], gap, check),
+    "missing ticket": (base[:4], gap, check),
 }.items():
     from core import digest
     rows = [[k, digest(["o1", 1]) if i == "__key__" else i, d] for k, i, d in rows]

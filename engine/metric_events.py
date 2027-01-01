@@ -8,7 +8,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from core import digest
+from core import digest, now
 import economy
 import outcome_evidence
 
@@ -143,6 +143,38 @@ def host_sample(home):
     except (OSError, IndexError, ValueError, KeyError, ZeroDivisionError):
         pass
     return sample
+
+
+def idle_seconds():
+    """Idle time of all processors since the start of the system. None where it cannot be read. On Linux the wait for a
+    disk does not count: more work would wait there too. A Mac counts it as idle and does not say how much it was."""
+    try:
+        if sys.platform == "darwin":
+            import ctypes
+
+            system = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+            system.mach_host_self.restype = ctypes.c_uint
+            ticks, size = (ctypes.c_uint * 4)(), ctypes.c_uint(4)  # user, system, idle, nice
+            host = system.mach_host_self()  # Each call adds a reference that somebody has to give back.
+            try:
+                failed = system.host_statistics(host, 3, ctypes.byref(ticks), ctypes.byref(size))
+            finally:
+                system.mach_port_deallocate(system.mach_task_self(), host)
+            return None if failed else ticks[2] / os.sysconf("SC_CLK_TCK")
+        with Path("/proc/stat").open() as f:
+            return int(f.readline().split()[4]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, AttributeError, IndexError, ValueError):
+        return None
+
+
+def free_cores(c, host):
+    """Processors that were idle over the last minute or so. Where that is not known, what the load leaves. The load also
+    counts work that waits, so it makes a machine look busier than it is."""
+    cores, idle, at = os.cpu_count() or 1, idle_seconds(), now()
+    for then, before in c.get("telemetry", "scheduler", {}).get("idle", []):
+        if idle is not None and 20 <= at - then <= 180 and idle >= before:
+            return min(cores, (idle - before) / (at - then))
+    return cores - host.get("host.load", 0)
 
 
 def _tag(value):

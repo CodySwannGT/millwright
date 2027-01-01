@@ -75,6 +75,7 @@ pub const OWNER: Owner = Owner {
         "invite",
         "join",
         "worker.revoke",
+        "worker.reach",
         "credential.grant",
         "credential.revoke",
         "credential.use",
@@ -3159,6 +3160,8 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     match op {
         "project.migrate" | "migration.callback" => super::ops_lisa::handle(c, op, a),
         "invite" | "worker.revoke" => enroll(c, op, a),
+        // `reach.configure` is not ported: Python serves it (`crate::ROUTED`).
+        "worker.reach" => Err(crate::routed(super::reach::ROUTE)),
         _ if op.starts_with("credential.") => credential(c, op, a),
         "schedule.record" | "health" | "health.configure" | "health.refresh" => {
             super::ops_health::monitor(c, op, a)

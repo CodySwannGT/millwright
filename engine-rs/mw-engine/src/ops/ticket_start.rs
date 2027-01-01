@@ -100,6 +100,14 @@ pub const NEXT: &[(&str, &str)] = &[
     ),
     ("on_hold", "a different status in the tracker"),
     (
+        "agent_limit",
+        "nothing. The agent used up its limit. It is tried again by itself, at most an hour later",
+    ),
+    (
+        "agent_stuck",
+        "a look at the agent. It says for more than a week that its limit is used up. Sign it in again or change it with profile.put",
+    ),
+    (
         "no_agent",
         "an enrolled agent that may work on this project, with profile.put. A worker on another machine can take it as well",
     ),
@@ -188,7 +196,7 @@ fn meets(a: &[Value], b: &Value) -> Result<bool, Error> {
     Ok(false)
 }
 
-fn sort(values: &mut [Value]) -> Result<(), Error> {
+pub(crate) fn sort(values: &mut [Value]) -> Result<(), Error> {
     let mut failed = false;
     values.sort_by(|a, b| {
         py::cmp(a, b).unwrap_or_else(|| {
@@ -380,14 +388,16 @@ pub fn own(c: &Store, p: &Value, t: &Value) -> Result<bool, Error> {
     })
 }
 
-/// `observe(rule, old, title, body_hash, fact, closed, again)`: what the tracker says about one
-/// ticket.
+/// `observe(rule, old, title, body_hash, fact, closed, again, ours)`: what the tracker says about
+/// one ticket. `ours` is Python's `ours` callback (`ticket_voice.placed`).
+#[allow(clippy::too_many_arguments)]
 pub fn observe(
     rule: &Value,
     old: &Value,
     title: &Value,
     body_hash: &Value,
     fact: &Value,
+    ours: &mut dyn FnMut(&[Value]) -> Result<bool, Error>,
     closed: bool,
     again: bool,
 ) -> Result<Value, Error> {
@@ -416,8 +426,16 @@ pub fn observe(
     let ready = meets(&marks, at(rule, "ready")?)?;
     let default = truthy(&given) && ready;
     let mut chosen = Value::Null;
-    if ready && !default {
+    // Where the factory itself put the ticket says nothing new about that, neither yes nor no.
+    let placed = ours(&marks)?;
+    if placed {
         chosen = get(&before, "chosen")?;
+    } else if ready && !default {
+        chosen = if truthy(&get(&before, "placed")?) {
+            Value::Null
+        } else {
+            get(&before, "chosen")?
+        };
         if !truthy(&chosen) {
             chosen = json!(dig(&json!([title, body_hash]))?);
         }
@@ -434,11 +452,14 @@ pub fn observe(
         if closed && py::le(&shut, &edge)? {
             shut = json!(now());
         }
-        if again && gt(&shut, &edge)? {
+        if again && !placed && gt(&shut, &edge)? {
             opened = json!(now());
         }
     }
     let mut out = Map::new();
+    if placed {
+        out.insert("placed".into(), json!(true));
+    }
     if truthy(&shut) {
         out.insert("closed".into(), shut);
     }
@@ -518,7 +539,8 @@ impl Usage {
                 let key = py::hashable(at(&start, "project")?)
                     .map(|_| py::str(at(&start, "project").unwrap_or(&Value::Null)))?;
                 let row = found.entry(key).or_default();
-                if gt(at(&a, "started")?, &since)? {
+                // Reading a ticket takes time from the day, and is not another ticket.
+                if gt(at(&a, "started")?, &since)? && !py::within(&start, &json!("prepares"))? {
                     let ticket = at(&a, "ticket")?.clone();
                     if !row.tickets.iter().any(|x| eq(x, &ticket)) {
                         row.tickets.push(ticket);
@@ -761,6 +783,11 @@ pub fn reasons(
 
 /// `evidence(c, t)`: kept with the attempt, whose yes this work relied on.
 pub fn evidence(c: &Store, t: &Value) -> Result<Value, Error> {
+    if let Some(Value::Object(given)) = t.get("consultation")
+        && let Some(prepares) = given.get("prepares")
+    {
+        return Ok(json!({"start": {"project": at(t, "project")?, "prepares": prepares}}));
+    }
     if truthy(&get(t, "authorized")?) {
         return Ok(json!({}));
     }
@@ -1065,6 +1092,19 @@ fn show(c: &mut Store, a: &Value) -> Result<Value, Error> {
     };
     out.insert("now".into(), now_open);
     out.insert("stopped".into(), json!(stopped(c, &rule)?));
+    out.insert("agent".into(), get(&rule, "agent")?);
+    let pid = at(&p, "id")?.clone();
+    out.insert("filling".into(), super::ticket_prepare::summary(c, &pid)?);
+    out.insert("tell".into(), get(&rule, "tell")?);
+    out.insert(
+        "on_the_tickets".into(),
+        super::ticket_voice::summary(c, &pid)?,
+    );
+    let tell = get(&rule, "tell")?;
+    out.insert(
+        "warnings".into(),
+        super::ticket_voice::warnings(c, &pid, &tell)?,
+    );
     out.insert("meaning".into(), meaning());
     Ok(Value::Object(out))
 }
@@ -1072,8 +1112,8 @@ fn show(c: &mut Store, a: &Value) -> Result<Value, Error> {
 fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
     require(c.actor == c.role && c.role == "owner", "denied", "")?;
     let allowed = [
-        "project", "expected", "tickets", "limits", "waiting", "approve", "ready", "hold",
-        "authors",
+        "project", "expected", "tickets", "limits", "waiting", "agent", "tell", "approve", "ready",
+        "hold", "authors",
     ];
     require(
         a.as_object()
@@ -1119,6 +1159,30 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
             None => get_or(&before, k, json!([]))?,
         };
         rule.insert(k.into(), names_of(&given)?);
+    }
+    let asks = !is(&tickets, "ask");
+    let agent = match py::get_opt(a, "agent")? {
+        Some(v) => v.clone(),
+        None => get(&before, "agent")?,
+    };
+    if truthy(&agent) && (py::get_opt(a, "agent")?.is_some() || asks) {
+        rule.insert(
+            "agent".into(),
+            super::ticket_prepare::validate(c, &pid, &agent)?,
+        );
+    } else if truthy(&agent) {
+        // Kept for when tickets may start again. It is checked then.
+        rule.insert("agent".into(), agent);
+    }
+    let tell = match py::get_opt(a, "tell")? {
+        Some(v) => v.clone(),
+        None => get(&before, "tell")?,
+    };
+    if truthy(&tell) && (py::get_opt(a, "tell")?.is_some() || asks) {
+        let checked = super::ticket_voice::validate(c, &pid, &Value::Object(rule.clone()), &tell)?;
+        rule.insert("tell".into(), checked);
+    } else if truthy(&tell) {
+        rule.insert("tell".into(), tell);
     }
     let rule = Value::Object(rule);
     require(
@@ -1190,23 +1254,45 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
     if truthy(&everything) {
         full.insert("everything_since".into(), everything);
     }
+    if truthy(&get(&rule, "tell")?) {
+        let since_told = if truthy(&get(&before, "tell")?) {
+            get(&before, "tell_since")?
+        } else {
+            stamp.clone()
+        };
+        full.insert("tell_since".into(), since_told);
+    }
     let full = Value::Object(full);
     let now_open = if !is(&tickets, "ask") {
         outlook(c, &p, Some(&full))?
     } else {
         Value::Null
     };
-    let proposal = json!({"project": pid, "revision": get_or(&before, "rev", json!(0))?,
+    let mut proposal = json!({"project": pid, "revision": get_or(&before, "rev", json!(0))?,
                           "setting": rule, "waiting": waiting,
                           "included": if include { included } else { json!([]) }});
+    let found = super::ticket_voice::warnings(c, &pid, &get(&rule, "tell")?)?;
+    if truthy(&found) {
+        proposal["warnings"] = found;
+    }
     let approval = dig(&json!([c.instance, "start.set", proposal]))?;
     if py::get_opt(a, "approve")?.is_none() {
         let most = at(&rule, "limits")?;
         let effect = if is(&tickets, "ask") {
             "Every ticket waits for an approval.".to_string()
         } else {
+            let fills = if truthy(&get(&rule, "agent")?) {
+                " An agent fills in what a ticket leaves out."
+            } else {
+                " A ticket that leaves something out waits for somebody to add it."
+            };
+            let writes = if truthy(&get(&rule, "tell")?) {
+                " The factory writes on the tickets."
+            } else {
+                ""
+            };
             format!(
-                "Tickets start without another approval: at most {} and {} seconds of work in 24 hours, {} in cash.",
+                "Tickets start without another approval: at most {} and {} seconds of work in 24 hours, {} in cash.{fills}{writes}",
                 py::str(at(most, "day_tickets")?),
                 py::str(at(most, "day_seconds")?),
                 py::str(at(most, "day_cash")?)

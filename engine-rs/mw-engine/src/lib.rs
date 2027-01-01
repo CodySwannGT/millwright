@@ -33,6 +33,7 @@ const FORGET: &[&str] = &[
     "ticket.refine",
     "mission.status",
     "quality.guardrails",
+    "ontology.ask",
     "intake.status",
     "objective.result",
     "capability.inventory",
@@ -59,6 +60,25 @@ pub fn pending(what: &str) -> Error {
 }
 
 const PENDING: &str = "not ported yet: ";
+
+/// Python modules with a change since their port that Rust hands to Python (engine-rs/routed.json,
+/// where each entry names the change). `tests/sources.rs` keeps the two lists equal.
+pub const ROUTED: &[&str] = &[
+    "guardrail_look",
+    "knowledge",
+    "reach",
+    "ticket_prepare",
+    "ticket_voice",
+];
+
+/// A path that reaches a routed change: the request goes to Python before any effect, and the
+/// fallback record names the module, so how often Python still serves it can be counted.
+pub fn routed(module: &'static str) -> Error {
+    debug_assert!(ROUTED.contains(&module), "{module} is not in ROUTED");
+    Error::new(FALLBACK, format!("{ROUTING}{module}"))
+}
+
+const ROUTING: &str = "routed to Python: ";
 
 /// `Context.call`: run an operation inside the current request. An operation without a Rust
 /// handler cannot run here; `ops::served` keeps such requests with Python from the start.
@@ -89,6 +109,8 @@ pub enum Decline {
     Pending,
     /// Input or stored state Rust cannot represent exactly (a `FALLBACK` error).
     Inexact,
+    /// A path that reaches a change of this Python module that is not ported (`routed`).
+    Routed(&'static str),
 }
 
 impl Decline {
@@ -110,6 +132,7 @@ impl Decline {
             }
             Decline::Pending => "pending".into(),
             Decline::Inexact => "inexact".into(),
+            Decline::Routed(module) => format!("routed_{module}"),
         }
     }
 }
@@ -202,7 +225,18 @@ pub fn dispatch(q: &Value, root: &Path, home: &Path, timer: bool) -> Result<Valu
         Ok(v) => Ok(v),
         Err(e) if e.code == FALLBACK => {
             store.rollback();
-            Err(if e.message.starts_with(PENDING) {
+            let routed = e
+                .message
+                .strip_prefix(ROUTING)
+                .and_then(|m| ROUTED.iter().find(|r| **r == m));
+            if routed.is_some() && store.committed.load(std::sync::atomic::Ordering::SeqCst) {
+                // Python would do again what this request already committed. A routing point
+                // must come before any effect; this one did not, so the request fails instead.
+                return Ok(failure(r, &Error::new("routed_after_effect", e.message)));
+            }
+            Err(if let Some(module) = routed {
+                Decline::Routed(module)
+            } else if e.message.starts_with(PENDING) {
                 Decline::Pending
             } else {
                 Decline::Inexact

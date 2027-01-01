@@ -557,7 +557,23 @@ fn created_files_follow_the_controller_umask() {
             serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
         assert_eq!(reply["ok"], true, "{reply}");
     }
-    assert!(fallbacks(&rust).is_empty(), "Rust served it");
+    // Adoption builds the index, which Python serves while `knowledge` is routed
+    // (engine-rs/routed.json). Then the twin shows what Python creates under the Rust binary.
+    let served: Vec<String> = fallbacks(&rust)
+        .iter()
+        .map(|f| {
+            format!(
+                "{} {}",
+                f["op"].as_str().unwrap(),
+                f["reason"].as_str().unwrap()
+            )
+        })
+        .collect();
+    if mw_engine::ROUTED.contains(&"knowledge") {
+        assert_eq!(served, ["project.adopt routed_knowledge"], "routed");
+    } else {
+        assert!(served.is_empty(), "Rust served it: {served:?}");
+    }
     assert!(
         same_modes(&base, &python, &rust) > 10,
         "the mirror and repository were created"

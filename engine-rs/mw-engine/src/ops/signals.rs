@@ -736,16 +736,17 @@ pub fn http(
     }
     let mut path = path.to_string();
     if get(r, "auth")? == "public" {
-        let prefix = format!("/repos/{}/issues?", text(at(r, "target")?)?);
-        require(
-            at(r, "provider")? == "github"
-                && at(r, "origin")? == "https://api.github.com"
-                && body.is_none()
-                && matches!(method, None | Some("GET"))
-                && path.starts_with(&prefix),
-            "public_read_only",
-            "",
-        )?;
+        let readable = at(r, "provider")? == "github"
+            && at(r, "origin")? == "https://api.github.com"
+            && body.is_none()
+            && matches!(method, None | Some("GET"))
+            && crate::pylib::re::Regex::new(&format!(
+                r"/repos/{}/issues(\?.*|/\d+(/comments\?per_page=100(&page=\d+)?)?)",
+                super::delivery::re_escape(text(at(r, "target")?)?)
+            ))
+            .fullmatch(&path)
+            .is_some();
+        require(readable, "public_read_only", "")?;
         headers[0].1 = "application/vnd.github+json".into();
     } else {
         let reference = at(r, "credential")?.clone();
@@ -1098,6 +1099,22 @@ fn heading(title: &Value) -> Result<String, Error> {
     }
 }
 
+/// `same_title(kept, title)`: whether an unchanged issue explains the title kept here. Which
+/// titles get a note depends on the rules of each version. `kept` is already `kept or NO_TITLE`.
+fn same_title(kept: &Value, title: &Value) -> Result<bool, Error> {
+    let shown = heading(title)?;
+    let note = format!("{LEFT_OUT}{}]", &dig(title)?[..12]);
+    let Value::String(raw) = title else {
+        return Err(Error::raised("AttributeError"));
+    };
+    let joined: String = py::split(raw).join(" ").chars().take(500).collect();
+    let none = json!(NO_TITLE);
+    let kept = if py::truthy(kept) { kept } else { &none };
+    Ok([shown, note, joined]
+        .iter()
+        .any(|t| py::eq(kept, &json!(t))))
+}
+
 /// `stands_in(title)`: whether this is exactly such a note. A real title may begin with the same
 /// words.
 fn stands_in(title: &Value) -> bool {
@@ -1266,7 +1283,7 @@ pub fn handoff(c: &mut Store, r: &Value, a: &Value) -> Result<Value, Error> {
                 )
                 && py::eq(&row.revision, at(link, "revision")?)
                 && py::eq(at(link, "revision")?, at(&ticket, "tracker_revision")?)
-                && py::eq(&json!(heading(&row.title)?), &titled(&ticket)?)
+                && same_title(&titled(&ticket)?, &row.title)?
                 && py::eq(&json!(row.closed), at(&ticket, "external_closed")?)
                 && py::eq(&row.priority, at(&ticket, "priority")?)
                 && py::eq(&json!(dig(&row.body)?), get(link, "body_hash")?))
@@ -1374,6 +1391,11 @@ pub fn sync(c: &mut Store, r: &Value, open_only: bool) -> Result<Value, Error> {
     let rid = key_of(at(r, "id")?)?.to_string();
     let mut snapshot = false;
     let rule = super::ticket_start::watched(c, at(r, "project")?)?;
+    // A ticket the factory is moving, whose reply may have been lost: Python records that it
+    // arrived (ticket_voice), so it reads the tracker, before anything here is written.
+    if rule.is_some() && super::ticket_voice::moving(c, r)? {
+        return Err(crate::routed(super::ticket_voice::ROUTE));
+    }
     let outcome = sync_pages(c, r, &rid, open_only, &mut snapshot, rule.as_ref());
     let (e, retry) = match outcome {
         Ok(v) => return Ok(v),
@@ -1494,7 +1516,7 @@ fn sync_pages(
         let body_hash = dig(&row.body)?;
         let again = old_truthy && py::truthy(get(&t, "external_closed")?) && !row.closed;
         if old_truthy && py::eq(at(&old, "revision")?, rev) {
-            let same = py::eq(&titled(&t)?, &json!(title))
+            let same = same_title(&titled(&t)?, &row.title)?
                 && py::eq(
                     py::get(&old, "body_hash", &json!(body_hash))?,
                     &json!(body_hash),
@@ -1569,12 +1591,14 @@ fn sync_pages(
                     .fact
                     .clone()
                     .ok_or_else(|| Error::raised("IndexError"))?;
+                let mut ours = |marks: &[Value]| super::ticket_voice::placed(c, &t, r, marks);
                 Some(super::ticket_start::observe(
                     rule,
                     &old,
                     &json!(title),
                     &json!(body_hash),
                     &fact,
+                    &mut ours,
                     row.closed,
                     again,
                 )?)
@@ -1667,7 +1691,8 @@ pub fn outbound(r: &Value, action: &str, b: &Value, key: &str) -> Result<(String
     let target = get(r, "target")?.clone();
     let marker = format!("mw-{key}");
     if action == "notify" {
-        let text_ = clean(at(b, "text")?, 500)?;
+        // Whoever answers has to see all of the question, and its number at the end.
+        let text_ = clean(at(b, "text")?, 4000)?;
         let thread = get(b, "thread")?.clone();
         if p == "slack" {
             let mut payload = json!({"channel": at(r, "channel")?, "text": text_, "mrkdwn": false,
@@ -1733,6 +1758,51 @@ pub fn outbound(r: &Value, action: &str, b: &Value, key: &str) -> Result<(String
                 }}),
             ));
         }
+    }
+    if action == "comment" {
+        // Keep the lines of a list. The marker shows later whether an unanswered request arrived.
+        let given = at(b, "text")?;
+        clean(given, 500)?;
+        let raw = text(given)?;
+        require(py::len(raw) <= 4500, "oversize", "")?;
+        let body = format!("{raw}\n\n{marker}");
+        let ident = at(b, "ticket")?;
+        if p == "github" {
+            let path = format!(
+                "/repos/{}/issues/{}/comments",
+                py::str(&target),
+                py_int(ident)?
+            );
+            return Ok((path, json!({"body": body})));
+        }
+        if p == "linear" {
+            return Ok((
+                "/graphql".into(),
+                json!({
+                    "query": "mutation($input:CommentCreateInput!){commentCreate(input:$input){success comment{id}}}",
+                    "variables": {"input": {"issueId": ident, "body": body}},
+                }),
+            ));
+        }
+        let Value::String(key) = ident else {
+            return Err(Error::raised("TypeError"));
+        };
+        require(
+            crate::pylib::re::Regex::new("[A-Za-z][A-Za-z0-9_]*-[0-9]+")
+                .fullmatch(key)
+                .is_some(),
+            "invalid_ticket",
+            "",
+        )?;
+        let lines: Vec<Value> = py::splitlines(&body)
+            .into_iter()
+            .filter(|line| !line.is_empty())
+            .map(|line| json!({"type": "paragraph", "content": [{"type": "text", "text": line}]}))
+            .collect();
+        return Ok((
+            format!("/rest/api/3/issue/{key}/comment"),
+            json!({"body": {"type": "doc", "version": 1, "content": lines}}),
+        ));
     }
     require(p == "github", "unsupported", "")?;
     let base = format!("/repos/{}", text(&target)?);
@@ -1804,8 +1874,14 @@ pub fn send(
     b: &Value,
     question: Option<&Value>,
 ) -> Result<Value, Error> {
+    py::hashable(action)?;
+    let needed = if py::eq(action, &json!("comment")) {
+        json!("issue")
+    } else {
+        action.clone()
+    };
     require(
-        py::within(at(r, "actions")?, action)? && py::truthy(at(r, "enabled")?),
+        py::within(at(r, "actions")?, &needed)? && py::truthy(at(r, "enabled")?),
         "denied",
         "",
     )?;
@@ -1907,9 +1983,15 @@ pub fn send(
         )?;
         let mut result = http(c, r, &path, Some(&body), Some(&eid), None)?;
         if at(r, "provider")? == "linear" {
-            let created = at(at(&result, "data")?, "issueCreate")?.clone();
+            let comment = py::eq(action, &json!("comment"));
+            let made = if comment {
+                "commentCreate"
+            } else {
+                "issueCreate"
+            };
+            let created = at(at(&result, "data")?, made)?.clone();
             require(py::truthy(at(&created, "success")?), "provider_error", "")?;
-            result = at(&created, "issue")?.clone();
+            result = at(&created, if comment { "comment" } else { "issue" })?.clone();
         }
         if at(r, "provider")? == "telegram" {
             result = at(&result, "result")?.clone();
@@ -4160,6 +4242,42 @@ mod tests {
                 "case {case}"
             );
         }
+    }
+
+    #[test]
+    fn same_title_matches_python() {
+        let key = concat!("ghp_", "0123456789abcdefghij0123456789abcdef");
+        let long = "word ".repeat(120);
+        let mut cases = Vec::new();
+        for title in [
+            json!("Fix the login page"),
+            json!("  Fix   the\tlogin page "),
+            json!(""),
+            json!("   "),
+            json!(format!("Rotate {key}")),
+            json!(long),
+            json!(7),
+        ] {
+            let shown = heading(&title).ok();
+            let note = title
+                .as_str()
+                .map(|_| format!("{LEFT_OUT}{}]", &dig(&title).expect("digest")[..12]));
+            for kept in [
+                json!(null),
+                json!(""),
+                json!(NO_TITLE),
+                json!("Fix the login page"),
+                json!(shown),
+                json!(note),
+                json!(long.split_whitespace().collect::<Vec<_>>().join(" ")),
+                json!(3),
+            ] {
+                cases.push(json!([kept, title.clone()]));
+            }
+        }
+        compare(Value::Array(cases), "signals.same_title(*x)", |x| {
+            same_title(&x[0], &x[1]).map(|b| json!(b))
+        });
     }
 
     #[test]

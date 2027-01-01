@@ -667,6 +667,23 @@ class Tracker(Start):
         self.sync()
         self.assertEqual(self.waits("1"), ["authorization", "start_not_chosen"])
 
+    def test_a_yes_for_a_hidden_title_is_asked_for_again(self):
+        """An older version may have kept a note for the same title. Nobody saw it here when they said yes."""
+        self.set("chosen", ready=["Ready"])
+        self.connect("jira")
+        self.sync()
+        self.issue("1", "Ready", title="Offer 1")
+        with patch.object(signals, "clean", side_effect=core.Error("sensitive")):
+            self.sync()
+        self.assertTrue(signals.stands_in(self.of("1")["title"]))
+        for _ in range(2):
+            self.sync()
+            self.assertEqual((self.of("1")["title"], self.waits("1")), ("Offer 1", ["authorization", "start_not_chosen"]))
+        for status in ("Todo", "Ready"):
+            self.issue("1", status)
+            self.sync()
+        self.assertEqual(self.waits("1"), [])
+
     def test_a_status_new_tickets_get_by_themselves_chooses_nothing(self):
         self.set("chosen", ready=["Todo"])
         self.connect("linear")
@@ -839,6 +856,14 @@ class Tracker(Start):
         self.sync()
         self.assertEqual((self.waits("1"), self.waits("2"), self.waits("3")),
                          (["authorization", "start_waiting"], [], ["authorization", "start_waiting"]))
+
+    def test_an_issue_the_factory_itself_opens_again_is_no_new_request(self):
+        rule = dict(ready=[], hold=[], since=5, routes=dict(tracker=5))
+        fact = dict(marks=["Doing"], default=False, outside=False, author=None)
+        for ours in (True, False):
+            old = dict(route="tracker", seen=dict(closed=6))
+            seen = ticket_start.observe(rule, old, "Issue 1", "", fact, lambda marks: ours, again=True)
+            self.assertEqual("opened" in seen, not ours)
 
     def test_a_hold_status_counts_when_the_owner_approves_each_ticket(self):
         self.set(hold=["Later"])

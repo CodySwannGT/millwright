@@ -486,7 +486,11 @@ def worker_policy_vectors():
             ("project", "p4", {}), ("project", "5", {"policy": {"routing": "fastest"}}),
             ("login", "prof", {"revision": 2, "available": False}),
             ("attempt", "x1", {"state": "active", "route": {"profile": "prof"}, "ticket": "t1", "session": "s1"}),
-            ("attempt", "x2", {"state": "done"})]
+            ("attempt", "x2", {"state": "done"}),
+            # A used-up limit rests the agent (agent_limit.until): still resting, rested, or changed since.
+            ("agent_limit", "resting", {"revision": 2, "until": 4102444800, "since": 1}),
+            ("agent_limit", "rested", {"revision": 2, "until": 1, "since": 1}),
+            ("agent_limit", "changed", {"revision": 1, "until": 4102444800, "since": 1})]
     tickets = [{"id": "t1", "project": "p1"}, {"id": "t1", "project": "p2", "routing": "api-only"},
                {"id": "t1", "project": "p3"}, {"id": "t1", "project": "p4"}, {"id": "t1", "project": "zz"},
                {"id": "t1", "project": 5}, {"id": "t1", "project": "p2", "routing": "bad"},
@@ -506,7 +510,9 @@ def worker_policy_vectors():
                 {"id": "prof", "rev": 2, "provider": "codex", "volume": "v", "resume": "s2", "resume_attempt": "x1"},
                 {"id": "prof", "rev": 2, "provider": "codex", "resume": "s1", "resume_attempt": None},
                 {"id": "prof", "rev": 2, "quality": "high"}, {"id": "prof", "rev": 2, "quality": True},
-                {"id": "prof", "rev": 2, "concurrency": "1"}]
+                {"id": "prof", "rev": 2, "concurrency": "1"},
+                {"id": "resting", "rev": 2, "provider": "codex"}, {"id": "rested", "rev": 2, "provider": "codex"},
+                {"id": "changed", "rev": 2, "provider": "codex"}]
     del system
 
     def rank(c, t, p):

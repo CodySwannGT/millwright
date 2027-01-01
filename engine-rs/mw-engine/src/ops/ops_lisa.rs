@@ -2,9 +2,8 @@
 //! transfer. Helper module of `ops` (`project.migrate`, `migration.callback`); it owns no
 //! operations in `operations.py`.
 //!
-//! `knowledge` is in Rust, but its `index` is not all ported (`knowledge::index_ready`): `align`
-//! hands the request to Python before its fetch, ref update and page commit when it would
-//! reindex. The migration ticket comes from `work::submit`. `project.adopt` goes through
+//! `knowledge.index` is routed to Python (`knowledge::index_ready`): `align` hands the request to
+//! Python before its fetch, ref update and page commit when it would reindex. The migration ticket comes from `work::submit`. `project.adopt` goes through
 //! `crate::call`, which hands the request to Python while adoption's own calls are pending.
 //!
 //! Differences that only a concurrent change can show: Python reads a file of the checkout again

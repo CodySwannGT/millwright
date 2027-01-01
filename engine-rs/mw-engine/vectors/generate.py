@@ -196,6 +196,10 @@ def inventory():
     for name in sorted(base):
         one = {name: base[name]}
         out.append(dict(name="only " + repr(name), files=hexed(one), expected=quality_inventory.inventory(one)))
+    # Nesting past _DEEPEST is a gap; up to it, declarations are still read.
+    for depth in (198, 199, 200, 5000):
+        deep = {".eslintrc.json": ("{\"rules\": {\"semi\": \"error\"}, \"x\": " + "[" * depth + "]" * depth + "}\n").encode()}
+        out.append(dict(name="deep %d" % depth, files=hexed(deep), expected=quality_inventory.inventory(deep)))
     for i, snap in enumerate(corpus.fuzz_snapshots(11, 60)):
         out.append(dict(name="fuzz %d" % i, files=hexed(snap), expected=quality_inventory.inventory(snap)))
     return out

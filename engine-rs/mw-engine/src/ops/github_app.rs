@@ -480,7 +480,7 @@ pub fn request(
 
 /// `api`'s path check, before any credential is requested.
 pub fn path_allowed(method: &str, path: &str) -> bool {
-    matches!(method, "GET" | "POST" | "PUT" | "PATCH")
+    matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE")
         && (path.is_empty() || (path.starts_with('/') && !path.starts_with("//")))
         && !path.contains("..")
         && !path.contains('#')
@@ -1413,6 +1413,14 @@ pub fn binding(c: &mut Store, record: &Value) -> Result<Value, Error> {
 }
 
 /// A tracker request on a route bound to a GitHub App.
+static LABEL_PATH: std::sync::LazyLock<crate::pylib::re::Regex> =
+    std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r"/issues/\d+/labels/[^/?#]+"));
+static ONE_ISSUE: std::sync::LazyLock<crate::pylib::re::Regex> = std::sync::LazyLock::new(|| {
+    crate::pylib::re::Regex::new(r"/issues/\d+(/comments\?per_page=100(&page=\d+)?)?")
+});
+static ISSUE_LABELS: std::sync::LazyLock<crate::pylib::re::Regex> =
+    std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r"/issues/\d+/labels"));
+
 pub fn tracker(
     c: &mut Store,
     route: &Value,
@@ -1436,14 +1444,34 @@ pub fn tracker(
     let mut suffix = path[base.len()..].to_string();
     let label = get(&app, "label", &Value::Null)?.clone();
     let actions = item(&app, "actions")?;
-    let Some(body) = body else {
+    if method == Some("DELETE") {
+        // One label the factory set. Nothing else can be deleted.
         require(
-            matches!(method, None | Some("GET"))
-                && has(actions, "sync")?
-                && suffix.starts_with("/issues?"),
+            body.is_none() && has(actions, "issues")? && LABEL_PATH.fullmatch(&suffix).is_some(),
             "github_denied",
             "",
         )?;
+        return api(
+            c,
+            &app,
+            "DELETE",
+            &suffix,
+            &json!({"issues": "write"}),
+            None,
+        );
+    }
+    let Some(body) = body else {
+        let one = ONE_ISSUE.fullmatch(&suffix).is_some();
+        require(
+            matches!(method, None | Some("GET"))
+                && has(actions, "sync")?
+                && (one || suffix.starts_with("/issues?")),
+            "github_denied",
+            "",
+        )?;
+        if one {
+            return api(c, &app, "GET", &suffix, &json!({"issues": "read"}), None);
+        }
         if py::truthy(&label) {
             let text = label.as_str().ok_or_else(|| Error::raised("TypeError"))?;
             suffix.push_str(&format!("&labels={}", quote(text)));
@@ -1451,6 +1479,16 @@ pub fn tracker(
         return api(c, &app, "GET", &suffix, &json!({"issues": "read"}), None);
     };
     require(matches!(method, None | Some("POST")), "github_denied", "")?;
+    if ISSUE_LABELS.fullmatch(&suffix).is_some() && has(actions, "issues")? {
+        return api(
+            c,
+            &app,
+            "POST",
+            &suffix,
+            &json!({"issues": "write"}),
+            Some(body),
+        );
+    }
     if suffix == "/issues" && has(actions, "issues")? {
         let body = if py::truthy(&label) {
             py::merge(body, json!({ "labels": [label] }))
@@ -2305,7 +2343,8 @@ mod tests {
         for (m, p, ok) in [
             ("GET", "", true),
             ("GET", "/issues?state=open", true),
-            ("DELETE", "/x", false),
+            ("DELETE", "/x", true),
+            ("HEAD", "/x", false),
             ("GET", "//evil", false),
             ("GET", "x", false),
             ("GET", "/a/../b", false),
@@ -2314,6 +2353,40 @@ mod tests {
             ("PATCH", "/pulls/1", true),
         ] {
             assert_eq!(path_allowed(m, p), ok, "{m} {p}");
+        }
+    }
+
+    /// The tracker paths against Python's `re.fullmatch` on the same patterns.
+    #[test]
+    fn tracker_paths_match_python() {
+        for (text, label, one, labels) in [
+            ("/issues/12/labels/needs-help", true, false, false),
+            ("/issues/12/labels/a/b", false, false, false),
+            ("/issues/12/labels/", false, false, false),
+            ("/issues/12/labels", false, false, true),
+            ("/issues/12", false, true, false),
+            ("/issues/", false, false, false),
+            ("/issues/12/comments?per_page=100", false, true, false),
+            (
+                "/issues/12/comments?per_page=100&page=3",
+                false,
+                true,
+                false,
+            ),
+            (
+                "/issues/12/comments?per_page=100&page=",
+                false,
+                false,
+                false,
+            ),
+            ("/issues/12/comments", false, false, false),
+            ("/issues/\u{663}", false, true, false),
+            ("/issues/12/labels/x?y", false, false, false),
+            ("/issues/12/labels/x#y", false, false, false),
+        ] {
+            assert_eq!(LABEL_PATH.fullmatch(text).is_some(), label, "{text}");
+            assert_eq!(ONE_ISSUE.fullmatch(text).is_some(), one, "{text}");
+            assert_eq!(ISSUE_LABELS.fullmatch(text).is_some(), labels, "{text}");
         }
     }
 

@@ -49,7 +49,12 @@ def _pinned(module, **values):
 
 
 import delivery  # noqa: E402
+import metric_events  # noqa: E402
 import work  # noqa: E402
+
+# Idle processor time is never reproducible either: both sides read the comparison second, as
+# mw_engine's metric_events::idle_seconds does in shadow builds.
+metric_events.idle_seconds = lambda: float(os.environ["MW_SHADOW_CLOCK"])
 
 # A lease's driver is the serving process (mw_store::driver_pid in shadow builds), and delivery's
 # elapsed times are never reproducible (its monotonic() in shadow builds): pinned for those modules

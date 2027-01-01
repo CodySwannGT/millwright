@@ -2,7 +2,7 @@
 //! only.
 
 use crate::py;
-use crate::py::value::{getitem, getitem_value, hashable};
+use crate::py::value::{getitem, hashable};
 use mw_store::{Error, Store, require};
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
@@ -135,13 +135,7 @@ pub fn rank(c: &Store, t: &Value, p: &Value, reasons: &mut Vec<Value>) -> Result
             None => return Err(Error::raised("TypeError")),
         }
     }
-    let exhausted = py::get_or(t, "exhausted", &json!({})).clone();
-    if has(&exhausted, &get(p, "id"))?
-        && py::eq(
-            getitem_value(getitem(t, "exhausted")?, getitem(p, "id")?)?,
-            getitem(p, "rev")?,
-        )
-    {
+    if py::truthy(&super::agent_limit::until(c, p, None)?) {
         reasons.push(json!("quota"));
     }
     if py::truthy(&get(p, "resume")) {

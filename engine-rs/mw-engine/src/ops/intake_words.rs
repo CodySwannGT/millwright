@@ -44,6 +44,8 @@ Nobody is actually leaving, and you have no new permissions.
   does not help.
 - Write down what the code cannot say: what the product is for, what its words mean, what must
   never happen and why, how recurring jobs are done, how to check work, who to ask.
+- Where a word has other names, in the code, the tickets or people's mouths, put them next to it.
+  Whoever knows only one of them finds the page by it.
 - Do not describe what the code already shows. It goes out of date.
 - Fix the general gap, not just the task that exposed it. The next session gets other tasks.
 - Put each thing where someone doing that work would find it. No particular file is required.

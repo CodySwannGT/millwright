@@ -258,6 +258,12 @@ pub struct Store {
     pub poll: Option<Value>,
     pub recheck: i64,
     pub observe_storage: bool,
+    /// `Context.admitted`: the candidate whose turn to be checked it is, and where. Ends with the
+    /// transaction.
+    pub admitted: Option<Value>,
+    /// Whether this request has committed a write transaction: after that, handing it to Python
+    /// would do its effects twice.
+    pub committed: std::sync::atomic::AtomicBool,
     /// Attributes Python handlers set on the Context for the rest of the request
     /// (`c.qualifying_ticket = ...`, read back with `getattr(c, name, None)`).
     pub attrs: serde_json::Map<String, Value>,
@@ -306,6 +312,8 @@ impl Store {
             poll: None,
             recheck: 0,
             observe_storage: false,
+            admitted: None,
+            committed: std::sync::atomic::AtomicBool::new(false),
             attrs: serde_json::Map::new(),
             actor: "owner".into(),
             role: "owner".into(),
@@ -476,6 +484,7 @@ impl Store {
     pub fn lock(&mut self) -> Result<(), Error> {
         if !self.in_transaction() {
             self.db.execute_batch("BEGIN IMMEDIATE").map_err(sql)?;
+            self.admitted = None;
             self.fence()?;
         }
         Ok(())
@@ -485,6 +494,8 @@ impl Store {
     pub fn unlock(&self) -> Result<(), Error> {
         if self.in_transaction() {
             self.db.execute_batch("COMMIT").map_err(sql)?;
+            self.committed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
         }
         Ok(())
     }
@@ -645,7 +656,10 @@ impl Store {
     }
 
     pub fn commit(&self) -> Result<(), Error> {
-        self.db.execute_batch("COMMIT").map_err(sql)
+        self.db.execute_batch("COMMIT").map_err(sql)?;
+        self.committed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
     }
 
     pub fn rollback(&self) {

@@ -122,7 +122,7 @@ fn delivery_preflight(c: &mut Store, cand: &Value) -> Result<Preflight, Error> {
 
 /// `delivery.report(c, candidate, key)`.
 fn delivery_report(c: &mut Store, candidate: &Value, key: &Value) -> Result<Value, Error> {
-    super::delivery::report(c, candidate, key)
+    super::delivery::report(c, candidate, key, false)
 }
 
 /// `delivery.guard(c, ticket, attempt)`.

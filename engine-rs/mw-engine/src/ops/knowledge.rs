@@ -41,6 +41,7 @@ pub const OWNER: Owner = Owner {
         "project.inventory",
         "ontology.index",
         "ontology.search",
+        "ontology.ask",
         "ontology.put",
         "ontology.validate",
         "intent.inspect",
@@ -675,6 +676,7 @@ fn ends_with_any(s: &str, suffixes: &[&str]) -> bool {
 }
 
 pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
+    unported()?;
     let mut readiness = readiness_inventory::start(&c.root)?;
     readiness["guardrails"] = json!({});
     let mut rows: Vec<Value> = Vec::new();
@@ -821,10 +823,57 @@ pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
     put(c, "index", key_text(item(p, "id")?)?, record, &Value::Null)
 }
 
-/// Whether `index` runs entirely in Rust: it does now, for projects with and without mirrors.
+/// Whether `renew(c)` would build an index again: one from another version may hold no
+/// paragraphs, and its clues do not count until somebody reads the source again. Python does that.
+pub fn renews(c: &Store) -> Result<bool, Error> {
+    let mut rows = Vec::new();
+    for row in c.all("index")? {
+        if py::truthy(py::get_default(&row, "sources", &Value::Null)?) {
+            rows.push(row);
+        }
+    }
+    if rows.is_empty() {
+        return Ok(false);
+    }
+    let parser = json!(super::guardrail_inventory::parser(&c.root)?);
+    for row in &rows {
+        if !py::within(row, &json!("withheld"))?
+            || !py::eq(py::get_default(row, "parser", &Value::Null)?, &parser)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The part of `engine/knowledge.py` that Rust does not serve yet, as the routed list names it.
+pub const ROUTE: &str = "knowledge";
+
+/// What Python serves until the written documents of a project are read as paragraphs
+/// (`prose.py`), kept free of what may be a credential (`credential_text.py`) and laid beside the
+/// source for an agent (`known.py`): building the index (`index`), searching it (`search`, and so
+/// `brief`) and answering an agent (`ontology.ask`). These operations reach one of them, each
+/// before its first effect.
+const ROUTED_OPS: &[&str] = &[
+    "project.create",
+    "project.adopt",
+    "project.refresh",
+    "ontology.rebuild",
+    "ontology.index",
+    "ontology.search",
+    "ontology.ask",
+    "context",
+];
+
+/// Hand the request to Python, before any effect (`crate::routed`).
+pub fn unported() -> Result<(), Error> {
+    Err(crate::routed(ROUTE))
+}
+
+/// Whether `index` runs entirely in Rust. It does not yet: see `ROUTE`.
 pub fn index_ready(p: &Value) -> Result<(), Error> {
     item(p, "mirrors")?;
-    Ok(())
+    unported()
 }
 
 pub fn mandate(c: &Store) -> Result<String, Error> {
@@ -1123,6 +1172,7 @@ const FIELDS: [&str; 23] = [
 ];
 
 pub fn search(c: &Store, a: &Value, at: Option<i64>) -> Result<Value, Error> {
+    unported()?;
     let project = item(a, "project")?;
     let idx = need(c, "index", project)?;
     let at = at.unwrap_or_else(now);
@@ -1389,6 +1439,7 @@ pub fn pins(c: &Store, t: &Value, at: Option<i64>) -> Result<Value, Error> {
 }
 
 pub fn brief(c: &mut Store, t: &Value, role: &Value) -> Result<Value, Error> {
+    unported()?;
     let at = now();
     let p = need(c, "project", item(t, "project")?)?;
     let investigation = ticket_investigation::current(c, &p, t)?;
@@ -1871,6 +1922,9 @@ pub fn decision(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
 }
 
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
+    if ROUTED_OPS.contains(&op) {
+        unported()?;
+    }
     if op == "discover" {
         let mut out = Map::new();
         let main = json!("main");

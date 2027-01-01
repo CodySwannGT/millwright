@@ -17,16 +17,27 @@ use serde_json::{Map, Value, json};
 
 pub const CHECK: &str = "
 let stage='launch', failed=false;
+// On Linux, D-Bus messages that arrive while the browser starts can crash it. Starting containers sends such messages.
+// It also tries every graphics driver of the machine, and a faulty one can hold it up. It draws with its own, which it names here itself.
+const env=process.platform==='linux' ? {...process.env,DBUS_SESSION_BUS_ADDRESS:'disabled:',DBUS_SYSTEM_BUS_ADDRESS:'disabled:',VK_ICD_FILENAMES:'/nonexistent'} : process.env;
+function crash(error){
+ // Only the name of a known signal leaves the browser's log. A browser stopped for taking too long did not crash.
+ if(error?.name==='TimeoutError') return;
+ const [,number,name]=/Received signal (\\d+)|signal=(SIG[A-Z]+)/.exec(String(error?.message)) || [];
+ const known=Object.entries(require('os').constants.signals).find(([key,value])=>key===name || value===Number(number));
+ // Playwright itself kills a browser that it gives up on, so SIGKILL does not tell who did it.
+ return known && known[0]!=='SIGKILL' && 'crash '+known[0];
+}
 function fail(error){
  if(failed) return; // Preserve the first failure even if browser cleanup also fails.
  failed=true;
  process.exitCode=1;
- const reason=error?.name==='TimeoutError' ? 'timeout' : 'error';
+ const reason=stage==='launch' && crash(error) || (error?.name==='TimeoutError' ? 'timeout' : 'error');
  process.stdout.write('Browser replay '+reason+' at '+stage);
 }
 (async()=>{
  const {chromium}=require(process.argv[1]);
- const browser=await chromium.launch({chromiumSandbox:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']});
+ const browser=await chromium.launch({env,chromiumSandbox:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']});
  const outputs={};
  try {
   stage='input';
@@ -586,11 +597,18 @@ pub fn measure(c: &Store, r: &Value, binding: &Value) -> Result<Value, Error> {
     Ok(out)
 }
 
-/// `re.fullmatch(r"Browser replay (error|timeout) at (launch|input|close|(?:light|dark)\.(?:context|content|selection|close))", res)`.
+/// `re.fullmatch(r"Browser replay (error|timeout|crash SIG[A-Z]{2,8}(?= at launch$)) at (launch|input|close|(?:light|dark)\.(?:context|content|selection|close))", res)`.
 fn fixed_label(res: &str) -> bool {
     let Some(rest) = res.strip_prefix("Browser replay ") else {
         return false;
     };
+    // A crash is named only at launch: `crash SIG` and 2 to 8 capitals, then " at launch".
+    if let Some(signal) = rest
+        .strip_prefix("crash SIG")
+        .and_then(|s| s.strip_suffix(" at launch"))
+    {
+        return (2..=8).contains(&signal.len()) && signal.bytes().all(|b| b.is_ascii_uppercase());
+    }
     let Some(stage) = rest
         .strip_prefix("error at ")
         .or_else(|| rest.strip_prefix("timeout at "))
@@ -1254,7 +1272,7 @@ mod tests {
         // sha256 of `economy_report.CHECK` in Python 3.14.
         assert_eq!(
             mw_core::sha256_hex(CHECK.as_bytes()),
-            "1101b695ae9be11c703471ecfd98cf6b67cad2b59f4d5fdd53295227e64afbf9"
+            "17e9ca6c008f31a8b0291786ae9583196731a748eccfc35fc24f6461bbbdee0f"
         );
     }
 
@@ -1265,6 +1283,13 @@ mod tests {
         assert!(!fixed_label("Browser replay error at dark"));
         assert!(!fixed_label("Browser replay error at launch\n"));
         assert!(!fixed_label("Browser replay failed at launch"));
+        assert!(fixed_label("Browser replay crash SIGSEGV at launch"));
+        assert!(fixed_label("Browser replay crash SIGTRAP at launch"));
+        assert!(!fixed_label("Browser replay crash SIGSEGV at input"));
+        assert!(!fixed_label("Browser replay crash SIGA at launch"));
+        assert!(!fixed_label("Browser replay crash SIGABCDEFGHI at launch"));
+        assert!(!fixed_label("Browser replay crash SIGsegv at launch"));
+        assert!(!fixed_label("Browser replay crash SIGSEGV at launch\n"));
     }
 
     #[test]

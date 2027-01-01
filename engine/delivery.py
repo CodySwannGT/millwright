@@ -25,6 +25,7 @@ import ticket_refinement
 import quality
 import quality_assets
 import delivery_transport as transport
+import reach
 import assurance
 from core import Error, canonical, digest, now, require, uid
 from operations import DELIVERY as OPS
@@ -965,9 +966,11 @@ def preflight(c, cand, *, review=False):
     return t, p, spec, manifest, history, key
 
 
-def report(c, candidate, key):
+def report(c, candidate, key, landed=False):
+    """The proof, if it still counts. What has `landed` goes on, even when the machine that checked it may not any more."""
     run = c.need("proof", candidate)
-    require(run["passed"] and run["key"] == key and run["verifier"] == c.instance, "proof_required")
+    require(run["passed"] and run["key"] == key and run["verifier"] == c.instance
+            and (landed or reach.trusted(c, reach.results(run))), "proof_required")
     for ref in run["evidence"]:
         c.read(ref)
     project = c.need("project", run["project"])
@@ -1008,7 +1011,7 @@ def verify_batch(c, p, candidate, run):
             run["evidence"].append(artifact)
             run.setdefault("private_evidence", []).append(artifact)
             import execution
-            check = execution.run(c, run["plan"], c.home / "artifacts" / artifact, policy, command)
+            check = execution.run(c, run["plan"], c.home / "artifacts" / artifact, policy, command, place=run.get("place"))
             check["artifact"] = artifact
             check["log_ref"] = c.blob(check.pop("log").encode())
             run["evidence"].append(check["log_ref"])
@@ -1056,12 +1059,13 @@ def verify(c, a):
         require(spec["execution"]["selected"], "execution_requirements")
     old = c.get("proof", cid, {})
     if (not a.get("fresh") and old.get("key") == key and old["passed"]
-            and not delivery_readiness.failed(c, p)):
+            and not delivery_readiness.failed(c, p) and reach.trusted(c, reach.results(old))):
         return dict(report(c, cid, key), cached=True)
     require(old.get("state") != "running" or old["updated"] + 600 < now(), "busy")
-    require(
-        not any(s["state"] == "running" and s["updated"] + 600 > now() for s in c.all("proof")), "ci_capacity"
-    )
+    import work
+
+    where = work.check_where(c, t, now(), c.admitted[1] if c.admitted and c.admitted[0] == cid else None)
+    require(where, "ci_capacity")
     started = time.monotonic()
     run = dict(
         state="running",
@@ -1077,6 +1081,7 @@ def verify(c, a):
         run=uid(),
         cached=False,
         evidence=[],
+        **({} if where == "local" else {"place": where}),
     )
     slot = c.need("attempt", cand["attempt"])
     if old.get("state") == "running":
@@ -1210,9 +1215,12 @@ def verify(c, a):
                        "superseded", "stale_intent", "stale_policy", "unconfirmed_guest",
                        "execution_requirements", "private_docker_required", "budget_exhausted",
                        "artifact_changed", "artifact_corrupt", "missing_artifact", "untrusted_cache",
-                       "evidence_unavailable", delivery_readiness.FAILURE)
+                       "evidence_unavailable", "worker_lost", delivery_readiness.FAILURE)
         state = "unavailable" if reason in unavailable else "failed"
         run.update(state=state, reason=reason, message=str(e)[:1200])
+    lost = run.get("reason") == "worker_lost"
+    if run.get("place") and (lost or any(x.get("place") and not x.get("cached") for x in reach.results(run))):
+        reach.settle(c, run["place"], *((run["reason"], run["message"]) if lost else ()), project=p["id"])
     require(c.need("proof", cid)["rev"] == started_proof["rev"], "superseded")
     delivery_scope.retain(c, run)
     run["seconds"] = time.monotonic() - started
@@ -1241,6 +1249,7 @@ def land(c, a):
     t, p, _, _, _, key = preflight(c, cand)
     require(not (t.get("experiment") and a.get("defer_release")), "exposure_denied")
     waiver = None
+    current = heads(p)
     require(not (p.get("delivery_lane") and a.get("exception")), "lane_checks")
     if a.get("exception"):
         waiver = c.need("exception", cand["id"])
@@ -1256,7 +1265,10 @@ def land(c, a):
         for ref in proof["evidence"]:
             c.read(ref)
     else:
-        proof = report(c, cand["id"], key)
+        # An interrupted landing goes on with the proof it began with. Its record comes before the first move, so the
+        # record alone does not show that anything has landed.
+        began = c.get("pr", cand["id"], {}).get("verified_run") == c.need("proof", cand["id"])["run"]
+        proof = report(c, cand["id"], key, landed=began and any(current[n] == cand["pins"][n] for n in cand["changed"]))
     require(not proof.get("pending_prd") or a.get("defer_release") is True, "incomplete_prd")
     if p.get("delivery_lane"):
         required = set(t["lane_grant"]["target"]["checks"])
@@ -1264,7 +1276,6 @@ def land(c, a):
     unresolved = [x["id"] for x in c.all("pr") if x["project"] == p["id"]
                   and x["state"] == "exception" and x["id"] != cand["id"]]
     require(not unresolved, "outstanding_exception", str(unresolved))
-    current = heads(p)
     for n, base in cand["bases"].items():
         require(current[n] in (base, cand["pins"][n]), "stale_base", n)
     order = list(dict.fromkeys([*p["policy"].get("landing_order", []), *cand["changed"]]))
@@ -1307,7 +1318,7 @@ def land(c, a):
     # Rebind the integrated Git refs and evidence to the exact checked
     # combination after interruption or a partially resumed landing.
     if not waiver:
-        integrated = report(c, cand["id"], preflight(c, cand)[-1])
+        integrated = report(c, cand["id"], preflight(c, cand)[-1], landed=True)
         require(integrated["run"] == proof["run"] and integrated["manifest"]["pins"] == heads(p),
                 "integration_race")
     if waiver:
@@ -1592,7 +1603,7 @@ def promote(c, a):
         return existing
     cand = c.need("candidate", cid)
     t, p, _, _, _, key = preflight(c, cand)
-    proof = report(c, cid, key)
+    proof = report(c, cid, key, landed=True)
     require(not proof.get("pending_prd"), "incomplete_prd")
     verified = c.get("verified", p["id"], {})
     require(verified.get("candidate") == cid and heads(p) == cand["pins"]
@@ -1750,7 +1761,7 @@ def reconcile_delivery(c, a):
     spec, manifest, history = recipe(c, cand, p, t)
     key = digest([assurance.keyed(spec), manifest, history, t.get("design"), t.get("scenario"),
                   t.get("dependencies")])
-    proof = report(c, cand["id"], key)
+    proof = report(c, cand["id"], key, landed=True)
     require(proof["run"] == m["run"], "proof_required")
     review_remote(c, p, proof)
     require(code_review.gate(c, p, cand).get("code_review") == m.get("code_review"), "review_changed")

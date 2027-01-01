@@ -400,6 +400,10 @@ fn main() -> ExitCode {
     let text = std::fs::read_to_string(&requests).unwrap_or_default();
     let (mut served, mut same, mut python_only, mut differ) = (0, 0, 0, Vec::new());
     let mut fell_back: BTreeMap<String, usize> = BTreeMap::new();
+    // Requests Rust hands to Python because they reach a routed change (engine-rs/routed.json):
+    // counted by module, and allowed, as the binary does the same until the change is ported.
+    let mut routed: BTreeMap<String, usize> = BTreeMap::new();
+    let mut routed_ops: Vec<String> = Vec::new();
     let mut owned_served = 0usize;
     let mut state_same = true;
     let mut responses: Vec<Option<Value>> = Vec::new();
@@ -448,8 +452,22 @@ fn main() -> ExitCode {
         for (i, p) in outputs.iter().enumerate() {
             set_aside(p, &py_aside.join(i.to_string()));
         }
-        let Some(actual) = on_side(&swaps, true, || mw_engine::invoke(&q, &root, &rs_at, false))
-        else {
+        let Some(actual) = on_side(&swaps, true, || {
+            match mw_engine::dispatch(&q, &root, &rs_at, false) {
+                Ok(v) => Some(v),
+                Err(mw_engine::Decline::Routed(module)) => {
+                    *routed.entry(module.to_string()).or_default() += 1;
+                    routed_ops.push(op.clone());
+                    None
+                }
+                Err(decline) => {
+                    if flag("--verbose") {
+                        eprintln!("{ordinal} {op}: {}", decline.code());
+                    }
+                    None
+                }
+            }
+        }) else {
             differ.push(json!({"ordinal": ordinal, "op": op, "problem": "could not swap twins"}));
             break;
         };
@@ -510,9 +528,9 @@ fn main() -> ExitCode {
     }
     let unserved: Vec<&String> = fell_back
         .keys()
-        .filter(|op| owned.contains(&op.as_str()))
+        .filter(|op| owned.contains(&op.as_str()) && !routed_ops.contains(op))
         .collect();
-    if flag("--owned") && owned_served == 0 {
+    if flag("--owned") && owned_served == 0 && routed.is_empty() {
         differ.push(json!({"problem": "no request for the owned module was served by Rust"}));
     }
     if !unserved.is_empty() {
@@ -527,9 +545,12 @@ fn main() -> ExitCode {
     println!(
         "{}",
         json!({"served_by_rust": served, "identical": same, "python_only": python_only,
-               "fell_back": fell_back, "differences": differ, "state_identical": state_same})
+               "fell_back": fell_back, "routed": routed, "differences": differ,
+               "state_identical": state_same})
     );
-    if differ.is_empty() && served > 0 {
+    // A fixture whose every request reaches a routed change compares Python with itself; the
+    // routed count says so, and the module's other fixtures still have to be served by Rust.
+    if differ.is_empty() && (served > 0 || !routed.is_empty()) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

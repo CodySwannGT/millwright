@@ -15,8 +15,8 @@
 
 use super::Owner;
 use super::{
-    economy, economy_trials, execution, friction, intent, knowledge, ops_lisa, scopes, standing,
-    ticket_investigation, ticket_start, worker_policy,
+    economy, economy_trials, execution, friction, intent, knowledge, ops_lisa, reach, scopes,
+    standing, ticket_investigation, ticket_start, worker_policy,
 };
 use crate::py;
 use mw_core::{canonical, digest};
@@ -379,6 +379,35 @@ fn improvement_due(c: &mut Store) -> Result<bool, Error> {
 /// `run` commits before it reaches these. Until every one is in Rust the whole request stays with
 /// Python, before any effect: the operations `git.prepare`, `git.commit`, `check.run`, `git.land`
 /// and `release.run`.
+/// What `run` cannot do in Rust yet, found before any effect: a session or check on another
+/// machine (`reach`), and the advice that only reads a project (`ticket_prepare`,
+/// `guardrail_look`). The request goes to Python instead.
+fn run_routes(c: &Store, a: &Value) -> Result<(), Error> {
+    if reach::any(c)? {
+        return Err(crate::routed(reach::ROUTE));
+    }
+    let given = get(a, "ticket")?;
+    let tickets = if truthy(&given) {
+        record(c, "ticket", &given)?.into_iter().collect()
+    } else {
+        c.all("ticket")?
+    };
+    for t in &tickets {
+        if !truthy(&given) && one_of(at(t, "state")?, CLOSED) {
+            continue;
+        }
+        if standing::prepares(t) {
+            return Err(crate::routed(super::ticket_prepare::ROUTE));
+        }
+        if standing::looks(t) {
+            return Err(crate::routed(super::guardrail_look::ROUTE));
+        }
+    }
+    // A launch reads the brief (`knowledge.search`) and lays what is known beside the source
+    // (`known.put`), and a release builds the index again. Python serves those for now.
+    knowledge::unported()
+}
+
 fn run_ported() -> Result<(), Error> {
     for op in [
         "git.prepare",
@@ -768,53 +797,201 @@ impl QueueReads {
         if let Some(busy) = self.machine_busy {
             return Ok(busy);
         }
-        let mut here = Vec::new();
+        let mut started = Vec::new();
         for a in self.active(c)? {
-            if eq(at(&a, "worker")?, &s("local")) {
+            if eq(at(&a, "worker")?, &s("local")) && !reach::out(&a)? {
                 let driver = get(&a, "driver")?;
                 if truthy(&driver) && alive(&driver)? {
-                    here.push(a);
+                    started.push(at(&a, "started")?.clone());
                 }
             }
         }
-        let busy = if here.is_empty() {
-            false
-        } else {
-            // What started a moment ago does not show in the measurements yet.
-            let mut coming = 1i64;
-            for a in &here {
-                if py::lt(&py::sub(&json!(now()), at(a, "started")?)?, &json!(SETTLES))? {
-                    coming += 1;
-                }
-            }
-            let host = super::metric_events::host_sample(&c.home)?;
-            let load = get_or(&host, "host.load", json!(0))?;
-            gt(&py::add(&load, &json!(coming))?, &json!(cpu_count()))?
-                || match get(&host, "host.available_bytes")? {
-                    Value::Null => false, // float("inf")
-                    free => py::lt(&free, &json!(coming * SESSION + SPARE))?,
-                }
-        };
+        let busy = !started.is_empty() && !room(c, &started)?;
         self.machine_busy = Some(busy);
         Ok(busy)
     }
 
+    /// `running`: the checks that run now (`checking`).
     fn running(&mut self, c: &Store) -> Result<Vec<Value>, Error> {
         if self.running.is_none() {
-            let mut out = Vec::new();
-            for x in c.all("proof")? {
-                if eq(at(&x, "state")?, &s("running")) {
-                    out.push(at(&x, "updated")?.clone());
-                }
-            }
-            self.running = Some(out);
+            self.running = Some(checking(c, &json!(now()))?);
         }
         Ok(self.running.clone().unwrap_or_default())
     }
 }
 
+/// `room(c, started)`: whether this machine takes one more beside what `started` at these times.
+/// Never ask for the first one.
+fn room(c: &Store, started: &[Value]) -> Result<bool, Error> {
+    // What started a moment ago does not show in the measurements yet.
+    let mut coming = 1i64;
+    for when in started {
+        if py::lt(&py::sub(&json!(now()), when)?, &json!(SETTLES))? {
+            coming += 1;
+        }
+    }
+    let host = super::metric_events::host_sample(&c.home)?;
+    if py::lt(&super::metric_events::free_cores(c, &host)?, &json!(coming))? {
+        return Ok(false);
+    }
+    Ok(match get(&host, "host.available_bytes")? {
+        Value::Null => true, // float("inf")
+        free => !py::lt(&free, &json!(coming * SESSION + SPARE))?,
+    })
+}
+
+/// `checking(c, at)`: the checks that run now. One that said nothing for ten minutes is over.
+pub fn checking(c: &Store, when: &Value) -> Result<Vec<Value>, Error> {
+    let mut out = Vec::new();
+    for x in c.all("proof")? {
+        if eq(at(&x, "state")?, &s("running"))
+            && py::lt(&py::sub(when, at(&x, "updated")?)?, &json!(600))?
+        {
+            out.push(x);
+        }
+    }
+    Ok(out)
+}
+
+/// `x.get("project") in (None, project)`.
+fn same_project(x: &Value, project: &Value) -> Result<bool, Error> {
+    let mine = get(x, "project")?;
+    Ok(mine.is_null() || eq(&mine, project))
+}
+
+/// `check_waits(c, project, at, admitted)`: whether a check of this project has to wait. One check
+/// always runs. A check of another project may run beside it, up to the slots and while the
+/// machine has room. Those of one project build on each other and go one at a time. `admitted` is
+/// for a ticket whose turn it was a moment ago: free processors may look different by now.
+pub fn check_waits(
+    c: &Store,
+    project: &Value,
+    when: &Value,
+    admitted: bool,
+) -> Result<bool, Error> {
+    let running = checking(c, when)?;
+    let mut here = Vec::new();
+    for x in &running {
+        if !truthy(&get(x, "place")?) {
+            here.push(x);
+        }
+    }
+    for x in &running {
+        if same_project(x, project)? {
+            return Ok(true);
+        }
+    }
+    if here.is_empty() {
+        return Ok(false);
+    }
+    if ge(
+        &json!(here.len()),
+        at(&c.need("system", "instance")?, "slots")?,
+    )? {
+        return Ok(true);
+    }
+    if admitted {
+        return Ok(false);
+    }
+    let mut started = Vec::new();
+    for x in &here {
+        started.push(get_or(x, "start", at(x, "updated")?.clone())?);
+    }
+    Ok(!room(c, &started)?)
+}
+
+/// `check_where(c, t, at, admitted)`: where a check of this ticket may start now: "local", another
+/// machine, or None while it has to wait.
+pub fn check_where(
+    c: &Store,
+    t: &Value,
+    when: Option<&Value>,
+    admitted: Option<&Value>,
+) -> Result<Value, Error> {
+    let when = when.cloned().unwrap_or_else(|| json!(now()));
+    let project = at(t, "project")?;
+    let here = admitted.is_none_or(|a| a.is_null() || eq(a, &s("local")));
+    let local = admitted.is_some_and(|a| eq(a, &s("local")));
+    if here && !check_waits(c, project, &when, local)? {
+        return Ok(s("local"));
+    }
+    let running = checking(c, &when)?;
+    for x in &running {
+        if same_project(x, project)? {
+            return Ok(Value::Null);
+        }
+    }
+    reach::checker(c, &need(c, "project", project)?, t, &running)
+}
+
+/// `placement(c, p, t, worker, reads, moves)`: what keeps this machine from one more session, and
+/// the other machine that takes it instead.
+pub fn placement(
+    c: &mut Store,
+    p: &Value,
+    t: &Value,
+    worker: &Value,
+    reads: &mut QueueReads,
+    moves: Option<bool>,
+) -> Result<(Vec<String>, Option<Value>), Error> {
+    let sys = c.need("system", "instance")?;
+    let w = need(c, "worker", worker)?;
+    let active = reads.active(c)?;
+    let mut here = Vec::new();
+    for a in &active {
+        if !reach::out(a)? {
+            here.push(a);
+        }
+    }
+    let reserve = if !eq(&get(t, "kind")?, &s("incident")) {
+        get_or(&sys, "incident_reserve", json!(0))?
+    } else {
+        json!(0)
+    };
+    let mut busy = 0usize;
+    for a in &here {
+        if eq(at(a, "worker")?, worker) {
+            busy += 1;
+        }
+    }
+    let worker_busy = ge(&json!(busy), at(&w, "slots")?)?;
+    let capacity = ge(&json!(here.len()), &py::sub(at(&sys, "slots")?, &reserve)?)?;
+    let local = eq(worker, &s("local"));
+    let machine_busy = truthy(at(&sys, "autonomous")?) && local && reads.machine_busy(c)?;
+    let mut full = Vec::new();
+    for (name, yes) in [
+        ("worker_busy", worker_busy),
+        ("capacity", capacity),
+        ("machine_busy", machine_busy),
+    ] {
+        if yes {
+            full.push(name.to_string());
+        }
+    }
+    // A finished draft needs no session, and only `run` starts one by itself.
+    if full.is_empty() || !local || moves == Some(false) || drafted(t)? {
+        return Ok((full, None));
+    }
+    let profiles = match ticket_start::workers(c, p, t)? {
+        Some(agents) => Value::Array(agents),
+        None => economy::options(t)?,
+    };
+    let place = reach::free(c, p, t, &profiles, &active)?;
+    Ok((full, place))
+}
+
+/// `agents_resting(c, t, attempts)`: why no agent of this ticket may start now, and when one may.
+pub fn agents_resting(c: &Store, t: &Value, attempts: Option<&[Value]>) -> Result<Value, Error> {
+    let crew = ticket_start::workers(c, &need(c, "project", at(t, "project")?)?, t)?;
+    match crew {
+        Some(crew) if crew.is_empty() => Ok(Value::Null),
+        Some(crew) => super::agent_limit::waiting(c, &Value::Array(crew), attempts),
+        None => super::agent_limit::waiting(c, &economy::options(t)?, attempts),
+    }
+}
+
 /// `os.cpu_count() or 1`: CPython asks `sysconf(_SC_NPROCESSORS_ONLN)`.
-fn cpu_count() -> i64 {
+pub(crate) fn cpu_count() -> i64 {
     // SAFETY: sysconf has no preconditions.
     #[allow(unsafe_code)]
     let n = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
@@ -916,6 +1093,16 @@ pub fn blockers_moving(
     if truthy(&get(t, "monitor")?) && !standing::current_advice(c, t)? {
         reasons.push("outcome_advice_inactive".into());
     }
+    if standing::prepares(t) {
+        if !super::ticket_prepare::approved(c, t)? {
+            reasons.push("prepare_not_approved".into());
+        }
+    } else if standing::looks(t) && !standing::look_approved(c, t)? {
+        reasons.push("look_not_approved".into());
+    } else if standing::looks(t) && !truthy(&get(t, "attempt")?) && standing::look_overtaken(c, t)?
+    {
+        reasons.push("look_overtaken".into());
+    }
     if truthy(&get(t, "experiment")?) && truthy(&get(t, "authorized")?) {
         let trial = record(c, "experiment", at(t, "experiment")?)?;
         let observation = eq(&get(t, "instrument")?, &s("objective_observation"));
@@ -934,11 +1121,14 @@ pub fn blockers_moving(
     if truthy(at(&p, "gaps")?) {
         reasons.push("incomplete_inventory".into());
     }
-    if truthy(&get(&p, "tracker")?) {
+    // An examination changes nothing in the project. What limits or judges a change does not apply
+    // to it. Like the markers below, it cannot be set through ticket submission.
+    let examines = standing::examines(t);
+    if !examines && truthy(&get(&p, "tracker")?) {
         let tracker = at(&p, "tracker")?.clone();
         let sync = record_or(c, "sync", &tracker, json!({}))?;
-        // Controller comparisons and owner-pinned releases have no source
-        // issue. Neither internal marker can be set through ticket submission.
+        // Controller comparisons, owner-pinned releases and requests for advice have no source
+        // issue. None of these markers can be set through ticket submission.
         let route = record_or(c, "route", &tracker, json!({}))?;
         let current = truthy(&get(&route, "enabled")?)
             && eq(&get(&route, "project")?, at(&p, "id")?)
@@ -948,7 +1138,10 @@ pub fn blockers_moving(
                 let age = py::sub(&json!(now()), &get_or(&sync, "updated", json!(0))?)?;
                 py::le(&json!(0), &age)? && py::le(&age, &json!(300))?
             };
-        let mut linked = protected || truthy(&request) || ticket_start::own(c, &p, t)?;
+        let mut linked = protected
+            || truthy(&request)
+            || truthy(&get(t, "consultation")?)
+            || ticket_start::own(c, &p, t)?;
         if !linked && truthy(&get(t, "external")?) {
             let key = dig(&json!([at(&p, "id")?, at(t, "external")?]))?;
             let link = record_or(c, "source", &json!(key), json!({}))?;
@@ -1063,6 +1256,7 @@ pub fn blockers_moving(
     }
     let policy = at(&p, "policy")?.clone();
     if truthy(&get(&policy, "allowed_scope")?)
+        && !examines
         && !scopes::within(&scope, at(&policy, "allowed_scope")?)?
     {
         reasons.push("scope_denied".into());
@@ -1084,7 +1278,11 @@ pub fn blockers_moving(
         }
     }
     // Use the same applicability decision at admission and during verification.
-    let commands = get_or(&policy, "checks", json!([]))?;
+    let commands = if examines {
+        json!([])
+    } else {
+        get_or(&policy, "checks", json!([]))?
+    };
     let mut applicable = Vec::new();
     for cmd in py::iterate(&commands)? {
         if intent::applicable(&policy, t, &cmd)? {
@@ -1187,38 +1385,35 @@ pub fn blockers_moving(
             reasons.push("profile_denied".into());
         }
     }
-    let busy = active
-        .iter()
-        .map(|x| at(x, "worker").map(|v| eq(v, worker)))
-        .collect::<Result<Vec<bool>, Error>>()?
-        .into_iter()
-        .filter(|b| *b)
-        .count();
-    if ge(&json!(busy), at(&w, "slots")?)? {
-        reasons.push("worker_busy".into());
-    }
-    let reserve = if !eq(&get(t, "kind")?, &s("incident")) {
-        get_or(&sys, "incident_reserve", json!(0))?
-    } else {
-        json!(0)
-    };
-    if ge(
-        &json!(active.len()),
-        &py::sub(at(&sys, "slots")?, &reserve)?,
-    )? {
-        reasons.push("capacity".into());
-    }
-    let mut recent = 0i64;
-    for updated in reads.running(c)? {
-        if py::lt(&py::sub(&json!(now()), &updated)?, &json!(600))? {
-            recent += 1;
+    if !crew.as_ref().is_some_and(|w| w.is_empty()) && eq(worker, &local) {
+        let names = match &crew {
+            Some(crew) => Value::Array(crew.clone()),
+            None => economy::options(t)?,
+        };
+        let names = if truthy(&names) {
+            names
+        } else {
+            economy::options(t)?
+        };
+        let rest = super::agent_limit::waiting(c, &names, Some(&active))?;
+        if truthy(&rest) {
+            reasons.push(reason_text(at(&rest, "reason")?)?);
         }
     }
-    if ge(&json!(recent), at(&sys, "slots")?)? {
-        reasons.push("ci_backpressure".into());
+    let (crowded, place) = placement(c, &p, t, worker, reads, moves)?;
+    if place.is_none() {
+        reasons.extend(crowded);
     }
-    if truthy(at(&sys, "autonomous")?) && eq(worker, &local) && reads.machine_busy(c)? {
-        reasons.push("machine_busy".into());
+    let running = reads.running(c)?;
+    let mut here = 0usize;
+    for x in &running {
+        if !truthy(&get(x, "place")?) {
+            here += 1;
+        }
+    }
+    if ge(&json!(here), at(&sys, "slots")?)? && !truthy(&reach::checker(c, &p, t, &running)?) {
+        // Nowhere is there room to check one more.
+        reasons.push("ci_backpressure".into());
     }
     for x in &active {
         let o = need(c, "ticket", at(x, "ticket")?)?;
@@ -1299,7 +1494,13 @@ pub fn current(c: &mut Store, ticket: &Value) -> Result<Value, Error> {
     require(ok, "stale_attempt", "")?;
     let revision = at(&a, "project_revision")?.clone();
     let project = need(c, "project", at(&t, "project")?)?;
-    require(eq(&revision, at(&project, "rev")?), "stale_policy", "")?;
+    // An examination is checked against the current source and approval when it ends, not the
+    // ones it began with.
+    require(
+        eq(&revision, at(&project, "rev")?) || standing::examines(&t),
+        "stale_policy",
+        "",
+    )?;
     let ok = eq(at(&a, "intent")?, &knowledge::pins(c, &t, None)?)
         && eq(&get_or(&t, "version", json!(0))?, at(&a, "version")?);
     require(ok, "stale_intent", "")?;
@@ -1524,12 +1725,29 @@ pub fn explain(
     } else {
         Value::Null
     };
-    Ok(json!({
+    let waits_until = if reasons
+        .iter()
+        .any(|r| r == "agent_limit" || r == "agent_stuck")
+    {
+        let rest = agents_resting(c, t, None)?;
+        if truthy(&rest) {
+            get(&rest, "until")?
+        } else {
+            Value::Null
+        }
+    } else {
+        Value::Null
+    };
+    let mut out = json!({
         "ticket": at(t, "id")?, "revision": at(t, "rev")?, "state": at(t, "state")?,
         "eligible": reasons.is_empty(), "reasons": reasons, "at": now(), "route": route,
-        "next": next, "next_reason": next_reason, "worker_reserved": truthy(&get(t, "attempt")?),
-        "authority": get(t, "actor")?,
-    }))
+        "next": next, "next_reason": next_reason, "waits_until": waits_until,
+        "worker_reserved": truthy(&get(t, "attempt")?), "authority": get(t, "actor")?,
+    });
+    if let Value::Object(m) = &mut out {
+        m.extend(super::ticket_prepare::notes(c, t)?);
+    }
+    Ok(out)
 }
 
 fn exec(c: &Store, sql: &str) -> Result<(), Error> {
@@ -1579,13 +1797,32 @@ pub fn claim(c: &mut Store, a: &Value, comparison: bool, moves: bool) -> Result<
     }
     require(reasons.is_empty(), "ineligible", &canon(&json!(reasons))?)?;
     let id = uid();
+    let project = need(c, "project", at(&t, "project")?)?;
+    let place = placement(
+        c,
+        &project,
+        &t,
+        &worker,
+        &mut QueueReads::default(),
+        Some(moves),
+    )?
+    .1;
     // The route of a worker on another machine is the offline one: it was checked above.
-    let route = if local {
-        let staffed = ticket_start::staffed(c, &t)?;
-        economy::reserve(c, &staffed, &id)?
+    let mut crew = if local {
+        ticket_start::staffed(c, &t)?
     } else {
-        economy::reserve(c, &t, &id)?
+        t.clone()
     };
+    if let Some(place) = &place {
+        let mut profiles = Vec::new();
+        for x in py::iterate(&economy::options(&crew)?)? {
+            if reach::takes(c, place, &x)? {
+                profiles.push(x);
+            }
+        }
+        crew = py::merge(&crew, json!({"profiles": profiles}));
+    }
+    let route = economy::reserve(c, &crew, &id)?;
     // Anchor to the reservation, not a fresh allowance after checkout. An expiring
     // client authorization can shorten the lease but never extends its ceiling.
     let start = at(&route, "at")?.clone();
@@ -1601,11 +1838,22 @@ pub fn claim(c: &mut Store, a: &Value, comparison: bool, moves: bool) -> Result<
         let watch = at(&objective, "standing")?;
         deadline = min_of(&deadline, at(at(watch, "advisor")?, "until")?)?;
     }
+    if standing::examines(&t) {
+        deadline = min_of(&deadline, at(at(&t, "consultation")?, "until")?)?;
+    }
     require(gt(&deadline, &wall())?, "budget_exhausted", "")?;
-    let mut data = json!({
-        "ticket": at(&t, "id")?, "worker": worker, "generation": at(&w, "generation")?,
-        "state": "active", "started": start, "role": at(&t, "role")?,
-    });
+    let mut data = json!({"ticket": at(&t, "id")?, "worker": worker});
+    if let Some(place) = &place {
+        data["place"] = at(place, "id")?.clone();
+    }
+    for (k, v) in [
+        ("generation", at(&w, "generation")?.clone()),
+        ("state", s("active")),
+        ("started", start),
+        ("role", at(&t, "role")?.clone()),
+    ] {
+        data[k] = v;
+    }
     data["project_revision"] = at(&need(c, "project", at(&t, "project")?)?, "rev")?.clone();
     data["expires"] = deadline;
     data["reserved_until"] = reserved_until;
@@ -1967,6 +2215,7 @@ fn consult(c: &mut Store, a: &Value) -> Result<Value, Error> {
 
 /// `run(c, a)`: advance one lease through its stages, committing after each.
 pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    run_routes(c, a)?;
     let mut slot = if truthy(&get(a, "continue")?) {
         let slot = current(c, at(a, "ticket")?)?;
         require(
@@ -2029,29 +2278,10 @@ pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
                 };
                 interrupted(c, &latest, &slot, &e.code, &cp)?;
             } else if e.code == "quota" {
-                // Only the candidate list can authorize another provider: the ticket's own, or the
-                // project's agents.
-                let route = at(&slot, "route")?;
-                let mut exhausted = match get_or(&latest, "exhausted", json!({}))? {
-                    Value::Object(m) => m,
-                    _ => return Err(Error::raised("TypeError")),
-                };
-                exhausted.insert(
-                    id_of(at(route, "profile")?)?,
-                    at(route, "profile_revision")?.clone(),
-                );
-                let project = need(c, "project", at(&latest, "project")?)?;
-                let profiles = match ticket_start::workers(c, &project, &latest)? {
-                    Some(crew) => Value::Array(crew),
-                    None => economy::options(&latest)?,
-                };
-                let used: Vec<Value> = exhausted.keys().map(|k| s(k)).collect();
-                let mut alternatives = Vec::new();
-                for p in set_of(&profiles)? {
-                    if !py::value::member(&used, &p)? {
-                        alternatives.push(p);
-                    }
-                }
+                // The agent rests, not the ticket. It goes on with another agent of its own list,
+                // or later with this one.
+                super::agent_limit::hit(c, &slot)?;
+                let mut again = !super::agent_limit::asked(&latest)?;
                 let snap = if record(c, "workspace", &sid)?.is_some_and(|w| truthy(&w)) {
                     agents_snapshot(c, &latest, &slot).map(Some)
                 } else {
@@ -2060,23 +2290,17 @@ pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
                 let cp = match snap {
                     Ok(cp) => cp.unwrap_or(Value::Null),
                     Err(x) if py::is_error(&x) || py::raised(&x, "OSError") => {
-                        alternatives.clear();
+                        again = false;
                         Value::Null
                     }
                     Err(x) => return Err(x),
                 };
-                let state = if alternatives.is_empty() {
-                    "suspended"
-                } else {
-                    "ready"
-                };
-                finish(
-                    c,
-                    &slot,
-                    state,
-                    &code,
-                    json!({"checkpoint": cp, "exhausted": exhausted}),
-                )?;
+                let state = if again { "ready" } else { "suspended" };
+                let mut fields = json!({"checkpoint": cp});
+                if again {
+                    fields["spared"] = spare(c, &latest, at(&slot, "id")?)?;
+                }
+                finish(c, &slot, state, &code, fields)?;
             } else {
                 set_aside(c, &latest, &slot, &code, json!({}))?;
             }
@@ -2189,11 +2413,18 @@ fn run_stages(
     let args = json!({"candidate": at(&t, "candidate")?});
     if is(at(&t, "state")?, "verifying") {
         economy::replay_pending(c, &t)?;
-        turn(c, &t, slot, &["integrating", "staging"], true)?;
-        if truthy(at(slot, "automatic")?) {
-            follow(c, &t)?;
-        }
-        let proof = crate::call(c, "check.run", &args)?;
+        let proof = loop {
+            turn(c, &t, slot, &["integrating", "staging"], true)?;
+            if truthy(at(slot, "automatic")?) {
+                follow(c, &t)?;
+            }
+            let proof = crate::call(c, "check.run", &args)?;
+            if !eq(&get(&proof, "reason")?, &s("worker_lost")) {
+                break proof;
+            }
+            // Another machine did not finish it. That says nothing about the change.
+            current(c, tid)?;
+        };
         if !truthy(at(&proof, "passed")?) {
             let state = if is(at(&proof, "state")?, "unavailable") {
                 "suspended"
@@ -2324,15 +2555,18 @@ fn ahead(
     checks: bool,
 ) -> Result<bool, Error> {
     if checks {
-        let proof = record_or(c, "proof", at(t, "candidate")?, json!({}))?;
+        let candidate = at(t, "candidate")?.clone();
+        let proof = record_or(c, "proof", &candidate, json!({}))?;
         if eq(&get(&proof, "state")?, &s("running")) {
+            c.admitted = Some(json!([candidate, "local"]));
             return Ok(false); // Its own check. Only check.run knows what to do about that.
         }
-        for updated in QueueReads::default().running(c)? {
-            if py::lt(&py::sub(&json!(now()), &updated)?, &json!(600))? {
-                return Ok(true);
-            }
+        let place = check_where(c, t, None, None)?;
+        if !truthy(&place) {
+            return Ok(true);
         }
+        // Holds for the check that follows in the same transaction.
+        c.admitted = Some(json!([candidate, place]));
     }
     for x in c.all("attempt")? {
         if !eq(at(&x, "id")?, at(slot, "id")?) && working(&x)? {
@@ -2504,6 +2738,7 @@ fn lost(c: &mut Store) -> Result<bool, Error> {
 /// `dispatch(c)`: work on one ticket. The service starts this in a process of its own whenever
 /// `tick` answers `start`.
 fn dispatch(c: &mut Store) -> Result<Value, Error> {
+    run_routes(c, &json!({}))?;
     if ops_health_admission_held(c)? {
         return Ok(json!({"state": "idle"}));
     }
@@ -2649,6 +2884,18 @@ fn set_aside(
     code: &Value,
     fields: Value,
 ) -> Result<Value, Error> {
+    if eq(code, &s("worker_lost")) {
+        // Nothing came back from the other machine. The ticket goes on elsewhere, and that was no
+        // try of its own.
+        let spared = spare(c, t, at(slot, "id")?)?;
+        return finish(
+            c,
+            slot,
+            "ready",
+            code,
+            py::merge(&json!({"spared": spared}), fields),
+        );
+    }
     if paused_by_owner(c, t, code)? {
         if eq(at(t, "state")?, &s("verifying")) {
             // The work is finished. Keep it, so that nobody pays for it again.
@@ -2920,7 +3167,8 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         }
         return Ok(json!({
             "instance": instance, "queue": queue, "workers": c.all("worker")?,
-            "ticket_start": ticket_start::summary(c)?, "now": now(),
+            "ticket_start": ticket_start::summary(c)?,
+            "agents_at_limit": super::agent_limit::summary(c)?, "now": now(),
         }));
     }
     if matches!(op, "pause" | "resume" | "configure") {
@@ -3438,6 +3686,7 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
     if timer && c.poll.as_ref().is_some_and(truthy) && ops_health_unchanged(c)? {
         return Ok(json!({"state": "waiting", "poll": c.poll}));
     }
+    tick_routes(c)?;
     let job = format!("scheduler-{}", uid());
     let record = |c: &mut Store, extra: Value| -> Result<Value, Error> {
         crate::call(c, "schedule.record", &py::merge(&json!({"id": job}), extra))
@@ -3502,7 +3751,9 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
             return Err(e);
         }
         ticket_start::resume(c)?;
+        super::agent_limit::resume(c)?;
         ticket_start::fill(c)?;
+        // ticket_prepare.schedule and ticket_voice.schedule have nothing to do (`tick_routes`).
         let mut eligible = Vec::new();
         let mut reads = QueueReads::default();
         let mut here = Vec::new();
@@ -3520,10 +3771,17 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
                 }
             }
         }
-        let full = busy && {
-            let local = at(&need(c, "worker", &s("local"))?, "slots")?.clone();
-            ge(&json!(here.len()), &min_of(at(&sys, "slots")?, &local)?)?
-        };
+        let full =
+            busy && {
+                let local = at(&need(c, "worker", &s("local"))?, "slots")?.clone();
+                let mut staying = 0usize;
+                for a in &here {
+                    if !reach::out(a)? {
+                        staying += 1;
+                    }
+                }
+                ge(&json!(staying), &min_of(at(&sys, "slots")?, &local)?)?
+            } && !reach::waiting(c, &reads.active(c)?)?;
         let queue = if full { Vec::new() } else { order(c)? };
         for t in queue {
             let closed = one_of(at(&t, "state")?, CLOSED);
@@ -3598,6 +3856,40 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
         return Ok(json!({"state": "idle", "start": true}));
     }
     Ok(json!({"state": "idle"}))
+}
+
+/// What a tick cannot do in Rust yet, found before its first effect. The request goes to Python
+/// instead: a machine to reach out to, an approved examination or ticket preparation that may be
+/// due, the factory writing on tickets, a ticket whose move may have arrived, and an index to
+/// build again (`knowledge.renew`). guardrail_look.schedule, ticket_prepare.schedule,
+/// ticket_voice.schedule and knowledge.renew have nothing to do otherwise.
+fn tick_routes(c: &Store) -> Result<(), Error> {
+    if reach::any(c)? {
+        return Err(crate::routed(reach::ROUTE));
+    }
+    let sys = c.need("system", "instance")?;
+    let paused = truthy(at(&sys, "paused")?);
+    if super::guardrail_look::scheduled(c)? {
+        return Err(crate::routed(super::guardrail_look::ROUTE));
+    }
+    if super::ticket_prepare::scheduled(c)? {
+        return Err(crate::routed(super::ticket_prepare::ROUTE));
+    }
+    if super::ticket_voice::scheduled(c)? {
+        return Err(crate::routed(super::ticket_voice::ROUTE));
+    }
+    for row in c.all(super::ticket_voice::KIND)? {
+        if truthy(&get(&row, "moving")?) {
+            return Err(crate::routed(super::ticket_voice::ROUTE));
+        }
+    }
+    if truthy(at(&sys, "autonomous")?) && !paused {
+        run_routes(c, &json!({}))?;
+    }
+    if !paused && knowledge::renews(c)? {
+        return Err(crate::routed("knowledge"));
+    }
+    Ok(())
 }
 
 fn max_seq(c: &Store) -> Result<Option<i64>, Error> {

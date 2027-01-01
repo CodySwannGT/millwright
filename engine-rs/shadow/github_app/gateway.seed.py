@@ -29,8 +29,15 @@ def run(*args):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+# No default extensions: OpenSSL 3 and later mark a `req -x509` certificate as a CA, which Rust
+# leaves to Python (github_app::reproducible_pin), and LibreSSL does not. Each certificate then has
+# the same shape under either, and only what a case adds.
+plain = certs / "plain.cnf"
+plain.write_text("[req]\ndistinguished_name = dn\nx509_extensions = ext\n[dn]\n[ext]\n")
+
+
 def make(name, subject, *extra):
-    run("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+    run("req", "-config", str(plain), "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
         "-sha256", "-subj", "/CN=" + subject, "-keyout", str(certs / (name + ".key")),
         "-out", str(certs / (name + ".pem")), *extra)
 

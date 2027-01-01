@@ -270,7 +270,7 @@ fn list(v: &Value) -> Result<Vec<Value>, Error> {
 }
 
 /// `re.escape(s)` for a str.
-fn re_escape(s: &str) -> String {
+pub(crate) fn re_escape(s: &str) -> String {
     let mut out = String::new();
     for ch in s.chars() {
         if "()[]{}?*+-|^$\\.&~# \t\n\r\u{b}\u{c}".contains(ch) {
@@ -2478,13 +2478,15 @@ pub fn preflight(c: &mut Store, cand: &Value, review: bool) -> Result<Preflight,
     Ok((t, p, spec, manifest, history, json!(key)))
 }
 
-/// `report(c, candidate, key)`: the stored passing proof for exactly this key.
-pub fn report(c: &mut Store, candidate: &Value, key: &Value) -> Result<Value, Error> {
+/// `report(c, candidate, key, landed)`: the stored passing proof for exactly this key, if it still
+/// counts. What has `landed` goes on, even when the machine that checked it may not any more.
+pub fn report(c: &mut Store, candidate: &Value, key: &Value, landed: bool) -> Result<Value, Error> {
     let run = c.need_value("proof", candidate)?;
     require(
         truthy(item(&run, "passed")?)
             && same(item(&run, "key")?, key)
-            && is(item(&run, "verifier")?, &c.instance),
+            && is(item(&run, "verifier")?, &c.instance)
+            && (landed || super::reach::trusted(c, &super::reach::results(&run)?)?),
         "proof_required",
         "",
     )?;
@@ -2609,6 +2611,9 @@ fn verify_batch(c: &mut Store, p: &Value, candidate: &Value, run: &mut Value) ->
             append(run, "evidence", json!(artifact))?;
             append(run, "private_evidence", json!(artifact))?;
             let path = c.home.join("artifacts").join(&artifact);
+            if truthy(get(run, "place")?) {
+                return Err(crate::routed(super::reach::ROUTE));
+            }
             let mut check = super::execution::run(c, &plan, &path, &policy, command, None)?;
             check["artifact"] = json!(artifact);
             let log = match check.as_object_mut().and_then(|m| m.shift_remove("log")) {
@@ -2777,8 +2782,9 @@ fn verify(c: &mut Store, a: &Value) -> Result<Value, Error> {
         && same(get(&old, "key")?, &key)
         && truthy(item(&old, "passed")?)
         && !delivery_readiness_failed(c, &p)?
+        && super::reach::trusted(c, &super::reach::results(&old)?)?
     {
-        let proof = report(c, &cid, &key)?;
+        let proof = report(c, &cid, &key, false)?;
         return Ok(with(&proof, json!({"cached": true})));
     }
     let running = |v: &Value| is(get(v, "state").unwrap_or(&Value::Null), "running");
@@ -2789,12 +2795,17 @@ fn verify(c: &mut Store, a: &Value) -> Result<Value, Error> {
         )?;
         require(stale, "busy", "")?;
     }
-    for s in c.all("proof")? {
-        if is(item(&s, "state")?, "running")
-            && py::lt(&json!(now()), &py::add(item(&s, "updated")?, &json!(600))?)?
-        {
-            return Err(Error::new("ci_capacity", ""));
+    let admitted = match &c.admitted {
+        Some(Value::Array(pair)) if pair.len() == 2 && same(&pair[0], &cid) => {
+            Some(pair[1].clone())
         }
+        _ => None,
+    };
+    let place = super::work::check_where(c, &t, Some(&json!(now())), admitted.as_ref())?;
+    require(truthy(&place), "ci_capacity", "")?;
+    if !is(&place, "local") {
+        // A check on another machine (reach.check). `run` routes those before any effect.
+        return Err(crate::routed(super::reach::ROUTE));
     }
     let started = monotonic();
     let mut run = json!({
@@ -2863,6 +2874,7 @@ fn verify(c: &mut Store, a: &Value) -> Result<Value, Error> {
             "missing_artifact",
             "untrusted_cache",
             "evidence_unavailable",
+            "worker_lost",
             READINESS_FAILURE,
         ];
         let state = if unavailable.contains(&reason.as_str()) {
@@ -3247,6 +3259,7 @@ fn land(c: &mut Store, a: &Value) -> Result<Value, Error> {
     )?;
     let cand_id = item(&cand, "id")?.clone();
     let mut waiver = Value::Null;
+    let current = heads(&p)?;
     let proof = if truthy(get(a, "exception")?) {
         waiver = c.need_value("exception", &cand_id)?;
         let proof = c.need_value("proof", &cand_id)?;
@@ -3269,7 +3282,24 @@ fn land(c: &mut Store, a: &Value) -> Result<Value, Error> {
         }
         proof
     } else {
-        report(c, &cand_id, &key)?
+        // An interrupted landing goes on with the proof it began with. Its record comes before the
+        // first move, so the record alone does not show that anything has landed.
+        let pr = get_record(c, "pr", &cand_id)?;
+        let began = same(
+            get(&pr, "verified_run")?,
+            item(&c.need_value("proof", &cand_id)?, "run")?,
+        );
+        let mut moved = false;
+        if began {
+            for n in list(item(&cand, "changed")?)? {
+                let n = record_id(&n)?;
+                if same(item(&current, &n)?, item(item(&cand, "pins")?, &n)?) {
+                    moved = true;
+                    break;
+                }
+            }
+        }
+        report(c, &cand_id, &key, began && moved)?
     };
     require(
         !truthy(get(&proof, "pending_prd")?) || get(a, "defer_release")? == &json!(true),
@@ -3290,7 +3320,6 @@ fn land(c: &mut Store, a: &Value) -> Result<Value, Error> {
         "outstanding_exception",
         &py::str(&json!(unresolved)),
     )?;
-    let current = heads(&p)?;
     for (n, base) in dict(item(&cand, "bases")?)? {
         let now_at = item(&current, n)?;
         require(
@@ -3368,7 +3397,7 @@ fn land(c: &mut Store, a: &Value) -> Result<Value, Error> {
     // combination after interruption or a partially resumed landing.
     if waiver.is_null() {
         let key = preflight(c, &cand, false)?.5;
-        let integrated = report(c, &cand_id, &key)?;
+        let integrated = report(c, &cand_id, &key, true)?;
         require(
             same(item(&integrated, "run")?, item(&proof, "run")?)
                 && same(item(item(&integrated, "manifest")?, "pins")?, &heads(&p)?),
@@ -4122,7 +4151,7 @@ fn promote(c: &mut Store, a: &Value) -> Result<Value, Error> {
     }
     let cand = c.need_value("candidate", &cid)?;
     let (t, p, _, _, _, key) = preflight(c, &cand, false)?;
-    let proof = report(c, &cid, &key)?;
+    let proof = report(c, &cid, &key, true)?;
     require(!truthy(get(&proof, "pending_prd")?), "incomplete_prd", "")?;
     let verified = get_record(c, "verified", item(&p, "id")?)?;
     let current = same(get(&verified, "candidate")?, &cid)
@@ -4456,7 +4485,7 @@ fn reconcile_delivery(c: &mut Store, a: &Value) -> Result<Value, Error> {
         get(&t, "scenario")?,
         get(&t, "dependencies")?,
     ]))?);
-    let proof = report(c, item(&cand, "id")?, &key)?;
+    let proof = report(c, item(&cand, "id")?, &key, true)?;
     require(
         same(item(&proof, "run")?, item(&m, "run")?),
         "proof_required",

@@ -596,10 +596,22 @@ fn id_text(v: &Value) -> Result<&str, Error> {
 }
 
 pub fn advisor_available(c: &Store, o: &Value) -> Result<bool, Error> {
-    let a = py::at(py::at(o, "standing")?, "advisor")?;
+    let project = py::at(o, "project")?;
+    granted(c, project, py::at(py::at(o, "standing")?, "advisor")?)
+}
+
+/// `granted(c, project, a)`: an owner approved this exact profile for advice on this project,
+/// without a metered cost, until a set time.
+pub fn granted(c: &Store, project: &Value, a: &Value) -> Result<bool, Error> {
     let p = c
         .get("profile", safe(py::at(a, "profile")?)?)?
         .unwrap_or_else(py::dict);
+    let allowed = py::get_default(
+        py::at(&c.need_id("project", project)?, "policy")?,
+        "profiles",
+        &Value::Null,
+    )?
+    .clone();
     let get = |k: &str| py::get_default(&p, k, &Value::Null);
     if !(py::eq(get("rev")?, py::at(a, "revision")?)
         && py::truthy(get("authorized")?)
@@ -613,8 +625,10 @@ pub fn advisor_available(c: &Store, o: &Value) -> Result<bool, Error> {
     if !py::within(py::get_default(&p, "roles", &none)?, &json!("foreman"))? {
         return Ok(false);
     }
-    if py::truthy(get("projects")?) && !py::within(py::at(&p, "projects")?, py::at(o, "project")?)?
-    {
+    if py::truthy(get("projects")?) && !py::within(py::at(&p, "projects")?, project)? {
+        return Ok(false);
+    }
+    if py::truthy(&allowed) && !py::within(&allowed, py::at(a, "profile")?)? {
         return Ok(false);
     }
     let zero = json!(0);
@@ -627,6 +641,71 @@ pub fn advisor_available(c: &Store, o: &Value) -> Result<bool, Error> {
     };
     gt(least, &json!(now()))
 }
+
+/// `examines(t)`: whether this advisory work only reads the project and reports
+/// (guardrail_look or ticket_prepare).
+pub fn examines(t: &Value) -> bool {
+    matches!(t.get("consultation"), Some(Value::Object(_)))
+}
+
+/// `prepares(t)`: whether this advisory work gets one ticket ready (ticket_prepare).
+pub fn prepares(t: &Value) -> bool {
+    matches!(t.get("consultation"), Some(Value::Object(m)) if m.contains_key("prepares"))
+}
+
+/// `looks(t)`.
+pub fn looks(t: &Value) -> bool {
+    examines(t) && !prepares(t)
+}
+
+/// `look_approved(c, t)`: the approval an examination started under must still stand, unchanged.
+pub fn look_approved(c: &Store, t: &Value) -> Result<bool, Error> {
+    let project = py::at(t, "project")?;
+    let w = c.get_id(WATCH, project)?;
+    let s = c.need("system", "instance")?;
+    let given = py::at(t, "consultation")?;
+    let Some(w) = w.filter(py::truthy) else {
+        return Ok(false);
+    };
+    if py::truthy(py::get_default(&w, "stopped", &Value::Null)?)
+        || !py::truthy(py::at(&s, "autonomous")?)
+        || py::truthy(py::at(&s, "paused")?)
+    {
+        return Ok(false);
+    }
+    for (k, v) in given
+        .as_object()
+        .ok_or_else(|| Error::raised("TypeError"))?
+    {
+        if !py::eq(w.get(k.as_str()).unwrap_or(&Value::Null), v) {
+            return Ok(false);
+        }
+    }
+    if !py::eq(py::at(t, "profile")?, py::at(&w, "profile")?)
+        || py::truthy(py::get_default(t, "profiles", &Value::Null)?)
+    {
+        return Ok(false);
+    }
+    let given_budget = py::at(t, "budget")?;
+    let budget = json!({"cash": 0, "seconds": py::at(&w, "seconds")?});
+    Ok(py::eq(given_budget, &budget) && granted(c, project, &w)?)
+}
+
+/// `look_overtaken(c, t)`: somebody began or reported a look after this one was queued.
+pub fn look_overtaken(c: &Store, t: &Value) -> Result<bool, Error> {
+    let latest = c
+        .get_id("guardrail_look", py::at(t, "project")?)?
+        .unwrap_or_else(py::dict);
+    let after = py::get_default(py::at(t, "consultation")?, "after", &Value::Null)?;
+    if py::eq(after, py::get_default(&latest, "rev", &json!(0))?) {
+        return Ok(false);
+    }
+    let look = py::get_default(t, "look", &Value::Null)?;
+    Ok(!py::truthy(look) || !py::eq(look, py::get_default(&latest, "look", &Value::Null)?))
+}
+
+/// `WATCH`: guardrail_look's approval for an agent to examine a project by itself.
+pub const WATCH: &str = "guardrail_watch";
 
 /// `work.queue_consultation(c, a, monitor=..., observation=...)`.
 fn queue_consultation(
