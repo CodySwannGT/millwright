@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import random
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -113,7 +114,58 @@ class Vocabulary(unittest.TestCase):
         for command in ("pip install vulture", "cargo install cargo-machete", "echo unused", "go run ./cmd/server"):
             self.assertFalse(noticed(".github/workflows/ci.yml", workflow.format(command)), command)
         self.assertTrue(noticed("Cargo.toml", '[lints.rust]\ndead_code = "deny"\n'))
+        # A name alone is not the tool. A server program is called periphery too.
+        for command in ("unused=1 make x", "periphery --config server.toml", "periphery", "UNUSED=knip make x", "unused=1"):
+            self.assertFalse(noticed(".github/workflows/ci.yml", workflow.format(command)), command)
+        for command in ("CI=1 npx --yes knip", "make build && A='b c' D=\"e f\" npx knip", "npx -p typescript@5 -p knip knip", "pnpm --filter web run knip"):
+            self.assertTrue(noticed(".github/workflows/ci.yml", workflow.format(command)), command)
+        self.assertTrue(noticed("Cargo.toml", '[lints.rust]\nunused = { level = "deny", priority = -1 }\n'))
+        self.assertFalse(noticed("Cargo.toml", '[lints.rust]\nunused = { level = "allow", priority = -1 }\n'))
+        self.assertFalse(noticed(".oxlintrc.json", '{"rules": {"no-unused-vars": "allow"}}'))
         self.assertFalse(noticed("Cargo.toml", '[lints.rust]\ndead_code = "allow"\n'))
+
+    def test_a_tool_is_found_behind_its_starter_and_a_program_of_the_project_is_none(self):
+        def found(path, text):
+            files = {path: text.encode()}
+            return guardrail_inventory.capture(files, dict(quality_inventory.inventory(files), revision="x", skipped=[]))["tools"]
+
+        def tools(command):
+            return {name for names in found("Makefile", "x:\n\t" + command + "\n").values() for name in names}
+
+        for command in ("go run ./cmd/audit", "go run ./services/coverage", "go run -race ./cmd/audit", "go run ../audit -v", "audit=1 deploy", "state=$(eas build:view 1)", "state=$(show audit)",
+                        "npm -w audit start", "npm --workspace audit start", "uv run --only-group audit python x.py", "uv run --no-group audit python x.py",
+                        "pnpm --dir audit start", "cargo --config audit run", "make -C test $(T)", "go run -tags audit ./cmd/x", "uv pip audit", "python audit.py", "npx playwright install --with-deps", "knip --version"):
+            self.assertEqual(tools(command), {"command"}, command)
+        for command in ("pytest", "uv run --frozen pytest", "uv run python -m pytest", "uv run --with httpx --python=3.12 python3 -I -m pytest -q",
+                        "poetry run pytest", "FOO=1 uv run --group dev pytest", "python -m pytest", "exec uv run pytest",
+                        "X=1;pytest tests", "FOO=bar&&pytest tests", "A='b;c' pytest", "uv run -- pytest", "python3 -I -B -m pytest", "uv run --only-group audit pytest", "uv run --no-dev pytest"):
+            self.assertEqual(tools(command), {"pytest"}, command)
+        for command in ("mint run peripheryapp/periphery@2.18.0 scan", "periphery --quiet scan", "periphery scan", "cd ios && (x; periphery scan)"):
+            self.assertEqual(tools(command), {"periphery"}, command)
+        for command in ("pnpm -w lint", "npm run -w web lint", "pnpm --filter=web run lint", "npm exec -- lint", "cargo +nightly lint"):
+            self.assertEqual(tools(command), {"lint"}, command)
+        self.assertEqual(tools("go run golang.org/x/vuln/cmd/audit@latest ./..."), {"audit"})
+        self.assertEqual(tools("go run -mod=mod github.com/x/deadcode ./..."), {"deadcode"})
+        # In a list of what a project checks, allow does not switch anything off.
+        self.assertIn("dependencies", found("quality.json", '{"dependabot": "allow"}'))
+
+    def test_long_odd_commands_take_no_time(self):
+        for text in ("uv run " + "--a " * 1000 + "!", "A=" * 2000, "A=1 " * 1000 + "!", "npx " + "-p x " * 800 + "!", "go run " + "-" * 4000, "make " * 800,
+                     "pnpm " + "--filter=app " * 300 + '"$(TASK)"', "uv run " + "--with=a " * 400 + "$(X)", "npm " + "-w=a -p=b " * 400 + "!",
+                     "a/" * 2000 + "=", "a" * 4000 + "=", 'A=";' * 1000, "python " + "-I " * 1300 + "!", "exec " * 800, ";" * 4000, "A='" + "x" * 4000):
+            began = time.monotonic()
+            guardrail_inventory._programs(text)
+            self.assertLess(time.monotonic() - began, 1, text[:20])
+
+    def test_many_rules_in_one_manifest_take_no_time(self):
+        rules = [f'rule_{i} = "deny"' for i in range(6000)]
+        for text in ("[lints.rust]\n" + "\n".join(rules) + '\nunused = { level = "allow" }\n', "[lints]\nrust = { " + ", ".join(rules) + " }\n"):
+            files = {"Cargo.toml": text.encode()}
+            report = dict(quality_inventory.inventory(files), revision="x", skipped=[])
+            began = time.monotonic()
+            found = guardrail_inventory.capture(files, report)
+            self.assertLess(time.monotonic() - began, 1.5)
+            self.assertNotIn("unused", found["sources"])
 
     def test_risk_hints_match_the_scanner(self):
         self.assertEqual(set(RISKS), set(guardrail_inventory._HINTS))

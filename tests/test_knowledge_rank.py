@@ -284,9 +284,10 @@ class Sentences(unittest.TestCase):
                  "Session tokens expire after 3600 seconds, refresh tokens after 14 days.", f"{word.title()}s in tickets are forbidden.",
                  "API keys are optional for users but required for partners.", "The secretary of the harbour desk books Quinoa and the design tokens review."]
         c = self.project(**{f"docs__{n}_md": f"# Rules\n\n{text}\n" for n, text in enumerate(rules)},
+                         docs__again_md="# Harbour\n\n" + "\n\n".join(f"The harbour opens at {n}." for n in range(5, 10)) + "\n",
                          docs__desk_md=f"# Desk\n\nThe {word} for the harbour desk is with Quokka in the office.\n\nQuokka zebu gnu {word} okapi.\n")
         kept = [row for row in json.loads(c.read(c.need("index", "p")["blob"])) if row["kind"] == "prose"]
-        self.assertEqual([row["text"] for row in kept if row["path"] != "docs/desk.md"], rules)
+        self.assertEqual([row["text"] for row in kept if row["path"] not in ("docs/desk.md", "docs/again.md")], rules)
         self.assertEqual([(row["line"], row["text"]) for row in kept if row["path"] == "docs/desk.md"],
                          [(3, f"The {word} for the harbour desk is with [\u2026] in the office."), (5, word)])
         self.assertIn("can change the meaning", kept[-1]["withheld"])
@@ -324,17 +325,58 @@ class Sentences(unittest.TestCase):
         for text in (f"The {word} is behind window.", f"Use the window {word}.", f"The {word} for window."):
             self.assertEqual(usual.hide(text), text)
         # Not where the project often speaks of it elsewhere. Well-known passwords are lost all the same.
-        often = credential_text.Ordinary(["The window opens on Monday."] * 5)
+        often = credential_text.Ordinary(f"The window opens on {day}." for day in ("Monday", "Tuesday", "Friday", "Saturday", "Sunday"))
         self.assertEqual(often.hide("The token window is an hour."), "The token window is an hour.")
         self.assertEqual(often.hide(f"Use {word} monday."), f"Use {word} {gap}")
         # But never right where the value stands, not even a word of the project.
-        often = credential_text.Ordinary(["The swordfish hangs near the window."] * 6)
+        often = credential_text.Ordinary(f"The swordfish hangs near the {thing}." for thing in ("window", "door", "desk", "shelf", "table", "stairs"))
         for value in ("swordfish", "window"):
             self.assertEqual(often.hide(f"Our shared {word} for the desk is {value}."), f"Our shared {word} for the desk is {gap}")
             self.assertEqual(often.hide(f"This is the {word} for the desk: {value}."), f"This is the {word} for the desk: {gap}")
         self.assertEqual(often.hide(f"Use swordfish as the {word}."), f"Use swordfish as the {word}.")  # The guide says so.
         # A heading says what a paragraph is about, unless it names the credential itself.
         self.assertEqual([usual.hide(text, title=True) for text in ("Desk", "Swordfish", f"The {word} window")], ["Desk", None, f"The {word} {gap}"])
+
+    def test_a_word_of_the_project_is_shown_only_when_it_is_used_in_five_places(self):
+        import credential_text
+
+        word, gap = "pass" + "word", "[\u2026]"
+        said = (f"Use swordfish as the {word}.", f"The staging {word} was changed to swordfish last week.", f"The staging {word} swordfish is for now.",
+                f"Log in as admin with swordfish. This {word} is the same everywhere.", f"The {word} of the swordfish service must be long.")
+        for times in range(7):
+            # Often in one place is not often: one paragraph can say a word many times.
+            usual = credential_text.Ordinary(f"The swordfish service sends swordfish, swordfish and swordfish to swordfish {n}." for n in range(times))
+            for text in said:
+                self.assertEqual(usual.hide(text), text if times >= 5 else text.replace("swordfish.", gap).replace("swordfish", gap), (times, text))
+            for text, shown in ((f"The {word} is swordfish.", f"The {word} is {gap}"), (f"{word.title()}: swordfish", None)):
+                self.assertEqual(usual.hide(text), shown, times)
+            everyday = credential_text.Ordinary(f"The window opens at {n}." for n in range(times))
+            self.assertEqual(everyday.hide("The token window is an hour."), f"The token {'window' if times >= 5 else gap} is an hour.", times)
+        for places, root in ((1, self.root / "1"), (4, self.root / "4"), (5, self.root / "5")):
+            self.root = root
+            # Headings, paragraphs, list items and files of code count, each once. What stands near a credential does not.
+            files = dict(docs__millwright__one_md="# Shop\n\nThe swordfish service sends the receipts.\n", docs__two_md="# The swordfish desk\n\n- Ask the swordfish service.\n",
+                         app__send_py="def swordfish():\n    return 1\n", app__more_py="swordfish = 2\n")
+            texts = list(files.items())[:3 if places == 4 else places]
+            self.assertEqual({1: 1, 4: 4, 5: 5}[places], sum(2 if name == "docs__two_md" else 1 for name, _ in texts))
+            c = self.project(**dict(texts), docs__staging_md=f"# Staging\n\nThe staging {word} was changed to swordfish last week.\n\nThe old {word} for swordfish is gone.\n")
+            kept = [row for row in json.loads(c.read(c.need("index", "p")["blob"])) if row["path"] == "docs/staging.md" and "changed" in row["text"]]
+            self.assertEqual([(row["text"], "withheld" in row) for row in kept], [(f"The staging {word} was changed to {'swordfish' if places == 5 else gap} last week.", places != 5)])
+
+    def test_the_same_text_again_is_no_other_place(self):
+        word, gap = "pass" + "word", "[\u2026]"
+        base, long = self.root, "## The swordfish service sends " + "the receipts of every day to all of the people " * 6
+        for n, (shown, files) in enumerate((
+            (False, dict(docs__one_md="# Shop\n\n" + "- Ask the swordfish service.\n" * 9 + "\n## Swordfish\n\nIt opens.\n" * 5)),
+            (False, {f"docs__page{i}_md": "# Help\n\nLog in as admin with swordfish.\n" for i in range(6)}),
+            (False, dict(docs__one_md=long + "\n\nThe swordfish desk.\n\nAsk swordfish.\n\nNo swordfish today.\n")),
+            (True, dict(docs__one_md=long + "\n\nThe swordfish desk.\n\nAsk swordfish.\n\nNo swordfish today.\n\nMore swordfish.\n")),
+        )):
+            with self.subTest(n):
+                self.root = base / f"same{n}"
+                c = self.project(**files, docs__staging_md=f"# Staging\n\nThe staging {word} was changed to swordfish last week.\n")
+                kept = [row["text"] for row in json.loads(c.read(c.need("index", "p")["blob"])) if row["path"] == "docs/staging.md" and "changed" in row["text"]]
+                self.assertEqual(kept, [f"The staging {word} was changed to {'swordfish' if shown else gap} last week."])
 
     def test_no_way_to_say_a_password_shows_it(self):
         import credential_text
@@ -378,7 +420,7 @@ class Sentences(unittest.TestCase):
     def test_right_after_its_name_even_a_usual_word_may_be_the_value(self):
         import credential_text
         word = "pass" + "word"
-        usual = credential_text.Ordinary(["summer party at the office"] + ["it is required"] * 5)
+        usual = credential_text.Ordinary(f"{who} summer party at the office is required" for who in ("our", "a", "the", "one", "their"))
         for text, shown in (
                 (f"The {word} for the office is summer.", f"The {word} for the office is [\u2026]"), (f"In summer every {word} is required.",) * 2,
                 (f"The {word} for the desk is admin.", f"The {word} for the desk is [\u2026]"), (f"The desk must set an API key: summer", "The [\u2026] must set an API key: [\u2026]"),

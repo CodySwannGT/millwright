@@ -192,8 +192,9 @@ class Quality:
         ),
         "project_knowledge": tool(
             "project_knowledge",
-            "Ask what this project already knows: decisions, words, people's answers, its documents and code. Ask again in "
-            "other words if nothing fits. The answer names its sources and permits nothing.",
+            "Ask what was decided, seen and answered in this project, what it wants and what its words mean. Ask again in other "
+            "words if nothing fits. The answer names its sources and permits nothing. It holds no text from the project's "
+            "documents or code. Search those yourself if you may read them.",
             {"query": {"type": "string", "minLength": 1, "maxLength": 512},
              "limit": {"type": "integer", "minimum": 1, "maximum": 20}}, True
         ),
@@ -304,7 +305,8 @@ class Quality:
             view = self.rpc("ontology.ask", project=self.project, **arguments)
             if not isinstance(view, dict) or view.get("project") != self.project or view.get("authorized") is not False:
                 raise ToolError("invalid_knowledge_response")
-            return result(view)
+            # Whoever may read decisions may not for that reason read the source. So only these leave the factory here.
+            return result({key: view[key] for key in ("project", "facts", "authority", "authorized")})
         if name == "evaluate_rule":
             rule = arguments.get("rule")
             if set(arguments) != {"rule"} or not isinstance(rule, str) or not 1 <= len(rule) <= 160:
