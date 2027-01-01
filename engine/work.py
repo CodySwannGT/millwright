@@ -209,14 +209,15 @@ def room(c, started):
             and host.get("host.available_bytes", float("inf")) >= coming * SESSION + SPARE)
 
 
-def check_waits(c, project, at=None):
+def check_waits(c, project, at=None, admitted=False):
     """Whether a check of this project has to wait. One check always runs. A check of another project may run beside it,
-    up to the slots and while the machine has room. Those of one project build on each other and go one at a time."""
+    up to the slots and while the machine has room. Those of one project build on each other and go one at a time.
+    `admitted` is for a ticket whose turn it was a moment ago: free processors may look different by now."""
     at = now() if at is None else at
     running = [x for x in c.all("proof") if x["state"] == "running" and at - x["updated"] < 600]
     return bool(running) and (any(x.get("project") in (None, project) for x in running)
                               or len(running) >= c.need("system", "instance")["slots"]
-                              or not room(c, [x.get("start", x["updated"]) for x in running]))
+                              or not admitted and not room(c, [x.get("start", x["updated"]) for x in running]))
 
 
 class _QueueReads:
@@ -975,7 +976,10 @@ def waited(c, id, at=None):
 
 def turn(c, t, slot, states, checks=False):
     """Wait for this ticket's turn instead of giving up finished work."""
-    if not slot.get("automatic") or not _ahead(c, t, slot, states, checks):
+    if not slot.get("automatic"):
+        return
+    c.admitted = t["candidate"] if checks else None  # Holds for the check that follows in the same transaction.
+    if not _ahead(c, t, slot, states, checks):
         return
     c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=now()))
     try:

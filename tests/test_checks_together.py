@@ -47,6 +47,41 @@ assert reply["ok"], reply
 print(reply["result"]["state"])
 """
 
+# Asks for a check at the same moment as another process. Every time the database is let go, the other one gets a chance:
+# a decision and its record that are not one transaction then let both through.
+RACE = """
+import json, sys, time
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import agents, controller, core, delivery_scope, work
+candidate, other, seen = sys.argv[2], sys.argv[3], Path(sys.argv[4])
+decide, real, release = work.check_waits, delivery_scope.execute, core.Context.unlock
+def until(name):
+    end = time.monotonic() + 30
+    while not (seen / name).exists():
+        assert time.monotonic() < end, name
+        time.sleep(.005)
+def slowly(*args, **more):
+    waits = decide(*args, **more)
+    time.sleep(.3)
+    return waits
+def unlock(c):
+    release(c)
+    time.sleep(.3)
+def execute(*args):
+    until(other + ".answered")  # The check goes on until the other process has its answer.
+    return real(*args)
+with patch.object(agents, "qualified"), patch("metric_events.host_sample", return_value={}), \\
+     patch.object(core.Context, "unlock", unlock), \\
+     patch.object(work, "check_waits", side_effect=slowly), patch.object(delivery_scope, "execute", side_effect=execute):
+    (seen / (candidate + ".ready")).touch()
+    until(other + ".ready")
+    reply = controller.invoke(dict(schema=1, op="check.run", args=dict(candidate=candidate)))
+(seen / (candidate + ".answered")).touch()
+print(reply["reason"] if not reply["ok"] else reply["result"]["state"])
+"""
+
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -84,9 +119,9 @@ class Base(unittest.TestCase):
 
 
 class Together(Base):
-    def refused(self, candidate):
+    def refused(self, candidate, **more):
         with self.assertRaises(Error) as raised:
-            self.c.call("check.run", dict(candidate=candidate))
+            self.c.call("check.run", dict(candidate=candidate, **more))
         return raised.exception.code
 
     def test_two_projects_check_at_the_same_time(self):
@@ -112,6 +147,57 @@ class Together(Base):
         self.c.lock()
         self.assertEqual([lane.returncode for lane in lanes], [0] * len(lanes), out)
         return [o.strip() for o, _ in out]
+
+    def test_two_processes_cannot_both_take_the_last_place(self):
+        mine = [self.ticket("one"), self.ticket("two")]
+        for n, (slots, others) in enumerate(((1, 0), (2, 1), (1, 0), (2, 1))):
+            self.slots(slots)
+            self.c.db.execute("delete from records where kind='proof'")
+            if others:
+                self.checking("three")
+            self.c.commit()
+            self.c.unlock()
+            seen = self.root / f"race{n}"
+            seen.mkdir()
+            lanes = [subprocess.Popen([sys.executable, "-B", "-c", RACE, str(ROOT / "engine"), a, b, str(seen)],
+                                      env=dict(os.environ, MW_HOME=str(self.c.home)), text=True,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) for a, b in (mine, mine[::-1])]
+            out = [lane.communicate(timeout=90) for lane in lanes]
+            self.c.lock()
+            self.assertEqual(sorted(o.strip() for o, _ in out), ["ci_capacity", "passed"], (slots, others, n, out))
+
+    def test_a_ticket_that_had_its_turn_is_not_sent_away_by_a_second_look(self):
+        """Free processors change from one moment to the next. The turn and the start of the check are one decision."""
+        self.ticket("two")
+        t = self.c.need("ticket", "two-1")
+        work.finish(self.c, self.c.need("attempt", t["attempt"]), "ready", "handed_over")
+        self.checking("one")
+        looks = []
+
+        def room(*_):
+            looks.append(len(looks))
+            return len(looks) == 1
+        with mock.object(work, "room", side_effect=room):
+            self.assertEqual(self.c.call("run", dict(ticket="two-1"))["state"], "completed")
+        self.assertEqual(looks, [0])
+
+    def test_a_turn_holds_for_one_check_of_that_ticket(self):
+        mine = self.ticket("two")
+        t = self.c.need("ticket", "two-1")
+        slot = dict(self.c.need("attempt", t["attempt"]), automatic=True)
+        self.checking("one")
+        check = lambda: self.c.call("check.run", dict(candidate=mine, fresh=True))
+        work.turn(self.c, t, slot, (), checks=True)
+        with mock.object(work, "room", return_value=False):
+            self.assertTrue(check()["passed"])
+            self.assertEqual(self.refused(mine, fresh=True), "ci_capacity")  # The next one is decided anew.
+        self.c.admitted = "another candidate"
+        with mock.object(work, "room", return_value=False):
+            self.assertEqual(self.refused(mine, fresh=True), "ci_capacity")
+        # Having had its turn lets nobody past a check of its own project.
+        work.turn(self.c, t, slot, (), checks=True)
+        self.checking("two", id="later")
+        self.assertEqual(self.refused(mine, fresh=True), "ci_capacity")
 
     def test_two_tickets_of_one_project_still_go_one_after_the_other(self):
         for n in (1, 2):
