@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from helper import ROOT
-from test_control import repo
+from test_control import git, repo
 from test_runtime import IMAGE
 
 sys.path.insert(0, str(ROOT / "engine"))
@@ -102,6 +102,23 @@ class Known(unittest.TestCase):
             seen = self.c.call("ontology.ask", dict(project="shop", query=query))["facts"]
             self.assertIn("[\u2026]", seen[0]["text"])
             self.assertNotIn("swordfish", json.dumps(seen))
+
+    def test_a_word_of_the_project_counts_once_for_each_place(self):
+        """A lesson is stored twice, and the name of a function once more. Neither makes a word more usual."""
+        word = "pass" + "word"
+        repo(self.root / "more", {"door.py": "def crew7lodge():\n    return 1\n"})
+        page = self.root / "more/docs/millwright/door.md"
+        page.parent.mkdir(parents=True)
+        page.write_text("# Door\n\nThe crew7lodge opens at nine.\n")
+        git(self.root / "more", "add", "."), git(self.root / "more", "commit", "-qm", "Say when it opens")
+        self.c.call("project.adopt", dict(id="desk", repos=dict(app=str(self.root / "more")), policy={}))
+        self.term(project="desk", meaning="Where the crew7lodge keeps the keys of guests")
+        self.assertEqual(known.ordinary(self.c, "desk").used["crew7lodge"], 2)
+        said = f"Ask the crew7lodge for the {word}"
+        self.assertEqual(known.ordinary(self.c, "desk").hide(said, only_value=True), said.replace("crew7lodge", "[\u2026]"))
+        for n in range(3):  # With these it is used in five places.
+            self.term(project="desk", id=f"word{n}", meaning="A crew7lodge is a house for the crew")
+        self.assertEqual(known.ordinary(self.c, "desk").hide(said, only_value=True), said)
 
     def test_one_large_record_does_not_push_out_the_others(self):
         self.term()
