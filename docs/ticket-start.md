@@ -32,9 +32,20 @@ Nobody has to name an agent. A ticket that names none goes to one of the [enroll
 
 - An agent counts when it is enrolled, authorized, not expired, may do `implementation`, and is not limited to other projects. If the project's policy lists `profiles`, only those count.
 - An agent that costs money for each run counts only when the ticket's own budget covers it.
-- If one has used up its quota, the next one takes over.
+- If one has used up its quota, the next one takes over. If all have, the tickets [wait and go on by themselves](#when-an-agent-reaches-its-limit).
 - If there is none, the ticket waits with `no_agent`. It goes on by itself as soon as there is one. A [worker on another machine](control.md) that the project's policy lists under `workers` can take it in the meantime. If the project has an agent, such a worker is refused this ticket.
 - A `profile` or `profiles` on the ticket decides instead. So does a change that the ticket brings along in `edits`. A ticket that the owner approved on its own is given to nobody by this rule.
+
+## When an agent reaches its limit
+
+A subscription limit, such as the one for five hours or for a week, resets by itself. Nobody has to do anything about it.
+
+- The agent rests for 10 minutes. After that, one ticket tries it. If the limit still holds, the next rest is twice as long, at most an hour. When the agent works again, the others follow.
+- Meanwhile a ticket goes to another agent that may do it. If there is none, it waits with `agent_limit`. Its draft is kept, and the start does not count as an attempt. `explain` shows in `waits_until` when the agent is tried again. `status` lists the agents that rest under `agents_at_limit`.
+- Work that already runs with this agent goes on.
+- When you change the agent, for example with another sign-in, it is tried at once.
+- After 8 days the reason is `agent_stuck`. No limit lasts that long, so somebody should look at the agent. It is still tried every hour.
+- Two cases still wait for a person with the state `suspended`: the draft could not be saved, or it was advice that somebody asked for.
 
 ## Limits
 
@@ -43,7 +54,7 @@ Nobody has to name an agent. A ticket that names none goes to one of the [enroll
 | `ticket_seconds` | 3600 | The most work one ticket may ask for |
 | `ticket_cash` | 0 | The most money one ticket may ask for |
 | `day_tickets` | 20 | Tickets started in any 24 hours |
-| `day_seconds` | 28800 | Work in any 24 hours, with the time reserved for running work. Work that began earlier counts with the part that falls into them |
+| `day_seconds` | 28800 | Work in any 24 hours, with the time reserved for running work. Work that began earlier counts with the part that falls into them. Time in which a ticket [waits for others](execution.md#several-tickets-at-once) is no work and does not count |
 | `day_cash` | 0 | Money in any 24 hours, counted in full while any part of the work falls into them |
 | `chain` | 3 | How many tickets may come out of one another |
 
@@ -96,7 +107,7 @@ For each ticket that may start and only lacks details, one at a time for a proje
 - **A person can correct it at any time** with `ticket.revise`, and nobody has to. A corrected field belongs to that person from then on, and no agent changes it without asking. Who corrects `verification` also keeps the results it names in `acceptance`. If the work already runs, use `ticket.hold` first.
 - **What only a person can decide becomes a question**, at most three for each ticket, each with a recommended answer. It reaches the project's chat like every other question. After the answer the agent looks again and finishes the ticket.
 - **A changed text is read again.** Only what an agent wrote is replaced. If what a person wrote does not fit the new text any more, the factory shows what would stand there instead and asks. A plain yes puts in exactly that, once, unless somebody wrote on the ticket or approved it in the meantime. After any other answer the person's words stay, and the agent reads the answer. The question does not repeat the old words.
-- **The time counts toward the project's day.** After three tries on the same text, or a report that does not hold up, the ticket waits for a person. That also holds when three answers settled nothing. `start.show` lists those under `filling`.
+- **The time counts toward the project's day.** After three tries on the same text, or a report that does not hold up, the ticket waits for a person. That also holds when three answers settled nothing. `start.show` lists those under `filling`. When the agent reaches its [subscription limit](#when-an-agent-reaches-its-limit), the ticket waits for it, and that costs no try.
 
 The text of the ticket and its comments is not stored. A ticket whose text seems to hold a credential is not given to an agent. A comment or an answer that seems to hold one is left out.
 

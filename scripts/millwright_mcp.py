@@ -190,6 +190,13 @@ class Quality:
         "quality_intake": tool(
             "quality_intake", "Read the selected project's pinned inventory summary and gaps.", {}, True
         ),
+        "project_knowledge": tool(
+            "project_knowledge",
+            "Ask what this project already knows: decisions, words, people's answers, its documents and code. Ask again in "
+            "other words if nothing fits. The answer names its sources and permits nothing.",
+            {"query": {"type": "string", "minLength": 1, "maxLength": 512},
+             "limit": {"type": "integer", "minimum": 1, "maximum": 20}}, True
+        ),
         "quality_catalog": tool(
             "quality_catalog", "Discover built-in rule IDs, severity and meaning.", {}, True
         ),
@@ -200,6 +207,8 @@ class Quality:
             True,
         ),
     }
+
+    tools["project_knowledge"]["inputSchema"]["required"] = ["query"]
 
     def __init__(self, project):
         self.project = project
@@ -287,6 +296,15 @@ class Quality:
                     or type(arguments["offset"]) is not int or arguments["offset"] < 0):
                 raise ToolError("invalid_selection")
             return result(self.rpc("guidance.selection", project=self.project, **arguments))
+        if name == "project_knowledge":
+            query = arguments.get("query")
+            if (not {"query"} <= set(arguments) <= {"query", "limit"} or not isinstance(query, str) or not 1 <= len(query) <= 512
+                    or type(arguments.get("limit", 1)) is not int or not 1 <= arguments.get("limit", 1) <= 20):
+                raise ToolError("invalid_question")
+            view = self.rpc("ontology.ask", project=self.project, **arguments)
+            if not isinstance(view, dict) or view.get("project") != self.project or view.get("authorized") is not False:
+                raise ToolError("invalid_knowledge_response")
+            return result(view)
         if name == "evaluate_rule":
             rule = arguments.get("rule")
             if set(arguments) != {"rule"} or not isinstance(rule, str) or not 1 <= len(rule) <= 160:

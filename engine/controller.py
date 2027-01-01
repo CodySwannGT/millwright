@@ -155,6 +155,7 @@ def invoke(q, *, timer=False):
                     "lanes.status",
                     "lanes.readiness",
                     "quality.guardrails",
+                    "ontology.ask",
                     "intake.status",
                     "objective.result",
                     "capability.inventory",
@@ -168,6 +169,7 @@ def invoke(q, *, timer=False):
                     "evidence",
                     "audit.verify",
                     "tick",
+                    "dispatch",
                     "logs",
                     "workspace.list",
                 )
@@ -181,7 +183,7 @@ def invoke(q, *, timer=False):
     except Error as e:
         c.db.rollback()
         return dict(
-            r, ok=False, reason=e.code, message=str(e), next="Review status, inputs and governing revisions."
+            r, ok=False, reason=e.code, message=str(e), next=e.next or "Review status, inputs and governing revisions."
         )
     finally:
         c.close()

@@ -88,6 +88,82 @@ class Observations(unittest.TestCase):
             with self.assertRaisesRegex(ci.Invalid, "invalid_or_unexpected_run"):
                 ci.sample(args(), o, {}, pages)
 
+    def test_a_run_cancelled_before_any_job_counts_as_excluded(self):
+        # GitHub cancels a queued run when a newer push supersedes it, before any job exists.
+        o = dict(rev=1, standing=dict(seconds=604800), source=SOURCE)
+        pages = Pages()
+        pages.runs.insert(1, run(6, conclusion="cancelled"))
+        pages.jobs[6] = []
+        report = ci.sample(args(limit=3), o, {}, pages)[0]
+        self.assertEqual(report["excluded"]["cancelled_before_jobs"], 1)
+        self.assertEqual(report["jobs"], 5)
+        plain = ci.sample(args(), o, {}, Pages())[0]
+        self.assertNotIn("cancelled_before_jobs", plain["excluded"])
+        self.assertEqual(report["duration_seconds"], plain["duration_seconds"])
+        # A jobless attempt is never cached, so the next observation reads it again.
+        updated = ci.sample(args(limit=3), o, {}, pages)[2]
+        self.assertEqual(len(updated["attempts"]), 2)
+        pages = Pages()
+        pages.runs.insert(1, run(6, conclusion="cancelled"))
+        pages.jobs[6] = []
+        ci.sample(args(limit=3), o, updated, pages)
+        self.assertEqual(sum("/runs/6/" in path for path in pages.calls), 1)
+        # A sample with no timed job at all proves nothing.
+        pages = Pages()
+        pages.runs = [run(6, conclusion="cancelled")]
+        pages.jobs[6] = []
+        with self.assertRaisesRegex(ci.Invalid, "no_timed_jobs"):
+            ci.sample(args(limit=1), o, {}, pages)
+        # A positive total with no rows is a partial page, not a jobless run.
+        pages = Pages()
+        pages.runs.insert(1, run(6, conclusion="cancelled"))
+        pages.jobs[6] = []
+        pages.truncated = 1
+        with self.assertRaisesRegex(ci.Invalid, "incomplete_job_page"):
+            ci.sample(args(limit=3), o, {}, pages)
+        # Every other conclusion still needs its jobs.
+        for conclusion in ("success", "failure", "timed_out", "skipped", "neutral"):
+            pages = Pages()
+            pages.runs.insert(1, run(6, conclusion=conclusion))
+            pages.jobs[6] = []
+            with self.subTest(conclusion=conclusion), self.assertRaisesRegex(ci.Invalid, "run_without_jobs"):
+                ci.sample(args(limit=3), o, {}, pages)
+
+    def test_only_a_native_array_page_is_read_as_rows(self):
+        import ci_baseline
+        read = ci_baseline.read
+        self.assertEqual(read({"total_count": 0, "kind": "array", "rows": []}, 100), ([], 0))
+        self.assertEqual(read({"total_count": 2, "kind": "array", "rows": [{"id": 1}]}, 100), ([{"id": 1}], 1))
+        # What the projection gives for an object, null, a missing list, a missing or textual count, or a bare list.
+        for result in ({"total_count": 0, "kind": "object", "rows": None}, {"total_count": 0, "kind": "object", "rows": []}, {"total_count": 0, "kind": "null", "rows": None},
+                       {"total_count": None, "kind": "array", "rows": []}, {"total_count": "0", "kind": "array", "rows": []},
+                       {"total_count": 0, "kind": "array", "rows": [1]}, {"total_count": 0, "kind": "array", "rows": [{}]},
+                       {"total_count": 3, "kind": "array", "rows": [{}] * 4}, {"total_count": 4, "kind": "array", "rows": [{"id": 1}] * 4},
+                       {"total_count": True, "kind": "array", "rows": []}, {"total_count": 1.0, "kind": "array", "rows": []}):
+            with self.subTest(result=result), self.assertRaises(ci_baseline.Unavailable):
+                read(result, 3 if len(result["rows"] or []) == 4 else 100)
+        # The projection keeps the page's own type beside the rows, and only an array yields rows.
+        projection = ci_baseline.project("jobs", "id,conclusion")
+        self.assertEqual(projection, '{total_count, kind: (.jobs|type), '
+                                     'rows: (if (.jobs|type) == "array" then [.jobs[] | {id,conclusion}] else null end)}')
+        # page() sends exactly that filter to gh and reads its reply through read(), on every host and without jq.
+        calls = []
+
+        def replying(reply):
+            def run(argv, **kwargs):
+                calls.append(argv)
+                return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(reply).encode(), stderr=b"")
+            return run
+        with patch.object(ci_baseline.subprocess, "run", replying({"total_count": 1, "kind": "array", "rows": [{"id": 7, "conclusion": "success"}]})):
+            self.assertEqual(ci_baseline.page("repos/o/r/actions/runs/5/jobs?filter=all", "jobs", 100, fields="id,conclusion"),
+                             ([{"id": 7, "conclusion": "success"}], 0))
+        self.assertEqual(calls[-1], ["gh", "api", "--hostname", "github.com", "--method", "GET",
+                                     "repos/o/r/actions/runs/5/jobs?filter=all&per_page=100", "--jq", projection])
+        for reply in ({"total_count": 0, "kind": "object", "rows": None}, {"total_count": 0, "kind": "null", "rows": None}):
+            with self.subTest(reply=reply), patch.object(ci_baseline.subprocess, "run", replying(reply)), \
+                    self.assertRaises(ci_baseline.Unavailable):
+                ci_baseline.page("repos/o/r/actions/runs/5/jobs?filter=all", "jobs", 100, fields="id,conclusion")
+
     def test_retry_ignores_prior_execution_with_new_job_id(self):
         pages = Pages()
         pages.runs = [run(5, run_attempt=2)]
