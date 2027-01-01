@@ -1557,10 +1557,7 @@ fn receipt(
     if terminal {
         let at = rv(&r, "at")?;
         let waited = r.get("waited").cloned().unwrap_or(json!(0));
-        let elapsed = max2(
-            &json!(0),
-            &py::sub(&py::sub(&json!(now()), &at)?, &waited)?,
-        )?;
+        let elapsed = max2(&json!(0), &py::sub(&py::sub(&json!(now()), &at)?, &waited)?)?;
         r.insert("elapsed".into(), elapsed.clone());
         // Preserve policy debits in whole seconds. Keep measured subsecond slot
         // occupancy when the monotonic and ledger clocks still agree.

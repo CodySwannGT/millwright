@@ -428,7 +428,10 @@ pub fn check_attempt_limit(limit: &Value, used: &Value) -> Result<(), Error> {
 /// `counted(t)`: the tries that count. A stop by the owner's setting or a status in the tracker is
 /// nobody's failure.
 pub fn counted(t: &Value) -> Result<Value, Error> {
-    py::sub(&get_or(t, "tries", json!(0))?, &get_or(t, "spared", json!(0))?)
+    py::sub(
+        &get_or(t, "tries", json!(0))?,
+        &get_or(t, "spared", json!(0))?,
+    )
 }
 
 /// `spare(c, t, id)`: leave an attempt out of the count. Once, however many reasons there are.
@@ -437,7 +440,13 @@ pub fn spare(c: &Store, t: &Value, id: &Value) -> Result<Value, Error> {
     if truthy(&get(&x, "spared")?) {
         return get_or(t, "spared", json!(0));
     }
-    put(c, "attempt", id, &py::merge(&x, json!({"spared": true})), None)?;
+    put(
+        c,
+        "attempt",
+        id,
+        &py::merge(&x, json!({"spared": true})),
+        None,
+    )?;
     py::add(&get_or(t, "spared", json!(0))?, &json!(1))
 }
 
@@ -1749,7 +1758,10 @@ pub fn finish(
     let when = json!(now());
     let x = waited(c, at(&x, "id")?, Some(&when))?;
     let usage = get_or(&x, "usage", json!({}))?;
-    let seconds = max_of(&json!(0), &worked(&py::merge(&x, json!({"ended": when})), &json!(0))?)?;
+    let seconds = max_of(
+        &json!(0),
+        &worked(&py::merge(&x, json!({"ended": when})), &json!(0))?,
+    )?;
     let usage = py::merge(&usage, json!({"seconds": seconds, "outcome": state}));
     let xid = id_of(at(&x, "id")?)?;
     let route = economy::settle(c, &t, &xid, &usage)?;
@@ -2298,11 +2310,19 @@ const MOVED: &[&str] = &["stale_base", "nonlinear_release"];
 /// `working(x)`: whether a process works on this attempt by itself. One that waits for a person
 /// has none.
 fn working(x: &Value) -> Result<bool, Error> {
-    Ok(eq(at(x, "state")?, &s("active")) && truthy(&get(x, "automatic")?) && alive(at(x, "driver")?)?)
+    Ok(eq(at(x, "state")?, &s("active"))
+        && truthy(&get(x, "automatic")?)
+        && alive(at(x, "driver")?)?)
 }
 
 /// `_ahead(c, t, slot, states, checks)`: whether another ticket has to finish something first.
-fn ahead(c: &mut Store, t: &Value, slot: &Value, states: &[&str], checks: bool) -> Result<bool, Error> {
+fn ahead(
+    c: &mut Store,
+    t: &Value,
+    slot: &Value,
+    states: &[&str],
+    checks: bool,
+) -> Result<bool, Error> {
     if checks {
         let proof = record_or(c, "proof", at(t, "candidate")?, json!({}))?;
         if eq(&get(&proof, "state")?, &s("running")) {
@@ -2317,7 +2337,8 @@ fn ahead(c: &mut Store, t: &Value, slot: &Value, states: &[&str], checks: bool) 
     for x in c.all("attempt")? {
         if !eq(at(&x, "id")?, at(slot, "id")?) && working(&x)? {
             let other = need(c, "ticket", at(&x, "ticket")?)?;
-            if eq(at(&other, "project")?, at(t, "project")?) && one_of(at(&other, "state")?, states) {
+            if eq(at(&other, "project")?, at(t, "project")?) && one_of(at(&other, "state")?, states)
+            {
                 return Ok(true);
             }
         }
@@ -2353,13 +2374,20 @@ fn pair(w: &Value) -> Result<(Value, Value), Error> {
 pub fn worked(x: &Value, since: &Value) -> Result<Value, Error> {
     let when = json!(now()); // Once, so that the parts of one count agree.
     let ended = get(x, "ended")?;
-    let end = if truthy(&ended) { ended } else { ends(x, &when)? };
+    let end = if truthy(&ended) {
+        ended
+    } else {
+        ends(x, &when)?
+    };
     let mut waits = py::iterate(&get_or(x, "waits", json!([]))?)?;
     let waiting = get(x, "waiting")?;
     if truthy(&waiting) {
         waits.push(json!([waiting, when]));
     }
-    let span = max_of(&json!(0), &py::sub(&end, &max_of(at(x, "started")?, since)?)?)?;
+    let span = max_of(
+        &json!(0),
+        &py::sub(&end, &max_of(at(x, "started")?, since)?)?,
+    )?;
     let mut waited = json!(0);
     for w in &waits {
         let (a, b) = pair(w)?;
@@ -2384,9 +2412,18 @@ pub fn waited(c: &Store, id: &Value, when: Option<&Value>) -> Result<Value, Erro
         let (a, b) = pair(w)?;
         total = py::add(&total, &py::sub(&b, &a)?)?;
     }
-    put(c, "reservation", id, &py::merge(&r, json!({"waited": total})), None)?;
+    put(
+        c,
+        "reservation",
+        id,
+        &py::merge(&r, json!({"waited": total})),
+        None,
+    )?;
     let expires = ends(&x, &when)?;
-    let reserved_until = py::sub(&py::add(at(&x, "reserved_until")?, &when)?, at(&x, "waiting")?)?;
+    let reserved_until = py::sub(
+        &py::add(at(&x, "reserved_until")?, &when)?,
+        at(&x, "waiting")?,
+    )?;
     let fields = json!({"expires": expires, "reserved_until": reserved_until, "waiting": null,
                         "waits": waits});
     put(c, "attempt", id, &py::merge(&x, fields), None)
@@ -2394,19 +2431,37 @@ pub fn waited(c: &Store, id: &Value, when: Option<&Value>) -> Result<Value, Erro
 
 /// `turn(c, t, slot, states, checks=False)`: wait for this ticket's turn instead of giving up
 /// finished work.
-fn turn(c: &mut Store, t: &Value, slot: &Value, states: &[&str], checks: bool) -> Result<(), Error> {
+fn turn(
+    c: &mut Store,
+    t: &Value,
+    slot: &Value,
+    states: &[&str],
+    checks: bool,
+) -> Result<(), Error> {
     if !truthy(&get(slot, "automatic")?) || !ahead(c, t, slot, states, checks)? {
         return Ok(());
     }
     let sid = at(slot, "id")?;
     let x = need(c, "attempt", sid)?;
-    put(c, "attempt", sid, &py::merge(&x, json!({"waiting": now()})), None)?;
+    put(
+        c,
+        "attempt",
+        sid,
+        &py::merge(&x, json!({"waiting": now()})),
+        None,
+    )?;
     let waiting = turn_wait(c, t, slot, states, checks);
     waited(c, sid, None)?;
     waiting
 }
 
-fn turn_wait(c: &mut Store, t: &Value, slot: &Value, states: &[&str], checks: bool) -> Result<(), Error> {
+fn turn_wait(
+    c: &mut Store,
+    t: &Value,
+    slot: &Value,
+    states: &[&str],
+    checks: bool,
+) -> Result<(), Error> {
     while ahead(c, t, slot, states, checks)? {
         c.unlock()?;
         std::thread::sleep(std::time::Duration::from_secs(TURN));
@@ -2517,7 +2572,12 @@ fn afterwards(c: &mut Store, t: &Value) -> Result<(), Error> {
             Err(e) if py::is_error(&e) => {
                 c.rollback();
                 c.lock()?;
-                event(c, "maintenance.deferred", at(t, "id")?, &json!({"reason": e.code}))?;
+                event(
+                    c,
+                    "maintenance.deferred",
+                    at(t, "id")?,
+                    &json!({"reason": e.code}),
+                )?;
             }
             Err(e) => return Err(e),
         }
@@ -2609,7 +2669,13 @@ fn set_aside(
             }
         }
         let spared = spare(c, t, at(slot, "id")?)?;
-        return finish(c, slot, "ready", code, py::merge(&json!({"spared": spared}), fields));
+        return finish(
+            c,
+            slot,
+            "ready",
+            code,
+            py::merge(&json!({"spared": spared}), fields),
+        );
     }
     finish(c, slot, "suspended", code, fields)
 }
@@ -2805,7 +2871,14 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     match op {
         "ticket.submit" => {
             let ask = matches!(get(a, "authorized")?, Value::Bool(false));
-            return submit(c, a, &Submit { ask, ..Submit::default() });
+            return submit(
+                c,
+                a,
+                &Submit {
+                    ask,
+                    ..Submit::default()
+                },
+            );
         }
         "ticket.refine" => return ticket_refinement_inspect(c, a),
         "ticket.timeline" => return timeline(c, a),
@@ -3239,7 +3312,13 @@ fn pause(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
             agents_qualified(c, &s("local"))?;
         }
         if !eq(&own, at(&w, "slots")?) {
-            put(c, "worker", &s("local"), &py::merge(&w, json!({"slots": own})), None)?;
+            put(
+                c,
+                "worker",
+                &s("local"),
+                &py::merge(&w, json!({"slots": own})),
+                None,
+            )?;
         }
     } else {
         if op == "pause" && !truthy(&get(&sys, "paused")?) {

@@ -27,7 +27,13 @@ pub const KIND: &str = "ticket_start";
 const DAY: i64 = 86400;
 const MODES: &[&str] = &["ask", "chosen", "everything"];
 const NAMES: [&str; 3] = ["ready", "hold", "authors"];
-const FINISHED: &[&str] = &["completed", "cancelled", "rejected", "integrated", "observing"];
+const FINISHED: &[&str] = &[
+    "completed",
+    "cancelled",
+    "rejected",
+    "integrated",
+    "observing",
+];
 /// No status in the tracker keeps this back.
 pub const LANDED: &[&str] = &[
     "completed",
@@ -230,8 +236,10 @@ fn names(rule: &Value) -> Result<String, Error> {
 
 /// `terms(rule)`: who may start.
 fn terms(rule: &Value) -> Result<Value, Error> {
-    Ok(json!({"tickets": at(rule, "tickets")?, "ready": at(rule, "ready")?,
-              "authors": at(rule, "authors")?}))
+    Ok(
+        json!({"tickets": at(rule, "tickets")?, "ready": at(rule, "ready")?,
+              "authors": at(rule, "authors")?}),
+    )
 }
 
 fn text(t: &Value) -> Result<String, Error> {
@@ -271,8 +279,7 @@ pub fn crew(c: &Store, p: &Value, cash: &Value) -> Result<Vec<Value>, Error> {
             && !truthy(&get(&x, "resume")?)
             && (!truthy(&get(&x, "projects")?) || py::within(at(&x, "projects")?, at(p, "id")?)?)
             && (!truthy(&allowed) || py::within(&allowed, at(&x, "id")?)?)
-            && (!truthy(&get(&x, "metered")?)
-                || py::le(at(&x, "enforced_cash")?, cash)?);
+            && (!truthy(&get(&x, "metered")?) || py::le(at(&x, "enforced_cash")?, cash)?);
         if ok {
             found.push(at(&x, "id")?.clone());
         }
@@ -324,11 +331,7 @@ pub fn portable(c: &Store, p: &Value, t: &Value) -> Result<bool, Error> {
 pub fn staffed(c: &Store, t: &Value) -> Result<Value, Error> {
     let p = c.need_value("project", at(t, "project")?)?;
     let found = workers(c, &p, t)?;
-    require(
-        !matches!(&found, Some(w) if w.is_empty()),
-        "no_agent",
-        "",
-    )?;
+    require(!matches!(&found, Some(w) if w.is_empty()), "no_agent", "")?;
     Ok(match found {
         Some(w) => py::merge(t, json!({"profiles": w})),
         None => t.clone(),
@@ -424,7 +427,10 @@ pub fn observe(
     let route = get(old, "route")?;
     if py::within(at(rule, "routes")?, &route)? {
         // It is listed once its first complete read is over.
-        let edge = max_of(at(rule, "since")?, &get_or(rule, "everything_since", json!(0))?)?;
+        let edge = max_of(
+            at(rule, "since")?,
+            &get_or(rule, "everything_since", json!(0))?,
+        )?;
         if closed && py::le(&shut, &edge)? {
             shut = json!(now());
         }
@@ -606,9 +612,21 @@ pub fn own_hold(c: &Store, t: &Value, wanted: &Value) -> Result<Value, Error> {
 pub fn mirror(c: &Store, t: &Value, hold: bool) -> Result<(), Error> {
     let state = at(t, "state")?;
     if hold && !truthy(&get(t, "hold")?) && !LANDED.iter().any(|x| is(state, x)) {
-        work::put(c, "ticket", at(t, "id")?, &py::merge(t, json!({"hold": TRACKER})), None)?;
+        work::put(
+            c,
+            "ticket",
+            at(t, "id")?,
+            &py::merge(t, json!({"hold": TRACKER})),
+            None,
+        )?;
     } else if !hold && is(&get(t, "hold")?, TRACKER) {
-        work::put(c, "ticket", at(t, "id")?, &py::merge(t, json!({"hold": false})), None)?;
+        work::put(
+            c,
+            "ticket",
+            at(t, "id")?,
+            &py::merge(t, json!({"hold": false})),
+            None,
+        )?;
     }
     Ok(())
 }
@@ -724,7 +742,10 @@ pub fn reasons(
         let id = at(t, "id")?;
         let count = used.tickets.len() + usize::from(!used.tickets.iter().any(|x| eq(x, id)));
         if gt(&json!(count), at(&limits, "day_tickets")?)?
-            || gt(&py::add(&used.seconds, &seconds)?, at(&limits, "day_seconds")?)?
+            || gt(
+                &py::add(&used.seconds, &seconds)?,
+                at(&limits, "day_seconds")?,
+            )?
             || gt(&py::add(&used.cash, &cash)?, at(&limits, "day_cash")?)?
         {
             why.push("start_day".into());
@@ -749,8 +770,10 @@ pub fn evidence(c: &Store, t: &Value) -> Result<Value, Error> {
     if !ordinary(&c.need_value("project", at(t, "project")?)?, t)? {
         return Ok(json!({}));
     }
-    Ok(json!({"start": {"project": at(t, "project")?, "rule": at(&rule, "rev")?,
-                        "terms": terms(&rule)?, "text": text(t)?, "origin": origin(c, t)?}}))
+    Ok(
+        json!({"start": {"project": at(t, "project")?, "rule": at(&rule, "rev")?,
+                        "terms": terms(&rule)?, "text": text(t)?, "origin": origin(c, t)?}}),
+    )
 }
 
 /// `fill(c)`: an alert that the project already maps to one outcome needs nobody to repeat it.
@@ -853,7 +876,9 @@ fn stopped(c: &Store, rule: &Value) -> Result<Vec<Value>, Error> {
             || eq(&old, &new)
             || truthy(&get(&t, "authorized")?)
             || !eq(at(at(&t, "start")?, "text")?, &json!(text(&t)?))
-            || FINISHED.iter().any(|x| is(at(&t, "state").unwrap_or(&Value::Null), x))
+            || FINISHED
+                .iter()
+                .any(|x| is(at(&t, "state").unwrap_or(&Value::Null), x))
         {
             continue;
         }
@@ -943,7 +968,9 @@ fn outlook(c: &mut Store, p: &Value, rule: Option<&Value>) -> Result<Value, Erro
     }
     for t in c.all("ticket")? {
         if !eq(at(&t, "project")?, at(p, "id")?)
-            || !work::CLAIMABLE.iter().any(|x| is(at(&t, "state").unwrap_or(&Value::Null), x))
+            || !work::CLAIMABLE
+                .iter()
+                .any(|x| is(at(&t, "state").unwrap_or(&Value::Null), x))
             || truthy(&get(&t, "external_closed")?)
         {
             continue;
@@ -999,15 +1026,18 @@ fn outlook(c: &mut Store, p: &Value, rule: Option<&Value>) -> Result<Value, Erro
 
 fn show(c: &mut Store, a: &Value) -> Result<Value, Error> {
     require(
-        a.as_object().is_some_and(|m| m.keys().all(|k| k == "project")),
+        a.as_object()
+            .is_some_and(|m| m.keys().all(|k| k == "project")),
         "invalid_start",
         "",
     )?;
     let p = c.need_value("project", at(a, "project")?)?;
     let Some(rule) = c.get_value(KIND, at(&p, "id")?)?.filter(truthy) else {
-        return Ok(json!({"project": at(&p, "id")?, "revision": 0, "tickets": "ask",
+        return Ok(
+            json!({"project": at(&p, "id")?, "revision": 0, "tickets": "ask",
                          "limits": limits_default(),
-                         "next": "Every ticket waits for ticket.revise with authorized. Preview start.set to change that."}));
+                         "next": "Every ticket waits for ticket.revise with authorized. Preview start.set to change that."}),
+        );
     };
     let used = Usage::new().of(c, at(&p, "id")?)?;
     let seconds = match &used.seconds {
@@ -1040,11 +1070,7 @@ fn show(c: &mut Store, a: &Value) -> Result<Value, Error> {
 }
 
 fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
-    require(
-        c.actor == c.role && c.role == "owner",
-        "denied",
-        "",
-    )?;
+    require(c.actor == c.role && c.role == "owner", "denied", "")?;
     let allowed = [
         "project", "expected", "tickets", "limits", "waiting", "approve", "ready", "hold",
         "authors",
@@ -1101,11 +1127,7 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
         "",
     )?;
     let ready = py::iterate(at(&rule, "ready")?)?;
-    require(
-        !meets(&ready, at(&rule, "hold")?)?,
-        "status_conflict",
-        "",
-    )?;
+    require(!meets(&ready, at(&rule, "hold")?)?, "status_conflict", "")?;
     let stamp = json!(now());
     let mut routes = get_or(&before, "routes", json!({}))?;
     let mut since = get_or(&before, "since", json!(0))?;
@@ -1117,7 +1139,10 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
         for r in c.all("route")? {
             if eq(at(&r, "project")?, &pid)
                 && py::within(at(&r, "actions")?, &json!("sync"))?
-                && truthy(&get(&record_or(c, "sync", at(&r, "id")?, json!({}))?, "complete")?)
+                && truthy(&get(
+                    &record_or(c, "sync", at(&r, "id")?, json!({}))?,
+                    "complete",
+                )?)
             {
                 fresh.insert(py::str(at(&r, "id")?), stamp.clone());
             }
@@ -1125,12 +1150,11 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
         routes = Value::Object(fresh);
     }
     // What nobody chose while only chosen tickets could start was there before, too.
-    let mut everything =
-        if is(&get(&before, "tickets")?, "chosen") && is(&tickets, "everything") {
-            stamp.clone()
-        } else {
-            get_or(&before, "everything_since", json!(0))?
-        };
+    let mut everything = if is(&get(&before, "tickets")?, "chosen") && is(&tickets, "everything") {
+        stamp.clone()
+    } else {
+        get_or(&before, "everything_since", json!(0))?
+    };
     let include = is(&get(a, "waiting")?, "include");
     if include {
         // Only what the owner has seen on this list. Whatever else was there keeps waiting.
@@ -1138,7 +1162,9 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
         for t in c.all("ticket")? {
             if eq(at(&t, "project")?, &pid)
                 && ordinary(&p, &t)?
-                && !FINISHED.iter().any(|x| is(at(&t, "state").unwrap_or(&Value::Null), x))
+                && !FINISHED
+                    .iter()
+                    .any(|x| is(at(&t, "state").unwrap_or(&Value::Null), x))
                 && !truthy(&get(&t, "external_closed")?)
             {
                 ids.push(at(&t, "id")?.clone());

@@ -119,8 +119,8 @@ pub mod standing;
 #[cfg(test)]
 pub mod testkit;
 pub mod ticket_investigation;
-pub mod ticket_start;
 pub mod ticket_refinement;
+pub mod ticket_start;
 #[cfg(test)]
 pub mod twin;
 pub mod work;

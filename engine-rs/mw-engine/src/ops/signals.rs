@@ -909,7 +909,11 @@ pub fn tracked(c: &mut Store, r: &Value, facts: bool) -> Result<Vec<Row>, Failed
         } else if provider == "linear" {
             let query = format!(
                 "query($id:String!,$after:String){{team(id:$id){{{}issues(first:100,after:$after){{nodes{{id title description updatedAt priority {}}} pageInfo{{hasNextPage endCursor}}}}}}}}",
-                if facts { "defaultIssueState{name} " } else { "" },
+                if facts {
+                    "defaultIssueState{name} "
+                } else {
+                    ""
+                },
                 if facts {
                     "state{name type} externalUserCreator{id}"
                 } else {
@@ -919,8 +923,11 @@ pub fn tracked(c: &mut Store, r: &Value, facts: bool) -> Result<Vec<Row>, Failed
             let body = json!({"query": query, "variables": {"id": target, "after": cursor}});
             let answer = http(c, r, "/graphql", Some(&body), None, None)?;
             let team = at(at(&answer, "data")?, "team")?.clone();
-            let default = get(&get_or_default(&team, "defaultIssueState", json!({}))?, "name")?
-                .clone();
+            let default = get(
+                &get_or_default(&team, "defaultIssueState", json!({}))?,
+                "name",
+            )?
+            .clone();
             let data = at(&team, "issues")?.clone();
             let info = at(&data, "pageInfo")?.clone();
             require(
@@ -1558,7 +1565,10 @@ fn sync_pages(
         }
         let seen_now = match rule {
             Some(rule) => {
-                let fact = row.fact.clone().ok_or_else(|| Error::raised("IndexError"))?;
+                let fact = row
+                    .fact
+                    .clone()
+                    .ok_or_else(|| Error::raised("IndexError"))?;
                 Some(super::ticket_start::observe(
                     rule,
                     &old,
