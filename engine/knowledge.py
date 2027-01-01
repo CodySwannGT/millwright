@@ -11,6 +11,7 @@ from collections import deque
 from contextlib import nullcontext
 from pathlib import Path
 
+import blind_checks
 import credential_text
 import index_rows
 import intent
@@ -782,7 +783,7 @@ def handle(c, op, a):
                 out[path] = dict(gap=e.code)
         return out
     if op in ("project.create", "project.adopt"):
-        return adopt(c, op, a)
+        return blind_checks.told(adopt(c, op, a))
     if op == "project.refresh":
         # Somebody who passes repos here means to add one. Saying yes to it and doing nothing would mislead them.
         unknown = sorted(set(a) - {"project", "expected", "branch_rules"})
@@ -825,7 +826,7 @@ def handle(c, op, a):
         index_links(c, new)
         quality.ingest(c, new)
         intent.reconcile(c, new, set(project["policy"].get("intent", {})) | set(new["policy"].get("intent", {})))
-        return curate(c, "project", new)
+        return blind_checks.told(curate(c, "project", new))
     if op == "ontology.impact":
         project = a["project"]
         terms = [x for x in c.all("term") if x["project"] == project]

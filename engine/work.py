@@ -8,6 +8,7 @@ from functools import cached_property
 from pathlib import Path
 
 import agent_limit
+import blind_checks
 import cut_off
 import delivery_stack
 import economy
@@ -611,6 +612,8 @@ def explain(c, t, preview=False, *, reads=None):
             wake.append("matching check callback")
         elif reason == "suspended" and (cut := cut_off.why(c, t)):
             wake.append("somebody has to look, because it was cut off and " + cut_off.MEANING[cut])
+        elif reason == "suspended" and t["cause"] == blind_checks.CAUSE:
+            wake.append(blind_checks.wake(c, t))
         elif reason == "suspended" and cut_off.ending(c, t):
             wake.append("its earlier run has to end first")
         else:
@@ -929,6 +932,9 @@ def _run(c, a, t, slot):
                 current(c, tid)  # Another machine did not finish it. That says nothing about the change.
             if not proof["passed"]:
                 settled(c, t, slot)  # A failure on top of another ticket counts only once that one has landed.
+                if not t.get("experiment") and blind_checks.only(proof, c.need("project", t["project"])["policy"]):
+                    return finish(c, slot, "suspended", blind_checks.CAUSE, evidence=proof["evidence"],
+                                  checkpoint=left(c, t, slot))
                 return finish(
                     c,
                     slot,
@@ -1309,7 +1315,7 @@ def recover_checks(c):
         interrupt_check(c, t, slot, "driver_lost")
 
 
-def draft(c, t, slot):
+def left(c, t, slot):
     """What the cut-off run left in its folder, if that can still be read."""
     import agents
 
@@ -1350,7 +1356,7 @@ def settle(c, key, drive):
     except Error as e:
         if not faults.alone(c, e):
             raise
-        return [interrupted(c, t, x, e.code, draft(c, t, x))]
+        return [interrupted(c, t, x, e.code, left(c, t, x))]
     return []
 
 
@@ -1392,7 +1398,7 @@ def recover(c, *, drive=True, early=False):
                 x, faults=faults.pause(x, t["state"]), waiting=x.get("waiting") or now(), driver=ended))
             if x["faults"]["times"] > len(faults.PAUSES):
                 with faults.apart(c, "ticket", t["id"]):
-                    recovered.append(interrupted(c, t, x, "unexpected_error", draft(c, t, x)))
+                    recovered.append(interrupted(c, t, x, "unexpected_error", left(c, t, x)))
     for t in c.all("ticket"):
         if t["state"] != "waiting":
             continue
@@ -1701,6 +1707,7 @@ def handle(c, op, a):
             ticket_start.resume(c)
             agent_limit.resume(c)
             cut_off.resume(c)
+            blind_checks.resume(c)
             ticket_start.fill(c)
             import ticket_prepare
             import ticket_voice

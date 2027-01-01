@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+import blind_checks
 import delivery_readiness
 import knowledge
 import standing
@@ -302,6 +303,8 @@ def report(c, p, selected=None, observations=None, only=None):
                   agent=[x for x in actions.values() if x["owner"] == "agent"])
     if only is None:
         result["environment"] = cache[canonical(env)][0]
+        if blind := blind_checks.of(p["policy"]):
+            result["never_pass"] = blind
     return result, actions, references
 
 

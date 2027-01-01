@@ -9,6 +9,7 @@ import stat
 from pathlib import Path
 
 from core import canonical, digest, now, require, safe
+import blind_checks
 import faults
 from ops import pending_publications, write
 
@@ -426,6 +427,9 @@ def investigate(c, policy, deep):
     report = dict(alerts=alerts, last_scheduler_cycle=latest, runs=runs, terminal=terminals)
     if history:
         report["historical"] = history
+    # Not an alert: the factory is well, and alerts hold up its updates.
+    if blind := [dict(row, project=p["id"]) for p in c.all("project") for row in blind_checks.of(p.get("policy", {}))]:
+        report["never_pass"] = blind
     return report
 
 
