@@ -16,7 +16,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helper import BIN, ROOT, Factory
+from helper import BIN, ROOT, Factory, programs
 
 
 def hashes(p):
@@ -83,7 +83,7 @@ class Recovery(unittest.TestCase):
         self.assertIn(["missed_or_failed", "missing"], report["alerts"])
         self.assertIn(["low_disk"], report["alerts"])
 
-    @unittest.skipUnless(shutil.which("bws"), "requires optional Bitwarden CLI")
+    @programs("bws")
     def test_bitwarden_tls(self):
         import base64
         import ssl

@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import secrets
-import shutil
 import socket
 import sys
 import threading
@@ -14,7 +13,7 @@ import unittest
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from helper import Factory, ROOT
+from helper import Factory, ROOT, programs
 
 sys.path.insert(0, str(ROOT / "engine"))
 from readiness_operations import _read_verdict
@@ -132,7 +131,7 @@ class BrokerRead(unittest.TestCase):
         self.f("credential.revoke", ref=self.use["ref"])
         self.check("blocked", "credential_disabled", "human")
 
-    @unittest.skipUnless(shutil.which("bws"), "requires optional Bitwarden CLI")
+    @programs("bws")
     def test_vault_unavailable(self):
         self.secret.write_text(f"0.{uuid.uuid4()}.{secrets.token_urlsafe(16)}:"
                                + base64.b64encode(os.urandom(16)).decode())
