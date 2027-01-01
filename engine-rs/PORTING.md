@@ -132,7 +132,12 @@ identical results.
   runs the scripts, which `ci collect` also imports. `src/argparse.rs` reproduces the argparse
   behaviour they rely on, help layout included (without Python's terminal colours).
   `tests/test_ci_engines.py` runs every case through both on twin homes, with a stand-in `gh`
-  that logs each call. `tools/pin-sources.py` pins the scripts too, so a change on main flags
+  that logs each call. `millwright session` runs `src/session.rs` (from `scripts/session.py` and
+  the `extract` of `scripts/agent_usage.py`) for the command lines whose parse it reproduces
+  exactly; any other (help, abbreviations, usage errors) and a session file Rust cannot hold
+  exactly go to the script before anything is sent, with a line in the fallback record.
+  `tests/test_session_engines.py` takes both through one measured session on twin homes and
+  compares output, exit, the controller's request IDs and fingerprints, and the effort records. `tools/pin-sources.py` pins the scripts too, so a change on main flags
   the port.
 - **Separate engine processes** (`engine/delivery_gateway.py`, started by `delivery.gateway`): the
   per-request decisions live in `mw-engine` (`delivery_gateway::serve`, one request in, status,

@@ -119,6 +119,8 @@
  "engine/worker_transfer.py": "sha256:57392ba10018b604f10b301c1b268da3a8fed771acc31b794592b032ce074fb6",
  "engine/workspace_recovery.py": "sha256:0adb3d7d7141664359f5bcc6abf7be80d5e992bd66a48367d670d12e68af21d9",
  "engine/workspace_storage.py": "sha256:67619c341f2332808e0f205082f9193c2919b332e5572661106a5008c00e83b0",
+ "scripts/agent_usage.py": "sha256:102c798c2411535ff99b4b8656e197a7d7f82cccf319e7aa6fc7d9ea6fd42176",
  "scripts/ci_baseline.py": "sha256:e389e52ffa21cd1e7bf2967504d2fd98fb1ee91736737f6241f5ecc681bbed6e",
- "scripts/ci_outcomes.py": "sha256:054f8cdd3b2aac31c4c571f2a4f96da1c609192d7110052b2e573485189d1986"
+ "scripts/ci_outcomes.py": "sha256:054f8cdd3b2aac31c4c571f2a4f96da1c609192d7110052b2e573485189d1986",
+ "scripts/session.py": "sha256:f5b111ed08263cf5d9f9efd4035a672675b6e880af720b0f905489d81964580e"
 }

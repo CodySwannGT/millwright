@@ -17,7 +17,10 @@ SKIP = {"mod", "testkit", "twin", "embedded_context_unicode"}
 
 
 # Operator commands ported into the `millwright` binary (src/), by the scripts they translate.
-CLI = {"src/ci.rs": ["scripts/ci_baseline.py", "scripts/ci_outcomes.py"]}
+CLI = {
+    "src/ci.rs": ["scripts/ci_baseline.py", "scripts/ci_outcomes.py"],
+    "src/session.rs": ["scripts/session.py", "scripts/agent_usage.py"],
+}
 
 
 def sources():

@@ -199,6 +199,16 @@ fn seconds(micros: i64) -> f64 {
 
 /// `subprocess.run(cmd, input=, capture_output=True, timeout=)`: the exit code (`None` for a
 /// signal) and stdout. TimeoutExpired kills the child.
+/// `subprocess.run(cmd, input=, capture_output=True, timeout=)` for other ported helpers: the
+/// exit status and standard output, or `None` where Python raises (OSError, TimeoutExpired).
+pub(crate) fn run(
+    cmd: Command,
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+) -> Option<(Option<i32>, Vec<u8>)> {
+    spawn(cmd, input, timeout).ok()
+}
+
 fn spawn(mut cmd: Command, input: Option<Vec<u8>>, timeout: Duration) -> R<(Option<i32>, Vec<u8>)> {
     let deadline = Instant::now() + timeout;
     cmd.stdin(if input.is_some() {

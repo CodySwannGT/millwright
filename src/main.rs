@@ -19,6 +19,7 @@ use std::{
 mod argparse;
 mod ci;
 mod engine;
+mod session;
 mod tunnel;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LIMIT: u64 = 16 << 20;
@@ -331,6 +332,11 @@ fn run() -> Result<bool> {
             match script {
                 "ci_baseline.py" => return Ok(ci::baseline_main(&words[skip..])),
                 "ci_outcomes.py" => return Ok(ci::observe_main(&root()?, &words[skip..])),
+                // A command line Rust does not reproduce goes to the script before any effect.
+                "session.py" => match session::main(&words[skip..]) {
+                    Ok(ok) => return Ok(ok),
+                    Err(why) => engine::record(&home(), "session", why),
+                },
                 _ => {}
             }
         }
