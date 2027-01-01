@@ -181,6 +181,46 @@ class Recovery(Case):
             self.recover()
         self.assertEqual((self.t("one")["state"], "capacity" in taken[0]), ("completed", True))
 
+    def resting(self):
+        """One place, and the only ticket that needs it is in its pause. Returns whether another one could have the place."""
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), slots=1))
+        self.c.put("attempt", self.x("two")["id"], dict(self.x("two"), state="suspended"))
+        with self.failing(delivery, "reconcile", KeyError("x"), times=1):
+            self.recover()
+        self.assertEqual(self.x()["driver"], self.gone)  # This process works on, but no longer on this ticket.
+        free = lambda: "capacity" not in work.placement(self.c, self.c.need("project", "two"), self.t("two"))[0]
+        self.assertTrue(free())
+        return free
+
+    def test_going_on_with_it_by_hand_takes_a_place_too(self):
+        free, x, seen, real = self.resting(), self.x(), [], delivery.reconcile
+        on = lambda: self.c.call("run", {"ticket": "one-1", "continue": x["fence"]})
+        other = self.x("two")
+        self.c.put("attempt", other["id"], dict(other, state="active", driver=os.getppid()))
+        with self.assertRaises(Error) as found:
+            on()
+        self.assertEqual((found.exception.code, self.x()), ("capacity", x))
+        self.c.put("attempt", other["id"], other)
+        with patch.object(delivery, "reconcile", lambda *a, **k: seen.append((free(), self.x()["faults"]["again"])) or real(*a, **k)):
+            on()
+        self.assertEqual((seen[0], self.t("one")["state"]), ((False, None), "completed"))
+
+    def test_one_that_an_older_version_goes_on_with_has_a_place(self):
+        """That version knows no pause. It goes on at once and leaves the mark, and it may still do so after the next update."""
+        free, x = self.resting(), self.x()
+        for again in (x["faults"]["again"], 1):  # The pause may be over by then, or not.
+            with self.subTest(again):
+                self.c.put("attempt", x["id"], dict(x, driver=os.getppid(), faults=dict(x["faults"], again=again)))
+                self.assertFalse(free())
+                self.assertEqual(work.recover(self.c, early=True), [])
+                self.assertEqual(self.x()["driver"], os.getppid())
+                self.assertIsNone(self.c.call("explain", dict(ticket="one-1"))["waits_until"])
+        # When that process ends too, it waits for a place like before.
+        self.c.put("attempt", x["id"], dict(self.x(), driver=self.gone))
+        self.assertTrue(free())
+        self.recover()
+        self.assertEqual(self.t("one")["state"], "completed")
+
     def test_another_process_may_have_taken_it_up_meanwhile(self):
         """Going on with one ticket takes long, and the list of this pass is old by then."""
         self.c.put("system", "instance", dict(self.c.need("system", "instance"), slots=3))
@@ -230,10 +270,12 @@ class Recovery(Case):
         """Each pass still asks whether anything ends it. Even where that is what fails, the pause stays as it is."""
         with patch.object(
                 work, "current", lambda c, t, *a, real=work.current, **k: {}["x"] if t == "one-1" else real(c, t, *a, **k)):
+            began = work.now() - 50  # It waited already for its turn. That is one wait, not two.
+            self.c.put("attempt", self.x()["id"], dict(self.x(), waiting=began))
             self.recover()
             seen = self.x()["faults"]
             self.recover()
-            self.assertEqual(self.x()["faults"], seen)
+            self.assertEqual((self.x()["faults"], self.x()["waiting"]), (seen, began))
 
     def test_somebody_who_asks_gets_a_try_at_once(self):
         asks = lambda c: c.call("recover", {})

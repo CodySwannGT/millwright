@@ -834,6 +834,9 @@ def run(c, a):
     if a.get("continue"):
         slot = current(c, a["ticket"])
         require(slot["fence"] == a["continue"], "stale_attempt")
+        if faults.rests(slot):
+            require(returns(c, slot, early=True), "capacity", "Others have all the places now. It goes on when one is free.")
+            slot = c.put("attempt", slot["id"], dict(slot, faults=dict(slot["faults"], again=None)))
         slot = waited(c, slot["id"])
     else:
         slot = claim(c, a, moves=True)
@@ -1368,19 +1371,20 @@ def recover(c, *, drive=True, early=False):
             continue
         with faults.apart(c, "ticket", x["ticket"]) as failed:
             x = c.need("attempt", x["id"])  # Going on with one ticket lets other processes write.
-            if drive and faults.rests(x) and not alive(x["driver"]) and returns(c, x, early):
+            if drive and faults.rests(x) and returns(c, x, early):
                 x = c.put("attempt", x["id"], dict(x, faults=dict(x["faults"], again=None)))
         # While it rests it does not go on, but a hold or a changed rule still ends it at once.
-        rests = bool(failed) or faults.rests(x)
+        rests, ended = bool(failed) or faults.rests(x), x.get("driver")
         with faults.apart(c, "ticket", x["ticket"]) as failed:
             recovered += settle(c, x["id"], drive and not rests)
         x = c.need("attempt", x["id"])
-        # What failed here is over, although this process is still there.
+        # What failed here is over, although this process is still there. So the one that had ended before counts again.
         if (failed and not rests and x["state"] == "active" and x.get("automatic")
                 and (x["driver"] == os.getpid() or not alive(x["driver"]))):
             t = c.need("ticket", x["ticket"])
             # The pause uses up neither its budget nor its lease.
-            x = c.put("attempt", x["id"], dict(x, faults=faults.pause(x, t["state"]), waiting=x.get("waiting") or now()))
+            x = c.put("attempt", x["id"], dict(
+                x, faults=faults.pause(x, t["state"]), waiting=x.get("waiting") or now(), driver=ended))
             if x["faults"]["times"] > len(faults.PAUSES):
                 with faults.apart(c, "ticket", t["id"]):
                     recovered.append(interrupted(c, t, x, "unexpected_error", draft(c, t, x)))

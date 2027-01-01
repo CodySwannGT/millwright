@@ -40,13 +40,15 @@ def pause(x, state):
 
 def until(x):
     """When the pause of this attempt ends. None when it has none, or when it is over."""
-    again = x.get("faults", {}).get("again") or 0
-    return again if x.get("state") == "active" and again > now() else None
+    return x["faults"]["again"] if rests(x) and x["faults"]["again"] > now() else None
 
 
 def rests(x):
-    """Whether this attempt gave its place to others after an error. That lasts until it takes one again."""
-    return x["state"] == "active" and bool(x.get("faults", {}).get("again"))
+    """Whether this attempt gave its place to others after an error. That lasts until it takes one again. One that a process
+    works on has a place, whoever started it. An older version goes on with it and leaves the mark."""
+    import work
+
+    return x.get("state") == "active" and bool(x.get("faults", {}).get("again")) and not work.alive(x["driver"])
 
 
 def reason(e):
