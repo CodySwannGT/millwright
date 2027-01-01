@@ -21,6 +21,7 @@ import delivery_checks
 import guardrail_answers as answers
 from guardrail_questions import MOMENTS
 import host_settings
+import recommended_level
 from standing import WATCH
 
 KIND = "guardrail_look"
@@ -60,6 +61,18 @@ A question can come with more. `leads` are places to start, not answers. `look_f
 told us we missed, so search for them. `said` is what a person told us: look for proof where it points, and
 remember that finding nothing does not make it wrong. Evidence of kind `factory` is what the factory does to
 changes it delivers. It is added to your answer, so answer only for what the project does itself.
+
+## What the project handles
+
+Say in `handles` what could go badly wrong here. It decides how much we suggest checking before a release. Give one
+row for each of @HANDLES@:
+
+    "handles": [{"what": "money", "applies": true, "why": "Customers pay their bills in this app.",
+                 "evidence": [{"kind": "source", "repo": "NAME", "path": "src/pay.ts", "line": 40}]}]
+
+It stands beside `answers` in the report. Judge what the product does for its users, not a word in a file name: a
+database transaction is not a payment. `applies` is `false` only when you looked and it does not. Then `why` is enough.
+Leave out a row that you cannot tell.
 
 ## The answer
 
@@ -127,7 +140,9 @@ question:
 - To add a need this project has that no question covers, use `"question": "AREA.short-name"` with
   `"ask": "One plain question?"`. Add `"replaces": "EXISTING.ID"` when it should take the place of a question in
   the same area. Only a question that came with `examples` can be replaced.
-""".replace("@MOMENTS@", ", ".join(f"`{name}` ({text})" for name, text in MOMENTS.items()))
+"""
+for mark, known in (("@MOMENTS@", MOMENTS), ("@HANDLES@", recommended_level.HANDLES)):
+    GUIDE = GUIDE.replace(mark, ", ".join(f"`{name}` ({text})" for name, text in known.items()))
 
 
 ALONE = """\
@@ -361,7 +376,8 @@ def record(c, p, a, context, alone=False):
         report = json.loads(intake._load(a["report"], REPORT, "invalid_report"))
     except (ValueError, RecursionError):
         raise Error("invalid_report", "The report is not valid JSON.") from None
-    rows = report.get("answers") if isinstance(report, dict) and set(report) == {"look", "answers"} else None
+    rows = report.get("answers") if isinstance(report, dict) and (
+        {"look", "answers"} <= set(report) <= {"look", "answers", "handles"}) else None
     require(isinstance(rows, list) and 0 < len(rows) <= ROWS, "invalid_report",
             f"The report has the look from questions.json and a list of 1 to {ROWS} answers.")
     # The report names its own look. An old one would be read against newer source and newer answers.
@@ -396,6 +412,14 @@ def record(c, p, a, context, alone=False):
         except Error as e:
             refused.append(dict(question=name and _plain(name, 80), code=e.code,
                                 **({"detail": _plain(e.message, 300)} if e.message != e.code else {})))
+    handles = {}
+    if "handles" in report:
+        try:
+            handles["handles"] = recommended_level.save(
+                c, p, report["handles"], _follow(p, report["handles"] if isinstance(report["handles"], list) else [],
+                                                 held["pins"], answers._pins(p), saw))
+        except Error as e:
+            handles["handles_refused"] = dict(code=e.code, detail=_plain(e.message, 300))
     # A question without an answer gets one more look at the same source, then it is left alone. Otherwise one bad
     # report would end every look, or a question nobody can answer would use them all up. An agent has had its say
     # only about what it was shown: sending a report again says nothing about what changed since.
@@ -414,7 +438,7 @@ def record(c, p, a, context, alone=False):
     c.put(KIND, p["id"], dict(held, done=done, recorded=now(), last=now(), seen={**seen, **looked},
                               open={**tried, **still_open}))
     return dict(recorded=recorded, refused=refused, already=already,
-                unanswered=[q for q in held["asked"] if q not in done])
+                unanswered=[q for q in held["asked"] if q not in done], **handles)
 
 
 def watch(c, p, a):
