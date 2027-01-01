@@ -299,7 +299,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "millwright"
-version = "1.40.54"
+version = "1.40.56"
 dependencies = [
  "libc",
  "mw-core",
