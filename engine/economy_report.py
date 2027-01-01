@@ -19,7 +19,8 @@ function crash(error){
  if(error?.name==='TimeoutError') return;
  const [,number,name]=/Received signal (\\d+)|signal=(SIG[A-Z]+)/.exec(String(error?.message)) || [];
  const known=Object.entries(require('os').constants.signals).find(([key,value])=>key===name || value===Number(number));
- return known && 'crash '+known[0];
+ // Playwright itself kills a browser that it gives up on, so SIGKILL does not tell who did it.
+ return known && known[0]!=='SIGKILL' && 'crash '+known[0];
 }
 function fail(error){
  if(failed) return; // Preserve the first failure even if browser cleanup also fails.

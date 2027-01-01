@@ -10,7 +10,8 @@ function crash(error){
   if(error?.name==='TimeoutError') return; // Stopped for taking too long.
   const [,number,name]=/Received signal (\d+)|signal=(SIG[A-Z]+)/.exec(String(error?.message)) || [];
   const known=Object.entries(require('node:os').constants.signals).find(([key,value])=>key===name || value===Number(number));
-  return known && `The browser crashed while starting (${known[0]})`;
+  // Playwright itself kills a browser that it gives up on, so SIGKILL does not tell who did it.
+  return known && known[0]!=='SIGKILL' && `The browser crashed while starting (${known[0]})`;
 }
 // A fixed layer can cover the version even when a keyboard can focus it.
 // Compare the composited button with the same layout minus only its lettering.

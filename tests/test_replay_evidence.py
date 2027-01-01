@@ -139,9 +139,10 @@ class BrowserEvidence(unittest.TestCase):
             (closed + "[pid=7][err] Received signal 11 SI_KERNEL000000000000", "Error", "SIGSEGV"),
             (closed + "[pid=7] <process did exit: exitCode=null, signal=SIGTRAP>", "Error", "SIGTRAP"),
             (closed + "[pid=7] <process did exit: exitCode=1, signal=null>", "Error", None),
+            (closed + "[pid=7] <kill>\n[pid=7] <process did exit: exitCode=null, signal=SIGKILL>", "Error", None),
             (closed + "Received signal 999", "Error", None),
             (closed + "signal=SIGPRIVATE", "Error", None),
-            ("Timeout exceeded\n[pid=7] <process did exit: exitCode=null, signal=SIGKILL>", "TimeoutError", None),
+            ("Timeout exceeded\n[pid=7] <process did exit: exitCode=null, signal=SIGSEGV>", "TimeoutError", None),
         ):
             launch = f"throw Object.assign(Error({json.dumps(log)}), {{name:{json.dumps(kind)}}})"
             with self.subTest(log=log.splitlines()[-1]):
