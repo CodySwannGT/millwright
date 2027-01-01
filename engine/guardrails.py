@@ -11,6 +11,7 @@ from guardrail_history import breakages
 import guardrail_inventory as inventory
 import check_history
 import guardrail_look
+import host_settings
 import quality
 
 
@@ -306,6 +307,8 @@ def handle(c, op, a):
     p = c.need("project", safe(a.get("project")))
     if op == "guardrail.history":
         return check_history.handle(c, p, a)
+    if op == "guardrail.look":
+        host_settings.refresh(c, p)
     state, records, _, hints = _context(c, p)
     risks = _risks(records, hints)
     if op == "guardrail.watch":

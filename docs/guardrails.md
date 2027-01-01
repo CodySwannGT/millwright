@@ -35,9 +35,9 @@ millwright guardrail.watch '{"project":"portal","stop":true}'
 
 The profile must have the `foreman` role, may work on this project and must not be billed per use. An unpaused autonomous factory then looks when a project is new or its source changed, at most once a day. A person who corrects an answer does not wait for the next day. The agent works in its own container with only the folder. It has no history, no private files and no results from elsewhere, so it says `unknown` more often than an agent you start yourself. A question that got no answer it could record gets one more look the next day. After that, a question is not asked again until the source or something else about it changes.
 
-To change the approval, send it again with `expected` set to the current revision. That starts the count again. A changed profile, a changed approval or `stop` ends a waiting look, and a report from a look that was still running is not used. A pause holds a waiting look until the factory resumes. A failed look counts against the limit and is tried again after a day. When you start a look by hand, a waiting one makes room for it and does not count. While one is running, `guardrail.look` says so.
+To change the approval, send it again with `expected` set to the current revision. That starts the count again. A changed profile, a changed approval or `stop` ends a waiting look, and a report from a look that was still running is not used. A pause holds a waiting look until the factory resumes. A failed look counts against the limit and is tried again after a day. When the agent has used up its subscription limit, a look that began waits and goes on by itself, and no new one starts until the agent is back. That does not count as a failed look. When you start a look by hand, a waiting one makes room for it and does not count. While one is running, `guardrail.look` says so.
 
-`examination` in the report says how many questions wait for a look, when an agent last reported, whether a look can start by itself, how many are left and, under `problem`, why one could not start or finish. With no approval, tell the owner a look is due or do one yourself with `guardrail.look`.
+`examination` in the report says how many questions wait for a look, when an agent last reported, whether a look can start by itself, how many are left and, under `problem`, why one could not start or finish. `waits_until` is there while the agent rests at its limit, and says when it is tried again. With no approval, tell the owner a look is due or do one yourself with `guardrail.look`.
 
 **How credentials are looked after.** Two questions under `secrets` ask whether a leaked credential would be caught. A third asks whether anyone knows where each credential is kept, who or what can use it, and how to replace it. A project can stop every leak and still share one key between its pipeline and its agents that never ends and that nobody knows how to replace. No product is required. A vault, a gateway or access that ends by itself can each be enough. Much of this leaves no trace in the source, so expect one plain question for a person. The report never holds a credential, its name or its address.
 
@@ -79,13 +79,14 @@ millwright guardrail.assess '{"project":"portal","question":"security.attack","s
 | `unknown` | Nobody has looked, the evidence no longer holds or the answer needs a person. |
 | `not_needed` | The need does not apply here. `why` says so. |
 
-The project needs a current index before an answer can be recorded. When `next` starts with `refresh`, run `millwright ontology.index '{"project":"portal"}'`. It reads the mirror you already have. Use `project.refresh` when you also want newer source. Use the `revision` you read as `expected`. `covered` and `partial` need at least one piece of evidence. Other states can carry evidence too:
+The project needs a current index before an answer can be recorded. After an update of the factory with new rules for clues, the running service builds it again by itself, one project at a time and only when nothing else waits. When `next` starts with `refresh` and you don't want to wait, run `millwright ontology.index '{"project":"portal"}'`. It reads the mirror you already have. Use `project.refresh` when you also want newer source. Use the `revision` you read as `expected`. `covered` and `partial` need at least one piece of evidence. Other states can carry evidence too:
 
 | Evidence | Fields | Grade |
 | --- | --- | --- |
 | `source` | `repo`, `path`, `line` and the current mirror `revision` | `declared` |
 | `check` | `id` of a registered check or configured rule | `declared`, or `verified` once the controller has seen it catch a planted fault |
 | `run` | `ref`, `at`, `until` and `caught`: `planted`, `real` or `nothing` | `observed` if it caught something, otherwise `declared` |
+| `host` | `repo`, `setting`, such as `merge.checks`, and the `value` you saw. The factory adds when it read it | `declared` |
 | `statement` | `from` the `client` or a `vendor`, `note`, `at` and `until` | `stated` |
 
 Any of these can also say when the safeguard runs, with `"runs":{"when":["push"],"stops":true,"skippable":true}`:
@@ -106,6 +107,20 @@ Any of these can also say when the safeguard runs, with `"runs":{"when":["push"]
 There is no time at which something has to run. The agent judges whether it is in time for the need. A scan for credentials that starts after a push to a public repository is too late to prevent a leak. A load test before each commit would be a waste. A schedule in a file does not show that it still runs, so the agent looks for a recent run. [Assurance](assurance.md) decides what blocks a release. This report only describes what is there.
 
 `seen_working` is true only for `verified` or `observed` evidence. For a `covered` answer it looks at the recorded evidence alone, so the factory's own partial cover cannot prove a wider claim. A check can exist, report success and inspect nothing. The controller does not contact the address in `ref`. It records what the agent reported. Times are UTC seconds, and `until` can be at most 400 days after `at`. Keep names, credentials and private details out of `why` and `note`.
+
+**Settings that only the code host shows.** Whether a check is required before a merge stands in no file, and it changes without a commit. The factory reads these settings itself for a project that somebody examines: before each look and once a day, with the [connection](factory-github.md) it already has. Nobody is asked for them.
+
+| `setting` | What it says |
+| --- | --- |
+| `merge.checks` | The checks, workflows, scans and deployments that must pass before a merge to the main branch |
+| `merge.skip` | Who can merge although such a check failed: `nobody`, `administrators` or `everybody` |
+| `merge.approvals` | At least how many others must approve |
+| `secrets.scan`, `secrets.push` | Whether the host looks for credentials, and refuses a push that holds one |
+| `dependencies.alerts` | Whether it reports known holes in dependencies |
+
+Cite one as `{"kind":"host","repo":"web","setting":"merge.checks","value":["build"]}`, with the value you saw. In the report of a look, leave the value out: the factory knows what it showed.
+
+An answer that cites a setting is looked at again when the setting changes, and so is one that did not know of a setting when it is switched on. A report is held against what its look showed: an answer that cites a setting which changed in between is refused (`stale_source`). A reading counts for seven days. After that, or when the connection may not see a setting, it is `unreadable` with the reason, never off. On GitHub the connection needs `contents` to read, which `checks` and `fetch` include. It sees the required checks. It sees who can skip them, and how many must approve, except where GitHub shows those only to administrators. GitHub also shows the last three settings only to administrators. The factory does not take that access, so for these look yourself or ask the client. Alerts and their content are never read.
 
 Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record what they say with `guardrail.correct`.
 
@@ -157,7 +172,7 @@ Add a question with an ID in one of the areas and its text in `ask`, such as `be
 
 ### Answers age
 
-`next` asks for another look (`recheck`) when a cited line disappears, a dated answer expires, a planted fault survives, a new kind of tool appears, the chosen work finishes, or a need that was ruled out, declined or ranked low meets a new risk such as payments. A cited line keeps its credit when it moves or is reindented inside the same block. The same command in another job does not count. If a block repeats the line and one copy goes away, look again, because it could be the one you cited. Until someone looks again, an answer that lost all its evidence reads as `unknown`.
+`next` asks for another look (`recheck`) when a cited line disappears, a cited setting of the code host changes or can no longer be read, a dated answer expires, a planted fault survives, a new kind of tool appears, the chosen work finishes, or a need that was ruled out, declined or ranked low meets a new risk such as payments. A cited line keeps its credit when it moves or is reindented inside the same block. The same command in another job does not count. If a block repeats the line and one copy goes away, look again, because it could be the one you cited. Until someone looks again, an answer that lost all its evidence reads as `unknown`.
 
 A pass counts only for the revision it ran on. A missed fault stays on record through later commits until a later baseline measurement catches one for the same case. Renaming or removing the case does not clear it. A check that missed can support at most a `partial` answer.
 

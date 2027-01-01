@@ -290,10 +290,19 @@ def dispatch(c, choice, path, policy, argv, cwd, stdin=b"", *, study=None):
     return rc, log, receipt
 
 
-def run(c, spec, path, policy, check, *, study=None):
+def run(c, spec, path, policy, check, *, study=None, place=None):
     import delivery_checks as checks
 
     choice = spec.get("execution")
+    if place:
+        from functools import partial
+        import reach
+
+        require(not choice and study is None, "execution_requirements")
+        grant = c.need("reach", place)["grant"]
+        there = partial(reach.check, c, place, path)
+        return dict(checks.test_command(path, policy, check, executor=lambda argv, cwd: checks.launch(
+            path, policy, argv, cwd, there=there)), place=place, grant=grant)
     if not choice:
         require(study is None and not config(c)["rev"] and "execution" not in policy, "superseded")
         return checks.test_command(path, policy, check)

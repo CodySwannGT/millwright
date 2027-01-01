@@ -42,7 +42,8 @@ RUNTIME = [
 ROOT = Path(__file__).resolve().parent
 # "sk-" also ends the first half of task-list and desk-setup. Behind another letter it is no key when only ordinary words
 # and numbers follow. The counts are bounds, so that a long row of such words costs little time.
-_WORD = rb"(?:[A-Z]?[a-z]{1,30}(?:[A-Z][a-z]{1,30}){0,6}[0-9]{0,8}|[A-Z]{1,30}[0-9]{0,8}|[0-9]{1,12}[a-z]{0,3})"
+_WORD = (rb"(?:[A-Z]?[a-z]{1,30}(?:[A-Z][a-z]{1,30}){0,6}[0-9]{0,8}|[A-Z]{1,30}[0-9]{0,8}|[0-9]{1,12}[a-z]{0,3}"
+         rb"|[a-zA-Z]{1,2}[0-9]{1,2}[a-zA-Z]{1,2})")  # e2e, b2b, a11y, i18n
 _WORDS = _WORD + rb"(?:[-_]{1,3}" + _WORD + rb"){0,60}[-_]{0,3}(?![a-zA-Z0-9_-])"
 _GLUED = rb"sk-(?!" + _WORDS + rb")[a-zA-Z0-9_-]"
 INSIDE_A_WORD = re.compile(_GLUED + rb"{20}")
@@ -274,7 +275,8 @@ def remove(name, *, endpoint=None):
 
 
 def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_id="", stdin=b"", *,
-           endpoint=None, deadline=None, guard=None, diagnostics=None):
+           endpoint=None, deadline=None, guard=None, diagnostics=None, there=None):
+    """Run one command in a closed container. `there` runs the same one on another machine."""
     name = name or "mw-" + uid()
     require(re.fullmatch("[a-zA-Z0-9_.-]+", cwd) and cwd != "..", "invalid_directory")
     require(
@@ -307,6 +309,17 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
         cwd,
         *command,
     ]
+    if there:
+        from delivery_inputs import limits
+
+        require(not persistent and not stdin, "execution_requirements")
+        _, memory, scratch = limits(policy)
+        rc, late, output = there(image=payload[0], command=payload[1:], memory=memory, scratch=scratch,
+                                 executable=bool(policy.get("check_scratch_exec")), swap=runtime is RUNTIME,
+                                 seconds=min(300, policy.get("timeout", 90)))
+        require(not late, "executor_unavailable", "docker TimeoutExpired")
+        require(len(output) <= 1024 * 1024, "excess_output", str(len(output)))
+        return rc, SECRET.sub(b"[redacted]", output).decode(errors="replace")
     # Linux preserves host UID and mode across bind mounts. Give the non-root
     # workload a readable copy inside a private directory. Never chmod the store.
     # Detached containers still need their input during independent readback.

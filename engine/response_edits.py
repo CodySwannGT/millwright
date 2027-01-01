@@ -2,10 +2,12 @@
 
 import json
 from pathlib import Path
+import re
 
 from core import Error, digest, require
 import scopes
 
+NOTICED = re.compile(r'\{\s*"noticed"\s*:')
 PROMPT = ("Return only JSON of the form "
           '{"edits":[{"path":"repo/file","before":"exact existing text","after":"replacement"}]}. '
           "Each nonempty before must occur exactly once at its step. Use only the supplied text files. "
@@ -40,8 +42,11 @@ def apply(provider, raw, offer, paths):
                          if x["type"] == "item.completed" and x["item"]["type"] == "agent_message")
         else:
             reply = json.loads(raw)["result"]
-        result = json.loads(reply)
-        require(isinstance(result, dict) and set(result) == {"edits"}, "invalid_response_edits")
+        # What an agent noticed belongs into the same object. When it follows as another one, the edits still count.
+        text = reply.strip()
+        result, end = json.JSONDecoder().raw_decode(text)
+        require(not (rest := text[end:].strip()) or NOTICED.match(rest), "invalid_response_edits")
+        require(isinstance(result, dict) and {"edits"} <= set(result) <= {"edits", "noticed"}, "invalid_response_edits")
         edits = result["edits"]
         require(isinstance(edits, list) and 0 < len(edits) <= 128, "invalid_response_edits")
         files = offer["files"]
