@@ -371,6 +371,7 @@ OPS = {
     "invite": "Create single-use invitation {id,output,ttl?,roles?,slots?}",
     "join": "Redeem invitation via restricted SSH or locally {file,output}",
     "worker.revoke": "Fence worker {id}",
+    "worker.reach": "Let the factory run sessions on another machine {id,host,slots?,expected?} or stop that {id,enabled:false}",
     "credential.grant": "Enroll local file or Bitwarden {ref,file,project,action,expires,actors,bitwarden?,url?,ticket?}",
     "credential.revoke": "Invalidate grant and unlink credential {ref}",
     "credential.use": "Broker scoped authenticated GET {ref,action,project,ticket?}",

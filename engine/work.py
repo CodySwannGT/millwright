@@ -11,6 +11,7 @@ import agent_limit
 import economy
 import intent
 import knowledge
+import reach
 import scopes
 import standing
 import worker_policy
@@ -226,10 +227,26 @@ def check_waits(c, project, at=None, admitted=False):
     up to the slots and while the machine has room. Those of one project build on each other and go one at a time.
     `admitted` is for a ticket whose turn it was a moment ago: free processors may look different by now."""
     at = now() if at is None else at
-    running = [x for x in c.all("proof") if x["state"] == "running" and at - x["updated"] < 600]
-    return bool(running) and (any(x.get("project") in (None, project) for x in running)
-                              or len(running) >= c.need("system", "instance")["slots"]
-                              or not admitted and not room(c, [x.get("start", x["updated"]) for x in running]))
+    running = checking(c, at)
+    here = [x for x in running if not x.get("place")]
+    return (any(x.get("project") in (None, project) for x in running)
+            or bool(here) and (len(here) >= c.need("system", "instance")["slots"]
+                               or not admitted and not room(c, [x.get("start", x["updated"]) for x in here])))
+
+
+def checking(c, at):
+    return [x for x in c.all("proof") if x["state"] == "running" and at - x["updated"] < 600]
+
+
+def check_where(c, t, at=None, admitted=None):
+    """Where a check of this ticket may start now: "local", another machine, or None while it has to wait."""
+    at = now() if at is None else at
+    if admitted in (None, "local") and not check_waits(c, t["project"], at, admitted == "local"):
+        return "local"
+    running = checking(c, at)
+    if any(x.get("project") in (None, t["project"]) for x in running):
+        return None
+    return reach.checker(c, c.need("project", t["project"]), t, running)
 
 
 class _QueueReads:
@@ -249,7 +266,7 @@ class _QueueReads:
     @cached_property
     def machine_busy(self):
         """Whether this machine is too busy for one more session. It always takes the first one."""
-        here = [a for a in self.active if a["worker"] == "local" and a.get("driver") and alive(a["driver"])]
+        here = [a for a in self.active if a["worker"] == "local" and not reach.out(a) and a.get("driver") and alive(a["driver"])]
         return bool(here) and not room(self.c, [a["started"] for a in here])
 
     @cached_property
@@ -258,12 +275,29 @@ class _QueueReads:
 
     @cached_property
     def running(self):
-        return [x["updated"] for x in self.c.all("proof") if x["state"] == "running"]
+        return checking(self.c, now())
 
 
 def tracker_ready(c, p, t, *, internal=False):
     """Keep the same checks of the trusted issue lists for admissions and follow-ups."""
     return trackers.ready(c, p, t, internal=internal, at=now())
+
+
+def placement(c, p, t, worker="local", reads=None, moves=None):
+    """What keeps this machine from one more session, and the other machine that takes it instead."""
+    reads = reads or _QueueReads(c)
+    s, w = c.need("system", "instance"), c.need("worker", worker)
+    here = [a for a in reads.active if not reach.out(a)]
+    reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
+    full = [name for name, yes in (
+        ("worker_busy", sum(a["worker"] == worker for a in here) >= w["slots"]),
+        ("capacity", len(here) >= s["slots"] - reserve),
+        ("machine_busy", s["autonomous"] and worker == "local" and reads.machine_busy)) if yes]
+    # A finished draft needs no session, and only `run` starts one by itself.
+    if not full or worker != "local" or moves is False or drafted(t):
+        return full, None
+    agents = ticket_start.workers(c, p, t)
+    return full, reach.free(c, p, t, economy._options(t) if agents is None else agents, reads.active)
 
 
 def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, moves=None):
@@ -423,15 +457,11 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
         reasons.append("profile_denied")
     if crew != [] and worker == "local" and (rest := agent_limit.waiting(c, crew or economy._options(t), active)):
         reasons.append(rest["reason"])
-    if sum(a["worker"] == worker for a in active) >= w["slots"]:
-        reasons.append("worker_busy")
-    reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
-    if len(active) >= s["slots"] - reserve:
-        reasons.append("capacity")
-    if sum(now() - updated < 600 for updated in reads.running) >= s["slots"]:
-        reasons.append("ci_backpressure")
-    if s["autonomous"] and worker == "local" and reads.machine_busy:
-        reasons.append("machine_busy")
+    crowded, place = placement(c, p, t, worker, reads, moves)
+    if not place:
+        reasons.extend(crowded)
+    if sum(not x.get("place") for x in reads.running) >= s["slots"] and not reach.checker(c, p, t, reads.running):
+        reasons.append("ci_backpressure")  # Nowhere is there room to check one more.
     for x in active:
         o = c.need("ticket", x["ticket"])
         if o["project"] == t["project"] and (
@@ -610,8 +640,12 @@ def claim(c, a, *, comparison=False, moves=False):
                     "Take another ticket. This one is finished and the factory moves it by itself.")
     require(not reasons, "ineligible", canonical(reasons))
     id = uid()
+    place = placement(c, c.need("project", t["project"]), t, worker, moves=moves)[1]
     # The route of a worker on another machine is the offline one: it was checked above.
-    route = economy.reserve(c, ticket_start.staffed(c, t) if worker == "local" else t, id)
+    crew = ticket_start.staffed(c, t) if worker == "local" else t
+    if place:
+        crew = dict(crew, profiles=[x for x in economy._options(crew) if reach.takes(c, place, x)])
+    route = economy.reserve(c, crew, id)
     # Anchor to the reservation, not a fresh allowance after checkout. An expiring
     # client authorization can shorten the lease but never extends its ceiling.
     start = route["at"]
@@ -630,6 +664,7 @@ def claim(c, a, *, comparison=False, moves=False):
         dict(
             ticket=t["id"],
             worker=worker,
+            **({"place": place["id"]} if place else {}),
             generation=w["generation"],
             state="active",
             started=start,
@@ -847,7 +882,7 @@ def run(c, a):
                 return t
             if not finished:
                 current(c, tid)
-                agents.launch(c, t, ws, slot)
+                reach.launch(c, t, ws, slot)
         if t["state"] == "implementing":
             current(c, tid)
             candidate = c.call("git.commit", params)
@@ -860,10 +895,14 @@ def run(c, a):
         args = {"candidate": t["candidate"]}
         if t["state"] == "verifying":
             economy.replay_pending(c, t)
-            turn(c, t, slot, ("integrating", "staging"), checks=True)
-            if slot["automatic"]:
-                follow(c, t)
-            proof = c.call("check.run", args)
+            while True:
+                turn(c, t, slot, ("integrating", "staging"), checks=True)
+                if slot["automatic"]:
+                    follow(c, t)
+                proof = c.call("check.run", args)
+                if proof.get("reason") != "worker_lost":
+                    break
+                current(c, tid)  # Another machine did not finish it. That says nothing about the change.
             if not proof["passed"]:
                 return finish(
                     c,
@@ -962,9 +1001,13 @@ def working(x):
 def _ahead(c, t, slot, states, checks):
     """Whether another ticket has to finish something first."""
     if checks and c.get("proof", t["candidate"], {}).get("state") == "running":
+        c.admitted = t["candidate"], "local"
         return False  # Its own check. Only check.run knows what to do about that.
-    if checks and check_waits(c, t["project"]):
-        return True
+    if checks:
+        where = check_where(c, t)
+        if not where:
+            return True
+        c.admitted = t["candidate"], where  # Holds for the check that follows in the same transaction.
     for x in c.all("attempt"):
         if x["id"] != slot["id"] and working(x):
             other = c.need("ticket", x["ticket"])
@@ -1018,8 +1061,6 @@ def turn(c, t, slot, states, checks=False):
                 current(c, t["id"])
         finally:
             waited(c, slot["id"])
-    if checks:
-        c.admitted = t["candidate"]  # Holds for the check that follows in the same transaction.
 
 
 def follow(c, t):
@@ -1097,6 +1138,9 @@ def paused_by_owner(c, t, code):
 
 
 def set_aside(c, t, slot, code, **fields):
+    if code == "worker_lost":
+        # Nothing came back from the other machine. The ticket goes on elsewhere, and that was no try of its own.
+        return finish(c, slot, "ready", code, spared=spare(c, t, slot["id"]), **fields)
     if paused_by_owner(c, t, code):
         if t["state"] == "verifying":
             # The work is finished. Keep it, so that nobody pays for it again.
@@ -1510,7 +1554,8 @@ def handle(c, op, a):
             reads = _QueueReads(c)
             here = [a for a in reads.active if a["worker"] == "local"]
             busy = service and any(map(working, here))
-            full = busy and len(here) >= min(s["slots"], c.need("worker", "local")["slots"])
+            full = (busy and sum(not reach.out(a) for a in here) >= min(s["slots"], c.need("worker", "local")["slots"])
+                    and not reach.waiting(c, reads.active))
             for t in [] if full else order(c):
                 closed = t["state"] in CLOSED
                 reasons = [] if closed else blockers(c, t, reads=reads)

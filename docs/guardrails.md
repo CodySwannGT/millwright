@@ -53,7 +53,7 @@ millwright guardrail.assess '{"project":"portal","question":"security.attack","s
 | `unknown` | Nobody has looked, the evidence no longer holds or the answer needs a person. |
 | `not_needed` | The need does not apply here. `why` says so. |
 
-The project needs a current index before an answer can be recorded. When `next` starts with `refresh`, run `millwright ontology.index '{"project":"portal"}'`. It reads the mirror you already have. Use `project.refresh` when you also want newer source. Use the `revision` you read as `expected`. `covered` and `partial` need at least one piece of evidence. Other states can carry evidence too:
+The project needs a current index before an answer can be recorded. After an update of the factory with new rules for clues, the running service builds it again by itself, one project at a time and only when nothing else waits. When `next` starts with `refresh` and you don't want to wait, run `millwright ontology.index '{"project":"portal"}'`. It reads the mirror you already have. Use `project.refresh` when you also want newer source. Use the `revision` you read as `expected`. `covered` and `partial` need at least one piece of evidence. Other states can carry evidence too:
 
 | Evidence | Fields | Grade |
 | --- | --- | --- |

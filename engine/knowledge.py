@@ -293,17 +293,23 @@ def index(c, p):
         "index",
         p["id"],
         dict(sources=sources, rows=len(rows), blob=data, skipped=gaps, withheld=withheld, verify_version_ui=clients,
+             parser=guardrail_inventory.parser(),
              readiness=c.blob(canonical(readiness).encode()), inventory=c.blob(canonical(inventory).encode())),
     )
 
 
 def renew(c):
-    """An index from an older version holds no paragraphs. Build one such index again, once, while nothing else waits."""
-    old = next((row for row in c.all("index") if row.get("sources") and "withheld" not in row), None)
+    """An index from another version may hold no paragraphs, and its clues do not count until somebody reads the source
+    again. Build one such index again, once, while nothing else waits."""
+    import guardrail_inventory
+
+    rows = [row for row in c.all("index") if row.get("sources")]
+    parser = guardrail_inventory.parser() if rows else None
+    old = next((row for row in rows if "withheld" not in row or row.get("parser") != parser), None)
     if not old:
         return
     # Note the attempt first. The old one still answers, and the next change of the source builds a new one.
-    c.put("index", old["id"], dict(old, withheld=None))
+    c.put("index", old["id"], dict(old, withheld=old.get("withheld"), parser=parser))
     c.commit()
     c.db.execute("SAVEPOINT renew_index")
     try:
