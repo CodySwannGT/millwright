@@ -953,6 +953,8 @@ fn work_explain(c: &mut Store, t: &Value) -> Result<Value, Error> {
 
 /// `inspect(c, a)`: spend the lookup work only when an agent requests refinement.
 pub fn inspect(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    // Its search reads the written documents of the project, which Python serves for now.
+    knowledge::unported()?;
     let Value::Object(args) = a else {
         return Err(Error::raised("TypeError"));
     };
@@ -1108,7 +1110,9 @@ pub fn inspect(c: &mut Store, a: &Value) -> Result<Value, Error> {
     };
     put(&mut out, "evidence", evidence);
     let mut references = Vec::new();
-    for s in py::iterate(py::at(&sources, "sources")?)? {
+    let mut found = py::iterate(py::at(&sources, "documents")?)?;
+    found.extend(py::iterate(py::at(&sources, "sources")?)?);
+    for s in found {
         let mut r = Map::new();
         for k in ["repo", "path", "line", "revision"] {
             r.insert(k.into(), py::get(&s, k, &Value::Null)?.clone());

@@ -93,14 +93,144 @@ static BY_NAME: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(||
     m
 });
 
-static EXEC: LazyLock<Regex> = LazyLock::new(|| {
+/// `_SETS`: a variable with its value.
+const SETS: &str = r#"\w+=(?:"[^"]*"|'[^']*'|[^\s;&|"'(`]*)(?=[\s;&|]|$)"#;
+static SETS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(SETS));
+/// `_PIECE`: a command in its pieces: a variable with its value, what ends the command, any other
+/// word.
+static PIECE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"{SETS}|[;&|]|[^\s;&|]+")));
+static NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::icase(r"(?:[.\w/-]+/)?([a-z0-9][\w.-]*)(?![\w.=-])"));
+static NO_USE: LazyLock<Regex> = LazyLock::new(|| Regex::icase(r"(?:install|init|--version)\b"));
+/// `_STARTERS`: programs that start another one.
+const STARTERS: &[&str] = &[
+    "npm", "pnpm", "yarn", "bun", "npx", "make", "cargo", "uvx", "exec",
+];
+/// `_STARTS_WITH`: starters that do it only with one of these words.
+const STARTS_WITH: &[(&str, &[&str])] = &[
+    ("uv", &["run"]),
+    ("poetry", &["run"]),
+    ("pipx", &["run"]),
+    ("swift", &["run"]),
+    ("mint", &["run"]),
+    ("bundle", &["exec"]),
+    ("go", &["run", "tool"]),
+];
+/// `_VALUED`: options of a starter that have a value of their own.
+static VALUED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::icase(concat!(
-        r"(?:^|[;&|]\s*)(?:(?:(?:npm|pnpm|yarn|bun)(?: run)?|npx|make|cargo(?: \+[\w.-]+)?|bundle exec|",
-        r"(?:uv|poetry|pipx|swift|mint|go) run|uvx|go tool|",
-        r"python[.0-9]* (?:-[A-Za-z]+ )*-[A-Za-z]*m|exec)\s+)?(?:[.\w/-]+/)?([a-z0-9][\w.-]*)",
-        r"(?![\w.-]|\s+(?:install|init|--version)\b)"
+        r"--?(?:with(?:-editable|-requirements)?|python(?:-platform)?|(?:no-|only-)?(?:group|extra)|package|dir|directory|project|filter(?:-prod)?",
+        r"|workspace|env-file|prefix|cwd|tags|config(?:-file|-setting)?|manifest-path|target(?:-dir)?|features|(?:default-)?index|(?:extra-)?index-url",
+        r"|find-links|registry|userconfig|cache-(?:dir|folder)|loglevel|reporter|p|C|f)"
     ))
 });
+/// `_ONLY_WITH`: the name of a server program as well. Only this use of it is the tool.
+const ONLY_WITH: &[(&str, &str)] = &[("periphery", "scan")];
+static ALLOWED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\blevel\s*=\s*["']allow["']"#));
+static PYTHON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"python[.0-9]*"));
+static NOT_MODULE: LazyLock<Regex> = LazyLock::new(|| Regex::icase(r"-[a-z]*[a-ln-z]"));
+static MODULE: LazyLock<Regex> = LazyLock::new(|| Regex::icase(r"-[a-z]*m"));
+
+/// `_past(words, at, starter)`: past the options of a starter, and past the values that belong to
+/// them.
+fn past(words: &[&str], mut at: usize, starter: &str) -> usize {
+    while at < words.len() && words[at].starts_with('-') {
+        let valued =
+            VALUED.fullmatch(words[at]).is_some() || (starter == "npm" && words[at] == "-w");
+        at += if valued && at + 1 < words.len() && !words[at + 1].starts_with('-') {
+            2
+        } else {
+            1
+        };
+    }
+    at
+}
+
+/// `_program(words)`: the program that one command starts, without its variables and starters.
+fn program(words: &[&str]) -> Option<String> {
+    let mut at = 0;
+    while at < words.len() && SETS_RE.fullmatch(words[at]).is_some() {
+        at += 1;
+    }
+    while at < words.len() {
+        let word = text::lower(words[at]);
+        let after = past(words, at + 1, &word);
+        let then = if after < words.len() {
+            text::lower(words[after])
+        } else {
+            String::new()
+        };
+        if let Some((_, with)) = STARTS_WITH.iter().find(|(w, _)| *w == word) {
+            if !with.contains(&then.as_str()) {
+                break;
+            }
+            at = past(words, after + 1, &word);
+            // A program of the project itself is no tool, whatever it is called: go run ./cmd/audit.
+            if (word.as_str(), then.as_str()) == ("go", "run")
+                && at < words.len()
+                && words[at].starts_with('.')
+            {
+                return None;
+            }
+        } else if STARTERS.contains(&word.as_str()) {
+            let more = if ["npm", "pnpm", "yarn", "bun"].contains(&word.as_str()) {
+                then == "run"
+            } else {
+                word == "cargo" && then.starts_with('+')
+            };
+            at = if more {
+                past(words, after + 1, &word)
+            } else {
+                after
+            };
+        } else if PYTHON.fullmatch(&word).is_some() {
+            let mut module = at + 1;
+            while module < words.len() && NOT_MODULE.fullmatch(words[module]).is_some() {
+                module += 1;
+            }
+            if module == words.len() || MODULE.fullmatch(words[module]).is_none() {
+                break;
+            }
+            at = module + 1;
+        } else {
+            break;
+        }
+    }
+    let found = if at < words.len() {
+        NAME.match_(words[at])
+    } else {
+        None
+    };
+    let found = found?;
+    if at + 1 < words.len() && NO_USE.match_(words[at + 1]).is_some() {
+        return None;
+    }
+    let name = text::lower(found.get(1));
+    match ONLY_WITH.iter().find(|(n, _)| *n == name) {
+        None => Some(name),
+        Some((_, needs)) => words[at + 1..]
+            .iter()
+            .any(|w| text::lower(text::strip_chars(w, "\"'()")) == *needs)
+            .then_some(name),
+    }
+}
+
+/// `_programs(command)`.
+fn programs(command: &str) -> BTreeSet<String> {
+    let mut words: Vec<&str> = Vec::new();
+    let mut found = BTreeSet::new();
+    let pieces = PIECE.finditer(command);
+    for piece in pieces.iter().map(|m| m.as_str()).chain([";"]) {
+        if !matches!(piece, ";" | "&" | "|") {
+            words.push(piece);
+        } else {
+            found.extend(program(&words));
+            words.clear();
+        }
+    }
+    found
+}
+
 static FLOOR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?<![\w-])--cov-fail-under(?:=|\s+)(\d{1,6}(?:\.\d{1,6})?)(?=\s|$|['"])"#)
 });
@@ -177,15 +307,31 @@ fn text_of(v: &Value) -> Result<&str, Error> {
     v.as_str().ok_or_else(|| Error::raised("AttributeError"))
 }
 
-/// `_properties(row)`.
-fn properties(row: &Value) -> Result<BTreeSet<&'static str>, Error> {
+/// `_properties(row, allowed)`.
+/// `allowed` is the manifest's set of lines that switch a rule off, `None` for the empty tuple
+/// another file gets.
+fn properties(row: &Value, allowed: Option<&[i64]>) -> Result<BTreeSet<&'static str>, Error> {
     let key = text::lower(text_of(py::at(row, "id")?)?);
     let kind = py::at(row, "kind")?;
     if py::eq(kind, &json!("threshold")) && THRESHOLD.is_match(&key) {
         return Ok(BTreeSet::from(["coverage"]));
     }
-    if row.get("value").is_some_and(|v| py::eq(v, &json!("allow"))) {
-        return Ok(BTreeSet::new());
+    // To a linter it means switched off. In a list of what a project checks it can mean the
+    // opposite.
+    if !py::eq(py::at(row, "tool")?, &json!("quality")) {
+        let off = row.get("value").is_some_and(|v| py::eq(v, &json!("allow"))) || {
+            let line = py::at(row, "line")?;
+            if allowed.is_some() {
+                py::hashable(line)?;
+            }
+            allowed
+                .unwrap_or_default()
+                .iter()
+                .any(|n| py::eq(line, &json!(n)))
+        };
+        if off {
+            return Ok(BTreeSet::new());
+        }
     }
     let last = key.rsplit('/').next().unwrap_or(&key).to_string();
     let first = key.split('/').next().unwrap_or(&key).to_string();
@@ -464,6 +610,7 @@ pub fn capture(
             .iter()
             .any(|(p, l)| py::eq(p, path) && py::eq(l, line))
     };
+    let mut allowed: HashMap<String, Vec<i64>> = HashMap::new();
     for row in &rules {
         let kind = py::at(row, "kind")?;
         if !["rule", "threshold", "policy"]
@@ -489,7 +636,25 @@ pub fn capture(
             threshold = Value::Null;
         }
         let tool = text::lower(text_of(py::at(row, "tool")?)?);
-        let mut props: Vec<&str> = properties(row)?.into_iter().collect();
+        // Lines of a manifest that switch a rule off. Each file is read once, however many rules
+        // it has.
+        if py::eq(py::at(row, "tool")?, &json!("manifest")) && !allowed.contains_key(path) {
+            let raw = cap
+                .files
+                .get(path)
+                .ok_or_else(|| Error::raised("KeyError"))?;
+            let body = String::from_utf8_lossy(raw);
+            let lines: Vec<i64> = text::splitlines(&body)
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| ALLOWED.is_match(line))
+                .map(|(i, _)| i as i64 + 1)
+                .collect();
+            allowed.insert(path.to_string(), lines);
+        }
+        let mut props: Vec<&str> = properties(row, allowed.get(path).map(Vec::as_slice))?
+            .into_iter()
+            .collect();
         if props.is_empty() {
             props.push("custom");
         }
@@ -595,10 +760,8 @@ pub fn capture(
                 continue;
             }
             let stripped = text::strip_chars(&command, " @-'\"");
-            let found: BTreeSet<String> = EXEC
-                .finditer(stripped)
-                .iter()
-                .map(|m| text::lower(m.get(1)))
+            let found: BTreeSet<String> = programs(stripped)
+                .into_iter()
                 .filter(|name| BY_NAME.contains_key(name.as_str()))
                 .collect();
             let nonblocking = excepted(&json!(path), &no) || OR_TRUE.is_match(&command);

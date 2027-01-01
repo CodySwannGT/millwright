@@ -696,11 +696,17 @@ fn js(r: &mut Report, src: &str) {
         prev = hit.start();
         tokens.push((v, line, hit.start(), hit.end()));
     }
+    const DEEPEST: usize = 200;
     let mut pairs: HashMap<usize, usize> = HashMap::new();
     let mut opens: Vec<usize> = Vec::new();
     for (i, &(v, no, _, _)) in tokens.iter().enumerate() {
         if matches!(v, "[" | "{" | "(") {
             opens.push(i);
+            // `_DEEPEST`: every level is hashed with all it contains. No settings file comes near.
+            if opens.len() > DEEPEST {
+                r.gap("nested too deeply for static extraction", no);
+                return;
+            }
         } else if matches!(v, "]" | "}" | ")") {
             let matched = opens
                 .last()

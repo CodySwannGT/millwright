@@ -1162,6 +1162,10 @@ fn unchecked(c: &Store, p: &Value, since: &Value) -> Result<Vec<Value>, Error> {
         if noted.iter().any(|n| py::eq(n, id)) || py::lt(py::at(&t, "updated")?, since)? {
             continue;
         }
+        // Advice changes nothing in the project.
+        if py::truthy(py::get(&t, "consultation", &Value::Null)?) {
+            continue;
+        }
         let none = json!({});
         let candidate = match py::get(&t, "candidate", &Value::Null)? {
             id if py::truthy(id) => c.get_value("candidate", id)?.unwrap_or(none.clone()),

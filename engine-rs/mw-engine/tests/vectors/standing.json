@@ -140,7 +140,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"2c13d4f66b50e00afb5970872189000ab692dc854de4d6f3e70ff38a16f60b4a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"8979137e80ec3aaedf371a188896aa66bc773a948144e5b162659e489a6c24f5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -171,6 +171,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -200,7 +206,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"2c13d4f66b50e00afb5970872189000ab692dc854de4d6f3e70ff38a16f60b4a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"8979137e80ec3aaedf371a188896aa66bc773a948144e5b162659e489a6c24f5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -231,6 +237,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -285,7 +297,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"6b6edd1a3d2ae8ba38db02364565950b1319d3f6e42a0bc0989b05d2540b63fa\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"19c10b20c8abeadd9f50c29531f5dbfabede99f135563a75422168b9a4d55bbe\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -316,6 +328,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -348,7 +366,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"6b6edd1a3d2ae8ba38db02364565950b1319d3f6e42a0bc0989b05d2540b63fa\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"19c10b20c8abeadd9f50c29531f5dbfabede99f135563a75422168b9a4d55bbe\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -379,6 +397,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -434,7 +458,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"0d09815e5914d752c6023760c779296db6edac03760868c9b50ec7c512af5057\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"b62d504d786be33756ff1349fb1da31a51cff1fabaf7de9040dcbf648ccd4788\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -465,6 +489,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -497,7 +527,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"0d09815e5914d752c6023760c779296db6edac03760868c9b50ec7c512af5057\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"b62d504d786be33756ff1349fb1da31a51cff1fabaf7de9040dcbf648ccd4788\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -528,6 +558,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -582,7 +618,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f187b7f2c183d273ef6d735549f2b3a58c6c239d1e866c7957e675594fec78db\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"9f609908ced36bd2fe5d8f19c5ab7b4aa6827b079412d04dd75cd250e0063c1a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -613,6 +649,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -645,7 +687,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f187b7f2c183d273ef6d735549f2b3a58c6c239d1e866c7957e675594fec78db\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"9f609908ced36bd2fe5d8f19c5ab7b4aa6827b079412d04dd75cd250e0063c1a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -676,6 +718,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -730,7 +778,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"dfcfae7bc712e0843a8aa3960d743442c4c6a8144f9047088341b5b818cf524a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"250face36c52887952087b3dbaff956837e2f5eb145b9a58f8945d4b5ad3efed\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -761,6 +809,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -793,7 +847,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"dfcfae7bc712e0843a8aa3960d743442c4c6a8144f9047088341b5b818cf524a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"250face36c52887952087b3dbaff956837e2f5eb145b9a58f8945d4b5ad3efed\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -824,6 +878,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -878,7 +938,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"558fbba3dd2da990b8cde7b8fec6006934026e0755db5be9f6e6411bb7cbfd59\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"23b54e704063cf7ab2ff920d004744d2e5ccbf3aef60ef8d1830526115749f6a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -909,6 +969,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -941,7 +1007,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"558fbba3dd2da990b8cde7b8fec6006934026e0755db5be9f6e6411bb7cbfd59\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"23b54e704063cf7ab2ff920d004744d2e5ccbf3aef60ef8d1830526115749f6a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -972,6 +1038,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -1026,7 +1098,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"66d51e38815a0187486e4e2bc36f85f9848414e5e55b161acfbf2bd4161f948a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"aebe86b584f04be9dec0601a2a029c22b8d79f986058bffb1144cb399edc6f7f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1057,6 +1129,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -1089,7 +1167,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"66d51e38815a0187486e4e2bc36f85f9848414e5e55b161acfbf2bd4161f948a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"aebe86b584f04be9dec0601a2a029c22b8d79f986058bffb1144cb399edc6f7f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1120,6 +1198,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -1175,7 +1259,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"68402f9f720751824340c0fc3503274b69308cadbbc3ba15c7b0a3d9525f6da9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"9f34f3b564c72a8e36e2f1f1f8caa7b7925b78fed79c3c9722ddf53ec17c73ca\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1206,6 +1290,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -1238,7 +1328,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"68402f9f720751824340c0fc3503274b69308cadbbc3ba15c7b0a3d9525f6da9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"9f34f3b564c72a8e36e2f1f1f8caa7b7925b78fed79c3c9722ddf53ec17c73ca\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1269,6 +1359,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -1326,7 +1422,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"af4d269a2d1a6ec3a87ba0227f12dc3ef7556683271db3fe93b6dd977b0542fb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"d996cf929262b67152a8f6b9e1ed41446dda3ff645e7020c32a7b14b51039b8e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1357,6 +1453,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -1389,7 +1491,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"af4d269a2d1a6ec3a87ba0227f12dc3ef7556683271db3fe93b6dd977b0542fb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"d996cf929262b67152a8f6b9e1ed41446dda3ff645e7020c32a7b14b51039b8e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1420,6 +1522,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -1473,7 +1581,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"aa98d51fd4ab246b2b1600769dfb104c2e2681a3eff8c5623c4a9710681d5dc1\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"3139ab5ec49508aacda182a611faffa540cbe412721a041dd4cc87e67139ccce\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1504,6 +1612,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -1536,7 +1650,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"aa98d51fd4ab246b2b1600769dfb104c2e2681a3eff8c5623c4a9710681d5dc1\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"3139ab5ec49508aacda182a611faffa540cbe412721a041dd4cc87e67139ccce\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1567,6 +1681,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -1622,7 +1742,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f9ce14bad2a06d3763d7e1f2f1181daa2eb4349b40f3ffeb487aa08dbe30375c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"0129f4a6d7475dae14f55c733b3b4553819e506e111ef4372722f1db12febd9c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1653,6 +1773,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -1685,7 +1811,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f9ce14bad2a06d3763d7e1f2f1181daa2eb4349b40f3ffeb487aa08dbe30375c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"0129f4a6d7475dae14f55c733b3b4553819e506e111ef4372722f1db12febd9c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1716,6 +1842,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -1771,7 +1903,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"b1c9f24bf46c58e45dde25afa9e19b5b84f9b882ecc87983172353d05c74d46c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"ec95b9be72bec4b2a0658d695782e0ee04395f5368bad19ef02dc7340ad9b71d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1802,6 +1934,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -1831,7 +1969,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"b1c9f24bf46c58e45dde25afa9e19b5b84f9b882ecc87983172353d05c74d46c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"ec95b9be72bec4b2a0658d695782e0ee04395f5368bad19ef02dc7340ad9b71d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1862,6 +2000,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -1916,7 +2060,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"d0a22d55cf35251b5320ee08423881a196623b57093ccf7376b43af0c68bf494\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"b7f9840ecf6ffcd1ca7d864f17ac6b7cfae5d6112d286e25918eb620c83141ad\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -1947,6 +2091,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -1979,7 +2129,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"d0a22d55cf35251b5320ee08423881a196623b57093ccf7376b43af0c68bf494\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"b7f9840ecf6ffcd1ca7d864f17ac6b7cfae5d6112d286e25918eb620c83141ad\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2010,6 +2160,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -2063,7 +2219,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"5751a6398bf205b256793c7cdc9b7b3ef173896b1ef9d6f267b2d997337e4088\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"6b363c7a757593e86c868b0b57df8fadd015591b9b236244af6262df6db41aed\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2094,6 +2250,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -2123,7 +2285,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"5751a6398bf205b256793c7cdc9b7b3ef173896b1ef9d6f267b2d997337e4088\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"6b363c7a757593e86c868b0b57df8fadd015591b9b236244af6262df6db41aed\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2154,6 +2316,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -2206,7 +2374,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"abf0de9605f70284acb080a9410294fc66b66d0435fc3be5ae25c34200325f41\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"a57a4fa0d64e0df4bccfc8f880726a03b3f55ac65a55b12fa3fda5aa505736f0\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2237,6 +2405,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -2269,7 +2443,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"abf0de9605f70284acb080a9410294fc66b66d0435fc3be5ae25c34200325f41\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"a57a4fa0d64e0df4bccfc8f880726a03b3f55ac65a55b12fa3fda5aa505736f0\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2300,6 +2474,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -2352,7 +2532,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"60b16b1a536b44b59d71b56fa3f308fd87d176b2018289a4acee9ce04490ba24\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"404e0b60b505b72c832ab7f6dce42fd65d9c6ee7c7c3a35c19c196170cbdf0b2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2383,6 +2563,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -2415,7 +2601,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"60b16b1a536b44b59d71b56fa3f308fd87d176b2018289a4acee9ce04490ba24\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"404e0b60b505b72c832ab7f6dce42fd65d9c6ee7c7c3a35c19c196170cbdf0b2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2446,6 +2632,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -2498,7 +2690,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"d54d2078edcb9c18584b5ff2967c7b4b62daf36712e0a6ac182df771d34133f1\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"db13d1e246bf505f0632b8b86f82f76f836a36dfc52fd4459fe661982b10d914\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2529,6 +2721,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -2561,7 +2759,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"d54d2078edcb9c18584b5ff2967c7b4b62daf36712e0a6ac182df771d34133f1\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"db13d1e246bf505f0632b8b86f82f76f836a36dfc52fd4459fe661982b10d914\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2592,6 +2790,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -2646,7 +2850,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"7c7d7953b45ee0b0ec0c737e9aad66d1fa78b1c1f5dd5e26495b2997213572de\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"54de6b3313aa5c8d7911c4d50dfd1e207bbb4c9f9b1f62a4a823344c7328a362\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2677,6 +2881,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -2709,7 +2919,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"7c7d7953b45ee0b0ec0c737e9aad66d1fa78b1c1f5dd5e26495b2997213572de\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"54de6b3313aa5c8d7911c4d50dfd1e207bbb4c9f9b1f62a4a823344c7328a362\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2740,6 +2950,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -2794,7 +3010,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"1cf4fabfc4956423279db1f72d8d3d628e2b6baea2bb14a21275e02379a2528f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"e57a37e451428b2683a07162a388d3a94fff0142ddcc36a225a96b67860002a8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2825,6 +3041,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -2857,7 +3079,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"1cf4fabfc4956423279db1f72d8d3d628e2b6baea2bb14a21275e02379a2528f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"e57a37e451428b2683a07162a388d3a94fff0142ddcc36a225a96b67860002a8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2888,6 +3110,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -2942,7 +3170,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"e41a4a64ec9f4db1a0685a01c574b86990646922c8c4bd0b4f0cacc36b317cdc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"83a0780f640d55e21f49d8eb2493403c7dfafecd8b37f6b8053f49e77cafbf30\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -2973,6 +3201,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -3005,7 +3239,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"e41a4a64ec9f4db1a0685a01c574b86990646922c8c4bd0b4f0cacc36b317cdc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"83a0780f640d55e21f49d8eb2493403c7dfafecd8b37f6b8053f49e77cafbf30\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3036,6 +3270,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -3090,7 +3330,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"bc731235fa2be9a9f131187fb6c245a7a5ee8f614a45d130b6c612ac222feefb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"cbf77cb5f3d21ad7ce95bdec32e24b8962f01b19c01a9e23f9cc6ceff07ec72b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3121,6 +3361,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -3153,7 +3399,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"bc731235fa2be9a9f131187fb6c245a7a5ee8f614a45d130b6c612ac222feefb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"cbf77cb5f3d21ad7ce95bdec32e24b8962f01b19c01a9e23f9cc6ceff07ec72b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3184,6 +3430,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -3239,7 +3491,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"e43abac35f6ae89a4084291b5fcac6e6d37457ad8a4c0c69da61f0d5a0a6f274\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"a43d0a3579c52fe090b401742b47c0f2457ab5e74e2099710242faaf87a7b9f5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3270,6 +3522,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -3302,7 +3560,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"e43abac35f6ae89a4084291b5fcac6e6d37457ad8a4c0c69da61f0d5a0a6f274\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"a43d0a3579c52fe090b401742b47c0f2457ab5e74e2099710242faaf87a7b9f5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3333,6 +3591,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -3388,7 +3652,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"011937884962c91f3c73be93da0219029a6a1a2d5888a77f690b7059c1c78f08\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"eb0a6e7004c356c0b9cd353c0c244665751f4207940072e1284f66404a87788e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3419,6 +3683,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -3448,7 +3718,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"011937884962c91f3c73be93da0219029a6a1a2d5888a77f690b7059c1c78f08\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"eb0a6e7004c356c0b9cd353c0c244665751f4207940072e1284f66404a87788e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3479,6 +3749,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -3535,7 +3811,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f8d1dc0c08de6715b2c65f264290b89c9b097998db585e45202fd545d186f49c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"85e09eb0deea68dabdba993a989b7af39cd53b036c0e96b94c166104d2a9262e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3566,6 +3842,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -3598,7 +3880,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f8d1dc0c08de6715b2c65f264290b89c9b097998db585e45202fd545d186f49c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"85e09eb0deea68dabdba993a989b7af39cd53b036c0e96b94c166104d2a9262e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3629,6 +3911,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -3683,7 +3971,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"72e00a0c6e741e0e313c42c0172c8232626b1127e691cd3d3934fb33ff368fc8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"c88a486f8d7b16b365e7a838865ab33c8d0d94cb7662389b13ac87a460aafece\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3714,6 +4002,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -3743,7 +4037,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"72e00a0c6e741e0e313c42c0172c8232626b1127e691cd3d3934fb33ff368fc8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"c88a486f8d7b16b365e7a838865ab33c8d0d94cb7662389b13ac87a460aafece\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3774,6 +4068,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -3830,7 +4130,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"9a31a65be1313e0d1a95e41dad5f476ed786ab50cc949755fe9b9178bbc6150f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7161bb267370aaf6c51bb396a8d17f096053f88e6cc4b37c87a4a0de2ff89e2d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3861,6 +4161,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -3890,7 +4196,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"9a31a65be1313e0d1a95e41dad5f476ed786ab50cc949755fe9b9178bbc6150f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7161bb267370aaf6c51bb396a8d17f096053f88e6cc4b37c87a4a0de2ff89e2d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -3921,6 +4227,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -3976,7 +4288,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"abe2aa5c9316d92cfd64e3113c117bfcee46b2c730a43987e4eab3c9adb3aa8c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"6c6bc42a272f58cd6fa434819bc1e1d35a67fae6c238ef8d320f71fc432f9248\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4007,6 +4319,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -4039,7 +4357,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"abe2aa5c9316d92cfd64e3113c117bfcee46b2c730a43987e4eab3c9adb3aa8c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"6c6bc42a272f58cd6fa434819bc1e1d35a67fae6c238ef8d320f71fc432f9248\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4070,6 +4388,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -4128,7 +4452,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"ead30cfb9b036cb5eadb8d11245dd8fa48cb357397d7cdc3de2f83834871a9fb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"3777bbf7e3b464a938a140b4675117e236d7915d88ae1941364b6c8f10b71a7c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4159,6 +4483,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -4191,7 +4521,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"ead30cfb9b036cb5eadb8d11245dd8fa48cb357397d7cdc3de2f83834871a9fb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"3777bbf7e3b464a938a140b4675117e236d7915d88ae1941364b6c8f10b71a7c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4222,6 +4552,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -4279,7 +4615,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"473ff09e3827d50a349fe698d2227632475a4145c07d804f3745cf5cb9119078\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"c2c6bb8a9dc880ccaf8eb0c58d651a0bcadf93f0bce47c67cec9a928f6ea469d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4310,6 +4646,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -4342,7 +4684,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"473ff09e3827d50a349fe698d2227632475a4145c07d804f3745cf5cb9119078\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"c2c6bb8a9dc880ccaf8eb0c58d651a0bcadf93f0bce47c67cec9a928f6ea469d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4373,6 +4715,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -4430,7 +4778,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"ac697a58aa63317633a57b4ca2fbf415a03d7ecc68a0637c912524d9df1f198e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"3a25bc5825b6ff8e6e9e558c51a9b2d146bb789b9cccb49c727c753b06e41f57\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4461,6 +4809,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -4493,7 +4847,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"ac697a58aa63317633a57b4ca2fbf415a03d7ecc68a0637c912524d9df1f198e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"3a25bc5825b6ff8e6e9e558c51a9b2d146bb789b9cccb49c727c753b06e41f57\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4524,6 +4878,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -4581,7 +4941,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"d850e8e6d6e53fc7f8111c54729ec244cb3dfdae71b831f0e52ad57bbd5272ad\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"f497b8e4294dbe2bc6bd7ab008e30382c53f1158aacca8f59307e9e6eb6c1ac6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4612,6 +4972,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -4644,7 +5010,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"d850e8e6d6e53fc7f8111c54729ec244cb3dfdae71b831f0e52ad57bbd5272ad\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"f497b8e4294dbe2bc6bd7ab008e30382c53f1158aacca8f59307e9e6eb6c1ac6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4675,6 +5041,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -4732,7 +5104,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"bbb98c941109fcdbbb5302b5f0ffe5260aeb134b56af5f233b4e26284b11bda4\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"309f5ae25ef76735afb74c94baffcef306822fc0825896ca74505d367ed3cebc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4763,6 +5135,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -4795,7 +5173,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"bbb98c941109fcdbbb5302b5f0ffe5260aeb134b56af5f233b4e26284b11bda4\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"309f5ae25ef76735afb74c94baffcef306822fc0825896ca74505d367ed3cebc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4826,6 +5204,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -4883,7 +5267,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"4619c01bd8606b29b3eec53a26921a66eef3ca97362a0d91f0ad5be1bace785c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"fd963d30ecd11f453528b226114d1fdf59e83e6f60a9b3bce2551a06e9c0be00\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4914,6 +5298,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -4946,7 +5336,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"4619c01bd8606b29b3eec53a26921a66eef3ca97362a0d91f0ad5be1bace785c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"fd963d30ecd11f453528b226114d1fdf59e83e6f60a9b3bce2551a06e9c0be00\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -4977,6 +5367,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -5034,7 +5430,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"810b82123b0f4c841e05ea1e4230c3e001624551061d8fc458ac62ffbc55b677\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"73f06093646e88182c54c5937b1dbc4fc4c4757ff60d7471db0a4b2db8fe95b6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5065,6 +5461,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -5094,7 +5496,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"810b82123b0f4c841e05ea1e4230c3e001624551061d8fc458ac62ffbc55b677\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"73f06093646e88182c54c5937b1dbc4fc4c4757ff60d7471db0a4b2db8fe95b6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5125,6 +5527,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -5182,7 +5590,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f649f5e313ba53692daf1848a87931b5eabe1a719875e9698b93c66f6cff54dc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"25e4c8c39e1b191133ed2bcfd767f690a15c6a0706baf40e90de31537bb4e65a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5213,6 +5621,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -5245,7 +5659,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f649f5e313ba53692daf1848a87931b5eabe1a719875e9698b93c66f6cff54dc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"25e4c8c39e1b191133ed2bcfd767f690a15c6a0706baf40e90de31537bb4e65a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5276,6 +5690,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -5337,7 +5757,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"a083acc190266351d28531ca328e7d3fa328a43a23388f8824e911bb52b98620\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"a258fbdac633c96344b50656b4cfb55c538c6d2cf3103e3e164c22427f23d382\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5368,6 +5788,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -5397,7 +5823,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"a083acc190266351d28531ca328e7d3fa328a43a23388f8824e911bb52b98620\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"a258fbdac633c96344b50656b4cfb55c538c6d2cf3103e3e164c22427f23d382\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5428,6 +5854,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -5489,7 +5921,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"775c1a591c3679618dc91da45762f84ddd4e3adcc8bca994dfbeba62db811127\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"0d6a11c0769805f1d9f59a88b5dde8100cd42e451df63cf25079df6475b4bef6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5520,6 +5952,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -5552,7 +5990,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"775c1a591c3679618dc91da45762f84ddd4e3adcc8bca994dfbeba62db811127\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"0d6a11c0769805f1d9f59a88b5dde8100cd42e451df63cf25079df6475b4bef6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5583,6 +6021,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -5645,7 +6089,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"72932d5b236e25ef68d4f2aea41e98e4f5d04abd6c7df1e14783613865f585f8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7128fe5af184e77f66eb06a0f00950603597db409d9528b92bb7b52aa37ed618\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5676,6 +6120,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -5708,7 +6158,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"72932d5b236e25ef68d4f2aea41e98e4f5d04abd6c7df1e14783613865f585f8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7128fe5af184e77f66eb06a0f00950603597db409d9528b92bb7b52aa37ed618\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5739,6 +6189,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -5800,7 +6256,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"df8554f76c308832143da7bc31923bcb3383b9f6cac35da2c64b26699e652c7d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"810599ca27b9724e6c93428f15b75afcfc57b762ba678fd54d26d7505840036b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5831,6 +6287,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -5863,7 +6325,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"df8554f76c308832143da7bc31923bcb3383b9f6cac35da2c64b26699e652c7d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"810599ca27b9724e6c93428f15b75afcfc57b762ba678fd54d26d7505840036b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5894,6 +6356,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -5955,7 +6423,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"abf58bd763c83ad30aae3fd465df1a0c0f0e102e1a7f3b5d4ed3f2b88b66af51\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"1eb974a9876be2affc526ed4884d932cd130259168dcd098a7ba4e56b574be0a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -5986,6 +6454,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -6018,7 +6492,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"abf58bd763c83ad30aae3fd465df1a0c0f0e102e1a7f3b5d4ed3f2b88b66af51\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"1eb974a9876be2affc526ed4884d932cd130259168dcd098a7ba4e56b574be0a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6049,6 +6523,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -6110,7 +6590,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"56e4050805d06ac1da37817da08618c38a46bdb23cd4f4303b78a8a860410207\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7353525473084d5f9e3f565de95e3962855777394fa6f0cec535648db9493411\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6141,6 +6621,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -6173,7 +6659,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"56e4050805d06ac1da37817da08618c38a46bdb23cd4f4303b78a8a860410207\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7353525473084d5f9e3f565de95e3962855777394fa6f0cec535648db9493411\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6204,6 +6690,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     10,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -6239,7 +6731,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"edabd05aa5c160071b404749586d50ae56711ab663f9080e7c22dd55aaf202cb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"e27db02bd044026e203e9f6ceeebc13a00d3763da6b3eb1c56a4daf449746519\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ]
    ],
    "files": {},
@@ -6269,7 +6761,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"edabd05aa5c160071b404749586d50ae56711ab663f9080e7c22dd55aaf202cb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"e27db02bd044026e203e9f6ceeebc13a00d3763da6b3eb1c56a4daf449746519\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ]
    ],
    "events": []
@@ -6301,7 +6793,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"7bc1a5ac33f79b5de3ca464962fab1b1ba23d68742f4a3a746d87ac8313adcf5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"cab3140e0fb52bc25771362c0ea5442565ba649a8723584150e80dd8b3c387f5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ]
    ],
    "files": {},
@@ -6331,7 +6823,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"7bc1a5ac33f79b5de3ca464962fab1b1ba23d68742f4a3a746d87ac8313adcf5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"cab3140e0fb52bc25771362c0ea5442565ba649a8723584150e80dd8b3c387f5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ]
    ],
    "events": []
@@ -6394,7 +6886,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f8013f2d2aa2d1a7092ad8c270a63fb714cab686c49de925ed6735198d6088d8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"c02055e007104e6202e01299592695ec5743f6b40bec1bd9c0eddf6c3503731e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6430,7 +6922,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f8013f2d2aa2d1a7092ad8c270a63fb714cab686c49de925ed6735198d6088d8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"c02055e007104e6202e01299592695ec5743f6b40bec1bd9c0eddf6c3503731e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6500,7 +6992,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"8054808570e014587917ee9e085ae5a7ab1203b140ce4d998c13ad55b7b3ce1f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"5421950784c5a795b58a3c537076478fc5ebc319b6223388d0691d186156873e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6539,7 +7031,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"8054808570e014587917ee9e085ae5a7ab1203b140ce4d998c13ad55b7b3ce1f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"5421950784c5a795b58a3c537076478fc5ebc319b6223388d0691d186156873e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6609,7 +7101,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"529a18bc68d7937a640a211b0a646543edde3234e5c0c8cff85e101d56db51ff\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"9f61b0dc119166f65d21b2920e80ebf54ee58ee8f6c17c63ac5d1b54288eb807\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6648,7 +7140,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"529a18bc68d7937a640a211b0a646543edde3234e5c0c8cff85e101d56db51ff\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"9f61b0dc119166f65d21b2920e80ebf54ee58ee8f6c17c63ac5d1b54288eb807\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6717,7 +7209,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"fdb3d8e91e058b8fbf4e67a0dd7ebf62a79c56285b53a47074f0663f930f286a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"d60c0145d1d125d1f0d956504db993a522fe4ab3c91f8e8958c2d3f1e5e70ae7\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6756,7 +7248,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"fdb3d8e91e058b8fbf4e67a0dd7ebf62a79c56285b53a47074f0663f930f286a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"d60c0145d1d125d1f0d956504db993a522fe4ab3c91f8e8958c2d3f1e5e70ae7\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6824,7 +7316,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"12a268dbf994a814d4c3f009e21f3789b19c8c9e35f9f48537b1431437a58556\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"4b415d774be7c149a849f317b1570f0f0e1c0da152a14c81b88de975356d6421\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6860,7 +7352,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"12a268dbf994a814d4c3f009e21f3789b19c8c9e35f9f48537b1431437a58556\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"4b415d774be7c149a849f317b1570f0f0e1c0da152a14c81b88de975356d6421\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6930,7 +7422,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"eac2f2278d2a3f9cc4d766f4e7f7790454c984c2f5ab488856228ed72b7d3a82\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7749cd4ba98ba6bf6926264fcbe7965bea18d7e676968ba415fc428425b68d8e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -6966,7 +7458,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"eac2f2278d2a3f9cc4d766f4e7f7790454c984c2f5ab488856228ed72b7d3a82\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7749cd4ba98ba6bf6926264fcbe7965bea18d7e676968ba415fc428425b68d8e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7036,7 +7528,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"d4ba03edc2d38e6bcc8e1a826d77767d68bdd087f327a87b9e468f808f16944f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"c45f7e56fd95185b8d69a78c6c34fe5d6a9de01820a61795b83a33a3ba9980d8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7075,7 +7567,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"d4ba03edc2d38e6bcc8e1a826d77767d68bdd087f327a87b9e468f808f16944f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"c45f7e56fd95185b8d69a78c6c34fe5d6a9de01820a61795b83a33a3ba9980d8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7145,7 +7637,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"a69706c4ff997c18eba459104136b44ad2ea7b8a61fe9c97f5d30ccf8295e640\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"bf9788d692ffdd5a3685add04e6f83307f43ea3c255c65beba47e46e009679f5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7181,7 +7673,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"a69706c4ff997c18eba459104136b44ad2ea7b8a61fe9c97f5d30ccf8295e640\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"bf9788d692ffdd5a3685add04e6f83307f43ea3c255c65beba47e46e009679f5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7250,7 +7742,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"b4d6d732e9233b98ab8219c16db45f565d1019a021f743f3eb019edba0bd5080\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"ade563afe0f670b516bd7e964e111b29c24c1b10c901f0e99345955b62f7bcc8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7286,7 +7778,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"b4d6d732e9233b98ab8219c16db45f565d1019a021f743f3eb019edba0bd5080\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"ade563afe0f670b516bd7e964e111b29c24c1b10c901f0e99345955b62f7bcc8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7353,7 +7845,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"5726da0b116c529b300f28b265b4328000b45b47ae9a58a86490bba0625b99f2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7a32174d0bfadb7849ecfe8e09b3465af670612dc5dc2cbde350a51f94489a1b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7389,7 +7881,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"5726da0b116c529b300f28b265b4328000b45b47ae9a58a86490bba0625b99f2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7a32174d0bfadb7849ecfe8e09b3465af670612dc5dc2cbde350a51f94489a1b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7450,7 +7942,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"955365c45aaf11224689a4f4129fbd548fb87dc6f971010b7404f15649a82bfe\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"594a8848e60f31627d4861c708a2d3b499d2ea1bf2f1bbb6d35358c203fc75f6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7563,7 +8055,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"955365c45aaf11224689a4f4129fbd548fb87dc6f971010b7404f15649a82bfe\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"594a8848e60f31627d4861c708a2d3b499d2ea1bf2f1bbb6d35358c203fc75f6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7661,7 +8153,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"23a3123d96776f6da5ca5cd2619cdb5ead45847df39dcb9be579bf60d92027b9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"56af26a58a1f5b84eb800cb0b387819a3e493d5b6b52dd28069b2da01635665c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7766,7 +8258,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"23a3123d96776f6da5ca5cd2619cdb5ead45847df39dcb9be579bf60d92027b9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"56af26a58a1f5b84eb800cb0b387819a3e493d5b6b52dd28069b2da01635665c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7865,7 +8357,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"9cdf25f2e634f7dec59963d70f52b52f311d1232e729e6eca2662fc515d544b1\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"66d93a2beadb3120c6418c48758cd427cf95c1ee636ac45883f4f7d64c03d541\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -7954,7 +8446,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"9cdf25f2e634f7dec59963d70f52b52f311d1232e729e6eca2662fc515d544b1\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"66d93a2beadb3120c6418c48758cd427cf95c1ee636ac45883f4f7d64c03d541\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -8052,7 +8544,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"13fff00f19e9c010cd9028ef95369fb5d0fb1b410e427a3db3cef1da6d5fcb56\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"573eb02b010b3e372ca2fb99f923d31f7b2007b3f83104f1ac05cdd2f224800f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -8165,7 +8657,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"13fff00f19e9c010cd9028ef95369fb5d0fb1b410e427a3db3cef1da6d5fcb56\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"573eb02b010b3e372ca2fb99f923d31f7b2007b3f83104f1ac05cdd2f224800f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -8263,7 +8755,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"a900d83c35300bcf4d9326ade3ded4cd55904352ec4284e72583acbf1e05862d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"eca34f134156ad67eb59f1b4a34ce78a63fb3b8083693325f6f2c7139cce4b7b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -8335,7 +8827,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"a900d83c35300bcf4d9326ade3ded4cd55904352ec4284e72583acbf1e05862d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"eca34f134156ad67eb59f1b4a34ce78a63fb3b8083693325f6f2c7139cce4b7b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9209,7 +9701,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"9eff3502733e6d7bb0111840d91cfbd7e20e2293496d663633d19767533de92f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"4bb35eb1162202e9553756dd9c460e40758139d155b046808ceae3a29fc3eddc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9257,7 +9749,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"9eff3502733e6d7bb0111840d91cfbd7e20e2293496d663633d19767533de92f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"4bb35eb1162202e9553756dd9c460e40758139d155b046808ceae3a29fc3eddc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9345,7 +9837,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"3689224d4bdab451ba04683d45c1f223af9782e298152099ebfb36d351fe704e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"bb387e4c024239ddab668d432d0460099d56a9357a3143673295edf1d04a29c2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9393,7 +9885,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"3689224d4bdab451ba04683d45c1f223af9782e298152099ebfb36d351fe704e\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"bb387e4c024239ddab668d432d0460099d56a9357a3143673295edf1d04a29c2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9481,7 +9973,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"4be85c8a786abd68f3024c75fbb9449b53acfc96ea06fb071a9facbc3ce24ffb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"609e9cc18be6caa5db2a99aa4bb9b6a2abdb1dae7c72bc4765506c56313c6ac2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9529,7 +10021,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"4be85c8a786abd68f3024c75fbb9449b53acfc96ea06fb071a9facbc3ce24ffb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"609e9cc18be6caa5db2a99aa4bb9b6a2abdb1dae7c72bc4765506c56313c6ac2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9617,7 +10109,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f4d8b31bde13113dee50ac056e034eb1becc117b8d1f2d3cf2fd94bd5c793c55\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"2d724298a4ad43a41fb0bc487a294efd45b0792bbb0e0959372ed2f47603bbc9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9665,7 +10157,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f4d8b31bde13113dee50ac056e034eb1becc117b8d1f2d3cf2fd94bd5c793c55\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"2d724298a4ad43a41fb0bc487a294efd45b0792bbb0e0959372ed2f47603bbc9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9743,7 +10235,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"b5e437eae468333e78a204ee27e2d40dc3c4e0c48a9b79cc2712ce4e2b7dfe8f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"acf57d8adac3d4ba1dd029a7c0f630751b8b0e2e8769bd9ce8e098072244ecac\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9791,7 +10283,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"b5e437eae468333e78a204ee27e2d40dc3c4e0c48a9b79cc2712ce4e2b7dfe8f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"acf57d8adac3d4ba1dd029a7c0f630751b8b0e2e8769bd9ce8e098072244ecac\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9868,7 +10360,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f065b374ef2897938498b32eb475d7126f5ced1abbd8cf10c272e13708e6f61a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"74085cb891cee9ed4578c033221f340e0cee007156f4f946753255555b7d4b15\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9916,7 +10408,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f065b374ef2897938498b32eb475d7126f5ced1abbd8cf10c272e13708e6f61a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"74085cb891cee9ed4578c033221f340e0cee007156f4f946753255555b7d4b15\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -9987,7 +10479,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"6938ecd95bb2994c0b865a087370ce182ecb2c66aee997b9f75bfedbddf10035\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"76f6c47196a69c825173b73625e3cb9e5576c36803231b3c89d912cfd8284cf4\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10035,7 +10527,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"6938ecd95bb2994c0b865a087370ce182ecb2c66aee997b9f75bfedbddf10035\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"76f6c47196a69c825173b73625e3cb9e5576c36803231b3c89d912cfd8284cf4\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10108,7 +10600,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"350fbe9b778f8096b3864fa62f35c742f15940be60253e7d2d63a9b939105612\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"ec9ecea42e78a5885aa1139b5a45e48467a290ae86d4c643007a9a493f168a23\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10156,7 +10648,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"350fbe9b778f8096b3864fa62f35c742f15940be60253e7d2d63a9b939105612\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"ec9ecea42e78a5885aa1139b5a45e48467a290ae86d4c643007a9a493f168a23\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10235,7 +10727,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"ee52ca350e652429d9823f6dae970767185bb7cff0164ae1e11052d56a055792\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"e88e51dd2634279e7ad85eed9bdb1e2f765e2d27f98b92ac3e3c044fab4aafe3\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10283,7 +10775,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"ee52ca350e652429d9823f6dae970767185bb7cff0164ae1e11052d56a055792\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"e88e51dd2634279e7ad85eed9bdb1e2f765e2d27f98b92ac3e3c044fab4aafe3\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10362,7 +10854,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"112594ca3e466d5a79e163bf926520f7e4f82b9a50f4bad5e714f2a024df9f0a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"be891af3b8960f7ca218c14e5a14e4f24175275284241d17546e0b97fef038d2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10410,7 +10902,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"112594ca3e466d5a79e163bf926520f7e4f82b9a50f4bad5e714f2a024df9f0a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"be891af3b8960f7ca218c14e5a14e4f24175275284241d17546e0b97fef038d2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10489,7 +10981,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"535e945de9bf93c0b01581ba79bb6849cc10ef91a1554ece1072fbce666440ff\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"3ea28d24d019ac396301d1963a99e327a9fcf7eaccb5910e3374bb67f326bf42\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10537,7 +11029,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"535e945de9bf93c0b01581ba79bb6849cc10ef91a1554ece1072fbce666440ff\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"3ea28d24d019ac396301d1963a99e327a9fcf7eaccb5910e3374bb67f326bf42\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10616,7 +11108,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"d690e115b1d17b89631b5b20408915923226b35cc12ec5ba122d0a9a9694949b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"6a20a01a6f042784ec7179b3e0eccbb49911134b6f2ee9ad9871fa69f658f144\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10664,7 +11156,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"d690e115b1d17b89631b5b20408915923226b35cc12ec5ba122d0a9a9694949b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"6a20a01a6f042784ec7179b3e0eccbb49911134b6f2ee9ad9871fa69f658f144\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10746,7 +11238,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"ce5170a76f0ebff9b568700ee18610f86097f55062c06058947e5933b61df6b8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"19e87f9085e385947bc9702a1b4ee70f81fb8fdab1110afd44026e5a34176a47\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10794,7 +11286,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"ce5170a76f0ebff9b568700ee18610f86097f55062c06058947e5933b61df6b8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"19e87f9085e385947bc9702a1b4ee70f81fb8fdab1110afd44026e5a34176a47\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10876,7 +11368,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"fe1cf210df1a940f8da4bfb93e089364106aefc0dd73182d389663a256b0554b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"2e577c2565d8cb8ae4660a990847396cef588f6a17f6890e26cd6f9b8727f8c5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10924,7 +11416,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"fe1cf210df1a940f8da4bfb93e089364106aefc0dd73182d389663a256b0554b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"2e577c2565d8cb8ae4660a990847396cef588f6a17f6890e26cd6f9b8727f8c5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -10976,7 +11468,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"054464871bd060a765b1acf00ad6d160bfe5e6e81b0ee93746527e097165178c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"f4810b3137ff1e97876ce8c6bf1146e43127a6299f7cbd830bd902b43d6d25cb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11012,7 +11504,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"054464871bd060a765b1acf00ad6d160bfe5e6e81b0ee93746527e097165178c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"f4810b3137ff1e97876ce8c6bf1146e43127a6299f7cbd830bd902b43d6d25cb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11068,7 +11560,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"1e99d9b2536879925cca75b79c40459a0ec6beb9fcc2f64f47c88b3cf4654021\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"c04a34763a02faf1efd6cec8e88c8c2c81d8323ea5a0030f75a115917d959b8c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11104,7 +11596,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"1e99d9b2536879925cca75b79c40459a0ec6beb9fcc2f64f47c88b3cf4654021\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"c04a34763a02faf1efd6cec8e88c8c2c81d8323ea5a0030f75a115917d959b8c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11160,7 +11652,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"923106de101be72cdc9e10ce7fc469d33cdd5efcff6b318b04e673ffddc230ae\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"90133039bf1f509a83129a93fb6bb99eaea3b8c9123a5d1950bba4285a30bea9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11202,7 +11694,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"923106de101be72cdc9e10ce7fc469d33cdd5efcff6b318b04e673ffddc230ae\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"90133039bf1f509a83129a93fb6bb99eaea3b8c9123a5d1950bba4285a30bea9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11248,7 +11740,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"c797366376aaa3998b0483cbba55d8666cbbdec38e08947d168656c9fe1b0f84\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"9ffdf1b08a346722d06a07aa28c5bd313f075cb624d354bf5c2c71c73eff5d7d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11290,7 +11782,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"c797366376aaa3998b0483cbba55d8666cbbdec38e08947d168656c9fe1b0f84\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"9ffdf1b08a346722d06a07aa28c5bd313f075cb624d354bf5c2c71c73eff5d7d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11340,7 +11832,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"61b552e1ed5683d92bf41bf56dc9856800b39e503fc7fdb6e415aba6e96c9180\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7e682f34eea6ee05b2999a76c84463c29b5e41e11176955f7f77478bfcd18460\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ]
    ],
    "files": {},
@@ -11370,7 +11862,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"61b552e1ed5683d92bf41bf56dc9856800b39e503fc7fdb6e415aba6e96c9180\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7e682f34eea6ee05b2999a76c84463c29b5e41e11176955f7f77478bfcd18460\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ]
    ],
    "events": []
@@ -11404,7 +11896,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"3a796caaffead7a6baca20c5eb1191516d4170fecddd0be95dac6b137e2884eb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"78bf7bc08d2d6abf8f2c2954ce0414e8aa69befec9d3756f65bd464843c60479\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11440,7 +11932,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"3a796caaffead7a6baca20c5eb1191516d4170fecddd0be95dac6b137e2884eb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"78bf7bc08d2d6abf8f2c2954ce0414e8aa69befec9d3756f65bd464843c60479\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11480,7 +11972,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"a865ee20ee61e64f7333847b2d99069d47e9d1fb44766e137c093477278686ba\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"a0abf4dedb1019796b83b93cf10f9b5d6a40700d82ad541789249c22ecf281ef\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11522,7 +12014,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"a865ee20ee61e64f7333847b2d99069d47e9d1fb44766e137c093477278686ba\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"a0abf4dedb1019796b83b93cf10f9b5d6a40700d82ad541789249c22ecf281ef\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11596,13 +12088,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"6154946ad5f4cf72ec05395f9a08c716760066b39c1afa02a931dd82bd0a0e81\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"f30ae9effc75b652a2515783832050b4dd8f788a21721cdc2eaa71d0d66a8810\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -11632,13 +12130,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"6154946ad5f4cf72ec05395f9a08c716760066b39c1afa02a931dd82bd0a0e81\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"f30ae9effc75b652a2515783832050b4dd8f788a21721cdc2eaa71d0d66a8810\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -11700,13 +12204,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"5f2da7d19e915b93ed9ca64e65317760b298688407e386068c4567a405c5e516\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"b689594fc4fa8f0e14f707fc7665ebbc4357b418b6b82f173973148b29d6a601\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":2,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -11736,13 +12246,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"5f2da7d19e915b93ed9ca64e65317760b298688407e386068c4567a405c5e516\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"b689594fc4fa8f0e14f707fc7665ebbc4357b418b6b82f173973148b29d6a601\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":2,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -11804,13 +12320,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"19ba0e5706b3319917e062db332a94a77319d9ef330377dd59e12388524e00a3\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"1b311207a7be01936633f57f4cf0ce5e0e4e97bfe69be66893b5142962be5468\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":false,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -11840,13 +12362,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"19ba0e5706b3319917e062db332a94a77319d9ef330377dd59e12388524e00a3\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"1b311207a7be01936633f57f4cf0ce5e0e4e97bfe69be66893b5142962be5468\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":false,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -11908,13 +12436,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"1d6e2501929ceda0661d3c2dfbb9afec81c3005b19b840f3218ca6d1f15ef373\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7183a1025da0e14e7edcdff7ed5dd4e828936f9f8aa697cdfdc8cef7515619eb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":true,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -11944,13 +12478,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"1d6e2501929ceda0661d3c2dfbb9afec81c3005b19b840f3218ca6d1f15ef373\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"7183a1025da0e14e7edcdff7ed5dd4e828936f9f8aa697cdfdc8cef7515619eb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":true,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -12012,13 +12552,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"1e9d2c29d399d6b932034c7a8878349a9ba190d0e67e60e61a39b35a6a5c6a70\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"31e72c8f95ae0c5391e2c8b2ec39d6583a6e95ebd8662d53f7f1d705898d71e9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"offline\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -12048,13 +12594,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"1e9d2c29d399d6b932034c7a8878349a9ba190d0e67e60e61a39b35a6a5c6a70\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"31e72c8f95ae0c5391e2c8b2ec39d6583a6e95ebd8662d53f7f1d705898d71e9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"offline\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -12116,13 +12668,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"a61a5d9d61630809f44f803d6c4d4244135e45d8b6c0c9014c60e9af87abfdd6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"579b54f2fbec13a51235311a3953094fa9a0dbdd7779487a18a3e245d575affb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"worker\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -12152,13 +12710,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"a61a5d9d61630809f44f803d6c4d4244135e45d8b6c0c9014c60e9af87abfdd6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"579b54f2fbec13a51235311a3953094fa9a0dbdd7779487a18a3e245d575affb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"worker\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -12220,13 +12784,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"2c977dc06a5e971ebbbc618ef578c884311f20054154cb5aa46e754c88885396\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"71e2c62621bd298720528953a88daf93155f56be779b16cd8a7fe8c06afc5649\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"projects\":[\"q\"],\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -12256,13 +12826,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"2c977dc06a5e971ebbbc618ef578c884311f20054154cb5aa46e754c88885396\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"71e2c62621bd298720528953a88daf93155f56be779b16cd8a7fe8c06afc5649\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"projects\":[\"q\"],\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -12324,13 +12900,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"bdfedfe3d4674c8916def489c78a757233f384102c74739c80d570112c1950e9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"2613a93d4a876e1723a83bf64ac48b0565364c9e2193fdfac05eb56212823000\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"projects\":[\"p\"],\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -12360,13 +12942,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"bdfedfe3d4674c8916def489c78a757233f384102c74739c80d570112c1950e9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"2613a93d4a876e1723a83bf64ac48b0565364c9e2193fdfac05eb56212823000\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"projects\":[\"p\"],\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -12428,13 +13016,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"c9882b35ffa9d7b208910cd1b134eda66947d04d3b2572f67f07f3fdace17175\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"0d424dbe89b62462583e535bd23a8cd7537489b6a0da555806fb70f7365f1973\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767000000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -12464,13 +13058,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"c9882b35ffa9d7b208910cd1b134eda66947d04d3b2572f67f07f3fdace17175\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"0d424dbe89b62462583e535bd23a8cd7537489b6a0da555806fb70f7365f1973\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767000000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -12532,13 +13132,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"5888eb65747189dd8ba8d7a31a4e3776d7ba6e5cc3541ad151a8b109e8c8d1ff\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"61acf20fcd5effde5e8fae1594ceb2bcb032ad77ea99b709bd95b951a70be3ef\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -12568,13 +13174,19 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"5888eb65747189dd8ba8d7a31a4e3776d7ba6e5cc3541ad151a8b109e8c8d1ff\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"61acf20fcd5effde5e8fae1594ceb2bcb032ad77ea99b709bd95b951a70be3ef\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -12636,7 +13248,13 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"8b0dbfdb4430aac95f89a1b52e5a89813233f4cf98dff94f04bfcf0871bdb2e3\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"ebeff2acacbca63acf1a211414e7f64f605a60d06f2af36746159524481e11f7\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -12666,7 +13284,468 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"8b0dbfdb4430aac95f89a1b52e5a89813233f4cf98dff94f04bfcf0871bdb2e3\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"ebeff2acacbca63acf1a211414e7f64f605a60d06f2af36746159524481e11f7\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ]
+   ],
+   "events": []
+  },
+  {
+   "name": "advisor_available no project",
+   "fn": "advisor_available",
+   "args": [
+    {
+     "id": "o1",
+     "rev": 1,
+     "project": "p",
+     "standing": {
+      "seconds": 60,
+      "advisor": {
+       "profile": "adv",
+       "revision": 3,
+       "until": 1767000500,
+       "limit": 2,
+       "seconds": 600
+      }
+     },
+     "target": 0.5,
+     "window": 3600,
+     "guardrails": [
+      "refund_rate"
+     ],
+     "stop": {
+      "max": 1
+     },
+     "privacy": {
+      "k": 5
+     },
+     "denominator": "visits",
+     "metric": "orders",
+     "cohort": "all"
+    }
+   ],
+   "records": [
+    [
+     1,
+     "system",
+     "instance",
+     "{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"fb8b167ad7efbd9d827f3f9106509ae1\"}"
+    ],
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"8aa5d846bc88c6688501db0cf6dee160b36002dbed74766628f257a5b9330f33\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "profile",
+     "adv",
+     "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ]
+   ],
+   "files": {},
+   "expect": {
+    "error": [
+     "missing",
+     "project p not found"
+    ]
+   },
+   "after": [
+    [
+     1,
+     "system",
+     "instance",
+     "{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"fb8b167ad7efbd9d827f3f9106509ae1\"}"
+    ],
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"8aa5d846bc88c6688501db0cf6dee160b36002dbed74766628f257a5b9330f33\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "profile",
+     "adv",
+     "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ]
+   ],
+   "events": []
+  },
+  {
+   "name": "advisor_available allowed",
+   "fn": "advisor_available",
+   "args": [
+    {
+     "id": "o1",
+     "rev": 1,
+     "project": "p",
+     "standing": {
+      "seconds": 60,
+      "advisor": {
+       "profile": "adv",
+       "revision": 3,
+       "until": 1767000500,
+       "limit": 2,
+       "seconds": 600
+      }
+     },
+     "target": 0.5,
+     "window": 3600,
+     "guardrails": [
+      "refund_rate"
+     ],
+     "stop": {
+      "max": 1
+     },
+     "privacy": {
+      "k": 5
+     },
+     "denominator": "visits",
+     "metric": "orders",
+     "cohort": "all"
+    }
+   ],
+   "records": [
+    [
+     1,
+     "system",
+     "instance",
+     "{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"efbe4c3e12a7649646102a2f9b9b7ec8\"}"
+    ],
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"4d3ed68274d605df8d54c663ffab32c144d0e418011e96e401d46914e9d61ee6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "profile",
+     "adv",
+     "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{\"profiles\":[\"adv\"]}}"
+    ]
+   ],
+   "files": {},
+   "expect": {
+    "ok": true
+   },
+   "after": [
+    [
+     1,
+     "system",
+     "instance",
+     "{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"efbe4c3e12a7649646102a2f9b9b7ec8\"}"
+    ],
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"4d3ed68274d605df8d54c663ffab32c144d0e418011e96e401d46914e9d61ee6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "profile",
+     "adv",
+     "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{\"profiles\":[\"adv\"]}}"
+    ]
+   ],
+   "events": []
+  },
+  {
+   "name": "advisor_available not allowed",
+   "fn": "advisor_available",
+   "args": [
+    {
+     "id": "o1",
+     "rev": 1,
+     "project": "p",
+     "standing": {
+      "seconds": 60,
+      "advisor": {
+       "profile": "adv",
+       "revision": 3,
+       "until": 1767000500,
+       "limit": 2,
+       "seconds": 600
+      }
+     },
+     "target": 0.5,
+     "window": 3600,
+     "guardrails": [
+      "refund_rate"
+     ],
+     "stop": {
+      "max": 1
+     },
+     "privacy": {
+      "k": 5
+     },
+     "denominator": "visits",
+     "metric": "orders",
+     "cohort": "all"
+    }
+   ],
+   "records": [
+    [
+     1,
+     "system",
+     "instance",
+     "{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"20ff7e98a11e9258cf15d9fd2f3af1e1\"}"
+    ],
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"8b495fa6ecb0fd2c9950749a6cbec814c84872aeb8aff0d9cf7c6b8552a9d577\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "profile",
+     "adv",
+     "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{\"profiles\":[\"other\"]}}"
+    ]
+   ],
+   "files": {},
+   "expect": {
+    "ok": false
+   },
+   "after": [
+    [
+     1,
+     "system",
+     "instance",
+     "{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"20ff7e98a11e9258cf15d9fd2f3af1e1\"}"
+    ],
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"8b495fa6ecb0fd2c9950749a6cbec814c84872aeb8aff0d9cf7c6b8552a9d577\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "profile",
+     "adv",
+     "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{\"profiles\":[\"other\"]}}"
+    ]
+   ],
+   "events": []
+  },
+  {
+   "name": "advisor_available none named",
+   "fn": "advisor_available",
+   "args": [
+    {
+     "id": "o1",
+     "rev": 1,
+     "project": "p",
+     "standing": {
+      "seconds": 60,
+      "advisor": {
+       "profile": "adv",
+       "revision": 3,
+       "until": 1767000500,
+       "limit": 2,
+       "seconds": 600
+      }
+     },
+     "target": 0.5,
+     "window": 3600,
+     "guardrails": [
+      "refund_rate"
+     ],
+     "stop": {
+      "max": 1
+     },
+     "privacy": {
+      "k": 5
+     },
+     "denominator": "visits",
+     "metric": "orders",
+     "cohort": "all"
+    }
+   ],
+   "records": [
+    [
+     1,
+     "system",
+     "instance",
+     "{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"152f97fa6471e1a3ceb0bc37ae061252\"}"
+    ],
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"679f2718f0518e7f608826cefc00bbcee8b68f60315e928f212c17bf3b0ae79d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "profile",
+     "adv",
+     "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{\"profiles\":[]}}"
+    ]
+   ],
+   "files": {},
+   "expect": {
+    "ok": true
+   },
+   "after": [
+    [
+     1,
+     "system",
+     "instance",
+     "{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"152f97fa6471e1a3ceb0bc37ae061252\"}"
+    ],
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"679f2718f0518e7f608826cefc00bbcee8b68f60315e928f212c17bf3b0ae79d\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "profile",
+     "adv",
+     "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     6,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{\"profiles\":[]}}"
     ]
    ],
    "events": []
@@ -12715,7 +13794,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"45eb9665913a412e56a345934a8a23b98252d45cdb399c2e8564c8eb7c24bd62\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"684779a4f2b3cb206ec966e91e7e439701021ea41c5bdcd40e8a01f7281ff615\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -12737,6 +13816,12 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -12763,7 +13848,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"45eb9665913a412e56a345934a8a23b98252d45cdb399c2e8564c8eb7c24bd62\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"684779a4f2b3cb206ec966e91e7e439701021ea41c5bdcd40e8a01f7281ff615\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -12785,6 +13870,12 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -12836,7 +13927,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"280ac63427778cf91c624234bc278968d0e006c2f30071a330eba2c5696617fd\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"746d4b6ba95a82da2270a3cc87cf23b2e6e602e1dfe8068755809618ba5cba15\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -12858,6 +13949,12 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -12884,7 +13981,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"280ac63427778cf91c624234bc278968d0e006c2f30071a330eba2c5696617fd\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"746d4b6ba95a82da2270a3cc87cf23b2e6e602e1dfe8068755809618ba5cba15\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -12906,6 +14003,12 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -12957,7 +14060,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"268020f699ef7f7debb0a31b6fd0589fa3086e50a578c348f046ef096bc60808\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"37d76e9c10a0b3d48c6de06860fcd4ac4c7aac1e8c4e4a90f3893e79020d6726\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -12979,6 +14082,12 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -13005,7 +14114,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"268020f699ef7f7debb0a31b6fd0589fa3086e50a578c348f046ef096bc60808\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"37d76e9c10a0b3d48c6de06860fcd4ac4c7aac1e8c4e4a90f3893e79020d6726\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13027,6 +14136,12 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -13078,7 +14193,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"405d1ed62802520aee16c8e07546f9f551c79344e9d2a432bda918fa81997562\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"de2ffb19f521bb90e329dd94fd9c070c2d7d399338c7ee3a068d9f72f3393000\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13100,6 +14215,12 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -13126,7 +14247,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"405d1ed62802520aee16c8e07546f9f551c79344e9d2a432bda918fa81997562\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"de2ffb19f521bb90e329dd94fd9c070c2d7d399338c7ee3a068d9f72f3393000\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13148,6 +14269,12 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -13199,7 +14326,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"389263ae5f75eaf53961cfade3b3aa97c909cb40600d6ebfa8d7746031e4ad96\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"adb12d6b06272600964b34eee8f8612c5c5ee1a0a81434c426579fa7bda37028\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13221,6 +14348,12 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -13247,7 +14380,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"389263ae5f75eaf53961cfade3b3aa97c909cb40600d6ebfa8d7746031e4ad96\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"adb12d6b06272600964b34eee8f8612c5c5ee1a0a81434c426579fa7bda37028\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13269,6 +14402,12 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -13320,7 +14459,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"b3c5132ad8d2aca1189cac8ad4aec034af96500656a424ba233b3a9a91695fec\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"34a90e476fc485f1f328ccec18e7bf4fcc60cb1fbb922e1de1b58048bd817bd6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13336,6 +14475,12 @@
     ],
     [
      7,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     8,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -13362,7 +14507,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"b3c5132ad8d2aca1189cac8ad4aec034af96500656a424ba233b3a9a91695fec\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"34a90e476fc485f1f328ccec18e7bf4fcc60cb1fbb922e1de1b58048bd817bd6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13378,6 +14523,12 @@
     ],
     [
      7,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     8,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -13429,7 +14580,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"66971748900c9dd2f84c2a444bc3979a04d7fc8b3aa229fe1987125545235d78\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"27dbb66b337b35a7fdf65c987a7de4079af558da90208c988008275a1c792fa2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13445,6 +14596,12 @@
     ],
     [
      7,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     8,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -13471,7 +14628,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"66971748900c9dd2f84c2a444bc3979a04d7fc8b3aa229fe1987125545235d78\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"27dbb66b337b35a7fdf65c987a7de4079af558da90208c988008275a1c792fa2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13487,6 +14644,12 @@
     ],
     [
      7,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     8,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
@@ -13538,7 +14701,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"51112575f9beef4ca06f3e6ef1c5f11ca907159628105d9c7dd4c8ca6aa487bd\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"86446e7af2bc0e748c38ac640e1cd01cd4af2518d4a8b4958d5c4dac6e5999f9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13560,6 +14723,12 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":2,\"state\":\"submitted\"}"
@@ -13586,7 +14755,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"51112575f9beef4ca06f3e6ef1c5f11ca907159628105d9c7dd4c8ca6aa487bd\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"86446e7af2bc0e748c38ac640e1cd01cd4af2518d4a8b4958d5c4dac6e5999f9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13608,6 +14777,12 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":2,\"state\":\"submitted\"}"
@@ -13659,7 +14834,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"0f5c45201954a58830277c3d519863cdfd66ee53ca50db14e2db87d56d3af3f8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"6d8f54ded02be7e1891f23427bab211e6c990ce39777b057977ac3fd6361338b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13681,12 +14856,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "advisor_usage",
      "6d50e62de1b198cad72f1ed5a8de91873aa7ed50810db1ca6bae06912f707574",
      "{\"count\":2}"
@@ -13713,7 +14894,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"0f5c45201954a58830277c3d519863cdfd66ee53ca50db14e2db87d56d3af3f8\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"6d8f54ded02be7e1891f23427bab211e6c990ce39777b057977ac3fd6361338b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13735,12 +14916,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "advisor_usage",
      "6d50e62de1b198cad72f1ed5a8de91873aa7ed50810db1ca6bae06912f707574",
      "{\"count\":2}"
@@ -13792,7 +14979,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"913d44f10ea9c1c8df6a6959c73467af9c0f4361cfe74d0cace7b5dd2abdbc4c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"c385cddb8d9c50d718ce1ac0154d6bf58c974ec101889ed676ded04450614ca6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13811,6 +14998,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "files": {},
@@ -13837,7 +15030,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"913d44f10ea9c1c8df6a6959c73467af9c0f4361cfe74d0cace7b5dd2abdbc4c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"c385cddb8d9c50d718ce1ac0154d6bf58c974ec101889ed676ded04450614ca6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13856,6 +15049,12 @@
      "profile",
      "adv",
      "{\"authorized\":true,\"enabled\":true,\"expires\":1767001000,\"id\":\"adv\",\"metered\":false,\"provider\":\"anthropic\",\"rev\":3,\"roles\":[\"foreman\"]}"
+    ],
+    [
+     8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
     ]
    ],
    "events": []
@@ -13895,7 +15094,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"6ea6933d152b43e89e95e98660fe0e6e867eaac6c10ba6c7ef7350da539808d0\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"65206561d16bb94363d64a67f4ecb02252b4ae736795a046d9e2ca5207686837\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13917,12 +15116,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "mission_gap",
      "g1",
      "{\"active\":true,\"ticket\":\"t1\"}"
@@ -13949,7 +15154,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"6ea6933d152b43e89e95e98660fe0e6e867eaac6c10ba6c7ef7350da539808d0\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"65206561d16bb94363d64a67f4ecb02252b4ae736795a046d9e2ca5207686837\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -13971,12 +15176,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "mission_gap",
      "g1",
      "{\"active\":true,\"ticket\":\"t1\"}"
@@ -14019,7 +15230,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"4d24a0b2aba28736f89f7eb5c92fbe58beffcda1db596b1f0b167ed1f4c7cd53\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"e3cd50b5c114e7105de03a8901a61fc217a9ff9ab7059a24e693c01d98c7d71f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -14041,12 +15252,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "mission_gap",
      "g1",
      "{\"active\":true,\"ticket\":\"t1\"}"
@@ -14073,7 +15290,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"4d24a0b2aba28736f89f7eb5c92fbe58beffcda1db596b1f0b167ed1f4c7cd53\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"e3cd50b5c114e7105de03a8901a61fc217a9ff9ab7059a24e693c01d98c7d71f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -14095,12 +15312,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "mission_gap",
      "g1",
      "{\"active\":true,\"ticket\":\"t1\"}"
@@ -14143,7 +15366,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"4b6c7727695d557c0b17dc11cedeb98c6e74fd3b7dc59737fec6fba13d26ed5b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"625217d5c80ec8ba8f7ef34e7ca7432ce58f41a085d0ff4469f0becd14fcb2f6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -14165,12 +15388,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "mission_gap",
      "g1",
      "{\"active\":false,\"ticket\":\"t1\"}"
@@ -14197,7 +15426,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"4b6c7727695d557c0b17dc11cedeb98c6e74fd3b7dc59737fec6fba13d26ed5b\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"625217d5c80ec8ba8f7ef34e7ca7432ce58f41a085d0ff4469f0becd14fcb2f6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -14219,12 +15448,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "mission_gap",
      "g1",
      "{\"active\":false,\"ticket\":\"t1\"}"
@@ -14270,7 +15505,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f16a75f24f89baedc23d48c79dd817ab191e83522d7af9bdf8e511b317a21342\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"384716721b3dd1b0419216965d5bbfd204d6478b19ef0bd803f6d37c47aa14a9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -14292,12 +15527,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "mission_gap",
      "g1",
      "{\"active\":true,\"ticket\":\"t1\"}"
@@ -14324,7 +15565,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"f16a75f24f89baedc23d48c79dd817ab191e83522d7af9bdf8e511b317a21342\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"384716721b3dd1b0419216965d5bbfd204d6478b19ef0bd803f6d37c47aa14a9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -14346,12 +15587,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "mission_gap",
      "g1",
      "{\"active\":true,\"ticket\":\"t1\"}"
@@ -14394,7 +15641,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"584c668906d40e69f567035d32fe8ae2e64eae778dd5d7930fbfd12cad6afcdb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"b5359a647ae3198e29e977f34a79994448c9754c1e5959e8a788cd6887824907\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -14416,12 +15663,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "mission_gap",
      "g1",
      "{\"active\":true,\"ticket\":\"t1\"}"
@@ -14448,7 +15701,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"584c668906d40e69f567035d32fe8ae2e64eae778dd5d7930fbfd12cad6afcdb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"b5359a647ae3198e29e977f34a79994448c9754c1e5959e8a788cd6887824907\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -14470,12 +15723,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "mission_gap",
      "g1",
      "{\"active\":true,\"ticket\":\"t1\"}"
@@ -14518,7 +15777,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"6b3728e7d64ef50232fbb703f0edb2b405255035a2d2bb1465388cb70a31bedc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"308f6eb2cf51b757975a1b1e66396fd646794a3cfce06aa92996f3399df2463c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -14540,12 +15799,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "mission_gap",
      "g1",
      "{\"active\":true,\"ticket\":\"t1\"}"
@@ -14572,7 +15837,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"6b3728e7d64ef50232fbb703f0edb2b405255035a2d2bb1465388cb70a31bedc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"308f6eb2cf51b757975a1b1e66396fd646794a3cfce06aa92996f3399df2463c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -14594,12 +15859,18 @@
     ],
     [
      8,
+     "project",
+     "p",
+     "{\"id\":\"p\",\"policy\":{}}"
+    ],
+    [
+     9,
      "ticket",
      "t1",
      "{\"id\":\"t1\",\"rev\":1,\"state\":\"submitted\"}"
     ],
     [
-     9,
+     10,
      "mission_gap",
      "g1",
      "{\"active\":true,\"ticket\":\"t1\"}"

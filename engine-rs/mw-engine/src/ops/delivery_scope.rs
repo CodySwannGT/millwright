@@ -210,10 +210,14 @@ pub fn authorize(
                     other?;
                 }
             }
-            hit = Some(py::merge(
-                &result,
-                json!({"cached": true, "reused_from": py::item(&proof, "id")?, "elapsed": 0.0}),
-            ));
+            hit = if super::reach::trusted(c, std::slice::from_ref(&result))? {
+                Some(py::merge(
+                    &result,
+                    json!({"cached": true, "reused_from": py::item(&proof, "id")?, "elapsed": 0.0}),
+                ))
+            } else {
+                None
+            };
         }
         planned.push((check, Some(json!(artifact)), Some(signature), hit));
     }
@@ -250,6 +254,10 @@ pub fn execute(
                 Some(_) => return Err(Error::raised("TypeError")),
             };
             let plan = py::item(run, "plan")?.clone();
+            if py::truthy(py::get(run, "place", &Value::Null)?) {
+                // A check on another machine (reach.check). `run` routes those before any effect.
+                return Err(crate::routed(super::reach::ROUTE));
+            }
             let mut result = execution::run(c, &plan, &path, policy, check, None)?;
             if py::within(check, &json!("compare_paths"))? {
                 let selected = selected_files(check, &plan, sources)?;

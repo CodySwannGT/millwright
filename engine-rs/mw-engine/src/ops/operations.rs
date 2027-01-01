@@ -609,6 +609,10 @@ pub const KNOWLEDGE: &[(&str, &str)] = &[
         "Retrieve source and facts {project,query,scope?,limit?}",
     ),
     (
+        "ontology.ask",
+        "Ask what is known, without internal details, for an agent anywhere {project,query,limit?}",
+    ),
+    (
         "ontology.put",
         "Define {project,id,scope,aliases,meaning,links?,source,expected?}",
     ),
@@ -913,6 +917,11 @@ pub const GUARDRAILS: &[(&str, &str)] = &[
         "Record that agent's report. Keeps each answer that holds up {project,report}",
     ),
     (
+        "guardrail.watch",
+        "Let an approved agent examine the project by itself, within limits \
+         {project,profile,revision,until,limit,seconds,expected?} or {project,stop:true}",
+    ),
+    (
         "guardrail.assess",
         "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,\
          ask_client?,ask?,replaces?,respondent_kind?,expected?}",
@@ -1204,6 +1213,10 @@ pub const OPS: &[(&str, &str)] = &[
     ),
     ("worker.revoke", "Fence worker {id}"),
     (
+        "worker.reach",
+        "Let the factory run sessions on another machine {id,host,slots?,expected?} or stop that {id,enabled:false}",
+    ),
+    (
         "credential.grant",
         "Enroll local file or Bitwarden {ref,file,project,action,expires,actors,bitwarden?,url?,ticket?}",
     ),
@@ -1347,7 +1360,7 @@ pub const TICKET_START: &[(&str, &str)] = &[
     ),
     (
         "start.set",
-        "Preview or approve one standing yes for a project's tickets {project,expected,tickets:everything|chosen|ask,limits?:{ticket_seconds,ticket_cash,day_tickets,day_seconds,day_cash,chain},ready?:[status or label],hold?:[status or label],authors?:[login],waiting?:leave|include,approve?}",
+        "Preview or approve one standing yes for a project's tickets {project,expected,tickets:everything|chosen|ask,limits?:{ticket_seconds,ticket_cash,day_tickets,day_seconds,day_cash,chain},ready?:[status or label],hold?:[status or label],authors?:[login],agent?:{profile,revision,until,seconds},tell?:{ask,working,person,done},waiting?:leave|include,approve?}",
     ),
 ];
 

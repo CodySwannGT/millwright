@@ -616,7 +616,28 @@ fn sample_inner(c: &mut Store, policy: &Map<String, Value>, job: &Value) -> Resu
     // This is a rebuildable cache. Its checksum belongs to the same transaction as the canonical
     // schedule sample, so interruption becomes visible.
     let stamp = now();
+    let idle = super::metric_events::idle_seconds();
     let empty = json!({});
+    let mut seen = py::get(previous.as_ref().unwrap_or(&empty), "idle", &json!([]))?.clone();
+    if let Some(idle) = idle {
+        let kept = py::iterate(&seen)?;
+        let fresh = match kept.last() {
+            None => true,
+            Some(last) => {
+                let then = py::iterate(last)?
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| Error::raised("IndexError"))?;
+                let gap = py::sub(&json!(stamp), &then)?;
+                !(py::le(&json!(0), &gap)? && py::lt(&gap, &json!(30))?)
+            }
+        };
+        if fresh {
+            let mut next: Vec<Value> = kept.last().cloned().into_iter().collect();
+            next.push(json!([stamp, idle]));
+            seen = json!(next);
+        }
+    }
     let sampled = py::get(previous.as_ref().unwrap_or(&empty), "sampled", &json!(0))?.clone();
     let sampled_i = sampled
         .as_i64()
@@ -631,7 +652,7 @@ fn sample_inner(c: &mut Store, policy: &Map<String, Value>, job: &Value) -> Resu
     c.wake_by((if capture { stamp } else { sampled_i }) + HOST_INTERVAL);
     let record = json!({
         "sha256": sha256_hex(&data), "bytes": data.len(), "time": stamp, "last": hash(job)?,
-        "sampled": if capture { json!(stamp) } else { sampled }, "host": host,
+        "sampled": if capture { json!(stamp) } else { sampled }, "idle": seen, "host": host,
     });
     c.put(
         "telemetry",

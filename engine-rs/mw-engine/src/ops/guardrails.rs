@@ -956,6 +956,7 @@ pub fn report(c: &mut Store, p: &Value) -> Result<Value, Error> {
     let mut result = summarize(
         project, &state, &records, &found, &hints, recorded, &changes,
     )?;
+    let examination = super::guardrail_look::status(c, p, &areas, &json!(steps))?;
     if let Some(Value::Array(proposals)) = result.get_mut("proposals") {
         for proposal in proposals {
             if is(&proposal["property"], "tests") && !active.is_empty() {
@@ -967,7 +968,7 @@ pub fn report(c: &mut Store, p: &Value) -> Result<Value, Error> {
     let mut out = json!({
         "schema": 1, "project": project, "index": state, "pins": pins, "advisory": true,
         "areas": areas, "next": steps, "people": corrections::people(&areas)?,
-        "history": history, "changes": changes,
+        "examination": examination, "history": history, "changes": changes,
     });
     if let (Value::Object(out), Value::Object(rest)) = (&mut out, result) {
         for (k, v) in rest {

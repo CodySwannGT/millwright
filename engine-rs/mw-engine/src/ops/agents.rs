@@ -1435,6 +1435,14 @@ pub fn launch(
         let limit_n = exact_limit(&limit)?;
         if truthy(get(&p, "response_edits")?) {
             spec["response"] = response_edits::offer(at(t, "scope")?, &as_dict(&paths), &prior)?;
+        } else {
+            // `known.put` lays what the factory knows beside the source. Python serves it for now,
+            // and `run` hands itself over before any effect.
+            super::knowledge::unported()?;
+        }
+        if truthy(get(x, "place")?) {
+            // A session on another machine (reach.launch). `run` routes those before any effect.
+            return Err(crate::routed(super::reach::ROUTE));
         }
         let (cmd, name) = native(&p, &tmp, Some(&limit))?;
         env.push(("DOCKER_HOST".into(), checks::private_docker()?));
@@ -1538,6 +1546,10 @@ pub fn launch(
         "profile_changed",
         "",
     )?;
+    if !exhausted && !truthy(get(&x, "place")?) {
+        // Another machine has a login of its own.
+        super::agent_limit::worked(c, &x)?;
+    }
     // A rejected edit still consumed resources. Preserve observations before validation.
     let usage = with(
         at(&r, "usage")?,

@@ -58,7 +58,8 @@ pub const RUNTIME: &[&str] = &[
 /// `_WORD`: "sk-" also ends the first half of task-list and desk-setup. Behind another letter it is
 /// no key when only ordinary words and numbers follow. The counts are bounds, so that a long row of
 /// such words costs little time.
-const WORD: &str = r"(?:[A-Z]?[a-z]{1,30}(?:[A-Z][a-z]{1,30}){0,6}[0-9]{0,8}|[A-Z]{1,30}[0-9]{0,8}|[0-9]{1,12}[a-z]{0,3})";
+/// The last choice is e2e, b2b, a11y, i18n.
+const WORD: &str = r"(?:[A-Z]?[a-z]{1,30}(?:[A-Z][a-z]{1,30}){0,6}[0-9]{0,8}|[A-Z]{1,30}[0-9]{0,8}|[0-9]{1,12}[a-z]{0,3}|[a-zA-Z]{1,2}[0-9]{1,2}[a-zA-Z]{1,2})";
 
 /// `_WORDS` without its closing look-ahead `(?![a-zA-Z0-9_-])`.
 fn words() -> String {
@@ -2251,6 +2252,8 @@ mod tests {
             "tas\x6b-abcdefghijklmnopqrstuvwxyzabcdefghijklmnop",
             "xs\x6b-proj-QWERTYUIOPasdfghjklZXCVBNM1234567890",
             "ris\x6b-assessment-for-the-quarterly-planning-cycle-v2",
+            "tas\x6b-e2e-and-b2b-checks-with-a11y-and-i18n-strings",
+            "tas\x6b-e2e-b2b-a11y-i18n-e2e-b2b-a11y-i18n-x9y9z",
             "as\x6b-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789__--",
             // Split so this source holds no key a secret check would refuse.
             concat!(

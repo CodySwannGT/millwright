@@ -37,6 +37,7 @@ const CATEGORIES: &[(&str, &[&str])] = &[
             "start_budget",
             "start_risk",
             "start_chain",
+            "prepare_not_approved",
         ],
     ),
     ("hold", &["held", "on_hold"]),
@@ -62,10 +63,19 @@ const CATEGORIES: &[(&str, &[&str])] = &[
         ],
     ),
     ("attempt_limit", &["attempt_limit"]),
-    ("worker", &["revoked", "commission_required", "no_agent"]),
+    (
+        "worker",
+        &["revoked", "commission_required", "no_agent", "agent_stuck"],
+    ),
     (
         "capacity",
-        &["capacity", "worker_busy", "machine_busy", "start_day"],
+        &[
+            "capacity",
+            "worker_busy",
+            "machine_busy",
+            "start_day",
+            "agent_limit",
+        ],
     ),
     ("verification", &["ci_backpressure"]),
 ];

@@ -12,7 +12,7 @@
 use super::outcome_evidence;
 use crate::py;
 use mw_core::digest;
-use mw_store::{Error, FALLBACK};
+use mw_store::{Error, FALLBACK, Store};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, params_from_iter};
 use serde_json::{Map, Value, json};
@@ -464,6 +464,87 @@ pub fn host_sample(home: &Path) -> Result<Value, Error> {
         }
     }
     Ok(Value::Object(sample))
+}
+
+/// `idle_seconds()`: idle time of all processors since the start of the system. None where it
+/// cannot be read. On Linux the wait for a disk does not count: more work would wait there too. A
+/// Mac counts it as idle and does not say how much it was. Shadow builds read the comparison clock,
+/// as `engine-rs/shadow/python_entry.py` makes Python's, since idle time is never reproducible.
+pub fn idle_seconds() -> Option<f64> {
+    if let Some(clock) = mw_store::shadow_clock() {
+        return Some(clock as f64);
+    }
+    // SAFETY: sysconf reads a constant.
+    #[allow(unsafe_code)]
+    let tick = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if tick <= 0 {
+        return None;
+    }
+    idle_ticks().map(|ticks| ticks as f64 / tick as f64)
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+unsafe extern "C" {
+    // <mach/mach_port.h>, in libSystem; the libc crate does not declare it.
+    fn mach_port_deallocate(
+        task: libc::mach_port_t,
+        name: libc::mach_port_t,
+    ) -> libc::kern_return_t;
+}
+
+#[cfg(target_os = "macos")]
+fn idle_ticks() -> Option<u64> {
+    // user, system, idle, nice
+    let mut ticks = [0u32; 4];
+    let mut size: libc::mach_msg_type_number_t = 4;
+    // SAFETY: host_statistics writes at most `size` integers into `ticks`; the host port is given
+    // back, since each mach_host_self adds a reference.
+    #[allow(unsafe_code, deprecated)]
+    let failed = unsafe {
+        let host = libc::mach_host_self();
+        let failed = libc::host_statistics(
+            host,
+            libc::HOST_CPU_LOAD_INFO,
+            ticks.as_mut_ptr().cast(),
+            &mut size,
+        );
+        mach_port_deallocate(libc::mach_task_self(), host);
+        failed
+    };
+    (failed == 0).then_some(u64::from(ticks[2]))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn idle_ticks() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/stat").ok()?;
+    let first = text.split_inclusive('\n').next()?;
+    py::split(first).get(4)?.parse().ok()
+}
+
+/// `free_cores(c, host)`: processors that were idle over the last minute or so. Where that is not
+/// known, what the load leaves. The load also counts work that waits, so it makes a machine look
+/// busier than it is.
+pub fn free_cores(c: &Store, host: &Value) -> Result<Value, Error> {
+    let cores = json!(super::work::cpu_count());
+    let idle = idle_seconds();
+    let when = json!(mw_store::now());
+    let telemetry = c.get("telemetry", "scheduler")?.unwrap_or_else(py::dict);
+    let seen = py::get(&telemetry, "idle", &json!([]))?.clone();
+    for pair in py::iterate(&seen)? {
+        let items = py::iterate(&pair)?;
+        let [then, before] = items.as_slice() else {
+            return Err(Error::raised("ValueError"));
+        };
+        let Some(idle) = idle else { continue };
+        let idle = json!(idle);
+        let gap = py::sub(&when, then)?;
+        if py::le(&json!(20), &gap)? && py::le(&gap, &json!(180))? && py::le(before, &idle)? {
+            let rate = py::truediv(&py::sub(&idle, before)?, &gap)?;
+            return Ok(if py::lt(&rate, &cores)? { rate } else { cores });
+        }
+    }
+    py::sub(&cores, py::get(host, "host.load", &json!(0))?)
 }
 
 fn dig(v: &Value) -> Result<String, Error> {

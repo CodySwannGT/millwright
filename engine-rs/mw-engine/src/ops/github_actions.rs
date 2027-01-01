@@ -936,7 +936,7 @@ fn delivery_preflight(c: &mut Store, candidate: &Value, review: bool) -> Result<
 
 /// `delivery.report(c, candidate, key)`.
 fn delivery_report(c: &mut Store, candidate: &Value, key: &Value) -> Result<Value, Error> {
-    super::delivery::report(c, candidate, key)
+    super::delivery::report(c, candidate, key, false)
 }
 
 /// `delivery_baseline.for_merge(c, project, candidate, manifest, remote, baseline)`.

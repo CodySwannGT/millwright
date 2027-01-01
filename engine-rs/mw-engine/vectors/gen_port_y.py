@@ -271,6 +271,31 @@ def guardrail_cases(cases):
     cases.append({"fn": "guardrail_inventory.capture", "args": [small, dict(report, files={}), "app", None],
                   "expect": outcome(guardrail_inventory.capture, {k: bytes.fromhex(v) for k, v in small.items()},
                                     dict(report, files={}), "app", None)})
+    # Commands behind variables, starters and their options; lines of a manifest that allow a rule.
+    starters = {
+        "Makefile": "check:\n" + "".join("\t" + line + "\n" for line in [
+            'FOO=1 BAR="x y" npm run lint', "npm -w pkg run eslint", "pnpm exec jest", "npx --yes prettier --check .",
+            "cargo +nightly clippy", "cargo clippy", "uv run --with ruff ruff check", "poetry run mypy src",
+            "go run ./cmd/audit", "go run honnef.co/go/tools/cmd/staticcheck", "go tool golangci-lint run",
+            "bundle exec rubocop", "python3 -m pytest", "python -X dev -m mypy", 'python3 -c "print(1)"',
+            "periphery scan", "periphery", "npm install eslint", "exec semgrep --config auto",
+            "make lint; gitleaks detect && trivy fs .", "swift run swiftlint", "mint run swiftformat",
+            "A='q' B=(x) eslint", "yarn --cwd web run stylelint", "uv run ./tools/lint", "bun x", "cargo --version",
+            "PYTHONPATH=. python3.12 -I -m ruff check ."]),
+        "Cargo.toml": '[lints.clippy]\nunwrap_used = { level = "allow" }\nexpect_used = "deny"\n'
+                      'todo = { level = \'allow\', priority = 1 }\n',
+    }
+    starters_report = dict(report, rules=[
+        dict(path="Cargo.toml", line=2, kind="rule", id="clippy::unwrap_used", tool="manifest"),
+        dict(path="Cargo.toml", line=3, kind="rule", id="clippy::expect_used", tool="manifest"),
+        dict(path="Cargo.toml", line=4, kind="rule", id="clippy::todo", tool="quality"),
+        dict(path="Cargo.toml", line=2, kind="rule", id="clippy", tool="clippy"),
+        dict(path="Cargo.toml", line=3, kind="rule", id="semgrep", tool="manifest", value="allow"),
+    ])
+    hexed_starters = {k: v.encode().hex() for k, v in starters.items()}
+    cases.append({"fn": "guardrail_inventory.capture", "args": [hexed_starters, starters_report, "app", None],
+                  "expect": outcome(guardrail_inventory.capture, {k: v.encode() for k, v in starters.items()},
+                                    starters_report, "app", None)})
     huge = {"Makefile": "74" * (300 * 1024)}
     bare = dict(report, rules=[])
     cases.append({"fn": "guardrail_inventory.capture", "args": [huge, bare, "app", None],
