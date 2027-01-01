@@ -214,6 +214,15 @@ class Own(shared.Case):
         self.assertEqual((same["authorized"], same["source_changed"], same["version"]), (False, True, t.get("version", 0) + 1))
         self.assertNotEqual(ticket_start.text(same), ticket_start.text(t))
 
+    def test_a_title_that_somebody_changed_at_once_counts(self):
+        t = self.notice()
+        self.c.put("ticket", t["id"], dict(self.now(t), authorized=True))
+        self.speak()
+        self.issue(self.made[0], title="Leave the number out")
+        self.open(t)
+        same = self.now(t)
+        self.assertEqual((same["title"], same["authorized"], same["source_changed"], same["version"]), ("Leave the number out", False, True, t.get("version", 0) + 1))
+
     def test_signs_that_the_tracker_writes_in_its_own_way_are_no_change(self):
         t = self.notice()
         self.speak()

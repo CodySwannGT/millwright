@@ -123,6 +123,26 @@ class Handoff(unittest.TestCase):
         with self.assertRaisesRegex(Error, "route_retired"):
             c.call("integrations.configure", dict(route, expected=c.need("route", "prior")["rev"]))
 
+    def test_rules_of_another_version_for_titles_do_not_stop_the_move(self):
+        x = self.fixture(test_github_app.AppBinding)
+        c = x.c
+        del x.cfg["label"]
+        x.authorize()
+        c.call("integrations.configure", dict(project="shop", id="prior", provider="github", origin="http://127.0.0.1:38000",
+                                              actions=["sync"], consent=True, creator="tracker", target="Shop/web"))
+        with patch.object(signals, "http", return_value=[item(42)]), patch.object(signals, "clean", side_effect=Error("sensitive")):
+            self.assertEqual(c.call("integrations.sync", dict(id="prior"))["count"], 1)
+        self.assertTrue(signals.stands_in(c.all("ticket")[0]["title"]))
+        args = dict(from_route="prior", id="source")
+        x.response.read.return_value = json.dumps([dict(item(42), title="Another title")]).encode()
+        with self.assertRaisesRegex(Error, "handoff_mismatch"):
+            c.call("integrations.handoff", args)
+        x.response.read.return_value = json.dumps([item(42)]).encode()
+        c.call("integrations.handoff", dict(args, approve=c.call("integrations.handoff", args)["plan_sha256"]))
+        self.assertEqual(c.call("integrations.sync", dict(id="source"))["count"], 1)
+        t, = c.all("ticket")
+        self.assertEqual((t["external"], t["title"]), ("source/42", item(42)["title"]))
+
     def test_distinct_github_repositories_can_share_an_issue_number(self):
         x = self.fixture(test_signals.Routes)
         x.route("old", ["sync"], provider="github")
