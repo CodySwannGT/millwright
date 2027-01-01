@@ -1236,14 +1236,15 @@ def recover(c, *, drive=True):
                     recovered.append(run(c, {"ticket": t["id"], "continue": x["fence"]}))
                 except Error as error:
                     c.event("recovery.error", t["id"], dict(reason=error.code))
-        except Error as e:
+        except Exception as e:
+            reason = e.code if isinstance(e, Error) else f"unexpected_{type(e).__name__.lower()}"
             cp = None
             if c.get("workspace", x["id"]):
                 try:
                     cp = agents.snapshot(c, t, x)
                 except (Error, OSError):
                     pass
-            recovered.append(interrupted(c, t, x, e.code, cp))
+            recovered.append(interrupted(c, t, x, reason, cp))
     for t in c.all("ticket"):
         if t["state"] == "waiting" and (r := c.get("callback", digest(t["wait"]))):
             recovered.append(
