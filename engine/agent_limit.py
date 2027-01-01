@@ -26,7 +26,7 @@ def until(c, p, attempts=None):
     if row["until"] > at:
         return row["until"]
     trying = [a["started"] + TRY for a in (c.all("attempt") if attempts is None else attempts)
-              if a["state"] == "active" and a["route"]["profile"] == p["id"]]  # A rest is longer than a try, so no older one.
+              if a["state"] == "active" and a["route"]["profile"] == p["id"] and not a.get("place")]  # A rest is longer than a try, so no older one.
     return max(trying) if trying and max(trying) > at else None
 
 
