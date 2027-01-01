@@ -83,7 +83,7 @@ def take(c, t, provider, raw):
                 return
 
 
-def _hidden(text):
+def hidden(text):
     """A key in the source is worth a ticket. The key itself is not repeated."""
     import intake
 
@@ -98,7 +98,7 @@ def _submit(c, t, row):
 
     require(isinstance(row, dict) and {"title", "problem"} <= set(row) <= set(MOST)
             and all(isinstance(v, str) and v.strip() and len(v) <= MOST[k] for k, v in row.items()), "invalid_notice")
-    title, problem, where = (_hidden(row.get(k, "")).strip() for k in ("title", "problem", "where"))
+    title, problem, where = (hidden(row.get(k, "")).strip() for k in ("title", "problem", "where"))
     title = " ".join(title.split())
     name = _same(title)
     require(name, "invalid_notice")

@@ -114,7 +114,7 @@ jobs:
             test_signals.Routes.test_recovery_precedes_the_delayed_opening_status \
             test_signals.Routes.test_deployment_identity_preserves_repository_and_explicit_group \
             test_signals.Routes.test_lost_snapshot_and_reopening \
-            test_signals.Routes.test_unowned_and_uncertain test_knowledge_rank test_known \
+            test_signals.Routes.test_unowned_and_uncertain test_knowledge_rank test_known test_outside \
             test_verification_evidence test_guidance_delivery.GuidanceDelivery.test_policy_and_shadow_replay \
             test_guidance_delivery.GuidanceDelivery.test_snapshot_and_retries \
             test_quality.Quality.test_adopt_legacy_names_without_aliasing_a_readable_name \

@@ -44,6 +44,7 @@ def invoke(q, *, timer=False):
                     "enroll --help": "Preview, enroll or verify a project from GitHub or local Git sources",
                     "login --help": "Sign in to OpenAI or Anthropic on a factory or check both logins",
                     "session --help": "Measure one selected local session on an existing ticket",
+                    "door --help": "Let agents outside the factory ask and open tickets, each place with its own key",
                     "factory --help": "Local operator commands for AWS and SSH, agent skills and MCP",
                     "serve": "Run local controller until stopped",
                     "rpc": "JSON request on stdin",
@@ -76,6 +77,10 @@ def invoke(q, *, timer=False):
             import access
 
             access.authorize(c, q["token"], op, a)
+        elif restricted and str(q.get("token", "")).startswith("outside:"):
+            import outside
+
+            outside.authorize(c, q["token"], op)
         elif restricted:
             import ops
 
@@ -156,6 +161,10 @@ def invoke(q, *, timer=False):
                     "lanes.readiness",
                     "quality.guardrails",
                     "ontology.ask",
+                    "outside.ask",
+                    "outside.projects",
+                    "outside.tickets",
+                    "outside.list",
                     "intake.status",
                     "objective.result",
                     "capability.inventory",

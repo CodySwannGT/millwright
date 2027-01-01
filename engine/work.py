@@ -59,7 +59,7 @@ def drafted(t):
 
 
 def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None, ask=False,
-           noticed_in=None):
+           noticed_in=None, opened_by=None):
     project = c.need("project", a["project"])
     require(not a.keys() & {"lane", "lane_grant", "lane_source"}, "use_lanes_submit")
     worker_policy.validate(a)
@@ -172,6 +172,8 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
         t["episode"] = identity
     if noticed_in:
         t["noticed_in"] = noticed_in["id"]
+    if opened_by:
+        t["opened_by"] = opened_by
     if ask and ticket_start.active(c, a["project"]):
         t["own_approval"] = True
     if incident or not t["scope"] or not t["acceptance"]:
