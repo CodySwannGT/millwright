@@ -69,7 +69,9 @@ def _shown(name, question):
         return True
     said = question.get("said") or {}
     return said.get("state") == "covered" and said["standing"] in ("agrees", "unchecked", "unconfirmed") or any(
-        i["status"] == "holds" and i["kind"] in ("run", "statement", "factory") for i in question["evidence"])
+        # What a vendor says its product can do is no try either.
+        i["status"] == "holds" and (i["kind"] in ("run", "factory") or i["kind"] == "statement" and i["from"] == "client")
+        for i in question["evidence"])
 
 
 def recommend(c, p, areas, risks):

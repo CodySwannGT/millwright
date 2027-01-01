@@ -48,7 +48,7 @@ To change the approval, send it again with `expected` set to the current revisio
 | The same three hold and none of these risks applies | `prototype` |
 | One of the three is not shown, or nobody has said what the project handles | No tier. `missing` and `not_examined` say what is needed first |
 
-The examining agent says in `handles` what the project handles and cites the source. A word in a file name can suggest money. It only makes the advice stricter, is marked as a guess and ends when an agent has looked. A written plan to undo a release does not count as a try. A result, a release that the factory withdrew or a person's word does. `preview` is a ready `assurance.configure` request that only previews. `looser_than_recommended` marks a choice below the advice. A stricter choice is left alone. The tier covers the checks that the factory runs, not the project's own pipeline.
+The examining agent says in `handles` what the project handles and cites the source. A word in a file name can suggest money. It only makes the advice stricter, is marked as a guess and ends when an agent has looked. A written plan to undo a release does not count as a try, and neither does a vendor saying that its product can do it. A result, a release that the factory withdrew or a person's word does. `preview` is a ready `assurance.configure` request that only previews. `looser_than_recommended` marks a choice below the advice. A stricter choice is left alone. The tier covers the checks that the factory runs, not the project's own pipeline.
 
 For a project that was examined earlier, use `guardrail.look` with `all` once if `not_examined` stays filled.
 
