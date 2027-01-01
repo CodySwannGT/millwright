@@ -242,6 +242,25 @@ class Known(unittest.TestCase):
             with self.assertRaises(core.Error):
                 self.c.call("ontology.ask", dict(project="shop", **wrong))
 
+    def test_an_agent_outside_gets_the_facts_and_no_text_of_the_repository(self):
+        """Somebody may read the decisions of a project and not its source."""
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import millwright_mcp
+
+        source = {"rules.md": "# Rules\n\nThe guardian signs in the quiet room.\n", "guardian.py": "def guardian_signs():\n    version = 7  # guardian\n"}
+        repo(self.root / "signs", source)
+        self.c.call("project.adopt", dict(id="desk", repos=dict(app=str(self.root / "signs")), policy={}))
+        self.term(project="desk")
+        whole = self.c.call("ontology.ask", dict(project="desk", query="guardian signs", limit=20))
+        self.assertTrue(whole["facts"] and whole["documents"] and whole["sources"])
+        adapter = millwright_mcp.Quality("desk")
+        with patch.object(adapter, "rpc", lambda op, **args: self.c.call(op, args)):
+            given = adapter.invoke("project_knowledge", dict(query="guardian signs", limit=20))
+        self.assertEqual(given["structuredContent"]["facts"], whole["facts"])
+        for text in ("quiet room", "guardian_signs", "version = 7", "rules.md", "guardian.py", *(row["text"] for row in whole["documents"] + whole["sources"])):
+            self.assertNotIn(text, json.dumps(given), text)
+
     def test_a_working_agent_finds_it_beside_the_source_and_it_never_comes_back(self):
         """An ordinary process stands in for the container. It gets the same folder and the same assignment."""
         self.term()
