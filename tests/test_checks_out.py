@@ -450,7 +450,7 @@ class Host(shared.Machine):
             # Checks and sessions have slots of their own. A second check finds none.
             self.assertEqual(self.answer(self.job())[0], 75)
             end(p)
-            self.assertEqual((p.wait(timeout=20), p.stdout.read()), (1, b""))
+            self.assertEqual((p.wait(timeout=20), p.stdout.read()), (75, b""))
             self.gone()
 
     def test_a_killed_client_is_no_result(self):

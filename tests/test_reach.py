@@ -452,6 +452,20 @@ class Host(Machine):
         self.does("edit")
         self.assertEqual(self.answer(*self.job())[0], 0)
 
+    def test_a_lost_connection_is_never_a_failed_session(self):
+        """Usually nobody hears this answer. When only one direction broke, the factory does."""
+        self.does("slow")
+        for end in (lambda p: p.stdin.close(), lambda p: p.send_signal(signal.SIGHUP), lambda p: p.send_signal(signal.SIGTERM)):
+            (self.far / "began").unlink(missing_ok=True)
+            p = self.ask(*self.job())
+            until = time.monotonic() + 20
+            while not (self.far / "began").exists():
+                self.assertLess(time.monotonic(), until)
+                time.sleep(.02)
+            end(p)
+            self.assertEqual((p.wait(timeout=30), p.stdout.read()), (75, b""))
+            self.nothing_left()
+
     def test_two_factories_on_one_account_leave_each_other_alone(self):
         self.does("slow")
         first = self.ask(*self.job())
