@@ -75,6 +75,7 @@ pub mod host_settings;
 pub mod improvement;
 pub mod index_rows;
 pub mod intake;
+pub mod intake_past;
 pub mod intake_words;
 pub mod intent;
 pub mod intent_sources;

@@ -7,10 +7,6 @@
   "sha256": "sha256:741a1f918adff512100a66f3d34ef33b01fdd4c498457fcb12ba8a798a2e115d",
   "what": "Reading what the code host enforces: read, refresh and schedule. Rust holds what reads the kept settings (current, leads, cite, observe). guardrail.look is Python's; Rust routes tick when schedule would read a repository."
  },
- "engine/intake.py": {
-  "sha256": "sha256:1a4d5252d7088ca2611fd755d58400a99a0c2536f564f69d6e720216eeb74b30",
-  "what": "Intake since 1.40.62: questions that ask for access or a tool, sources a person said, work that left no change, what a session read of the project's past (intake_past.py) and intake.past. Rust routes every intake.* operation."
- },
  "engine/outside.py": {
   "sha256": "sha256:4b265c138e49213c4d031210eafc281eb40be96e9c5fb4853ee463122a0cdd79",
   "what": "Agents outside the factory: places, their keys, questions and tickets (outside.*). Rust declines every outside: token as a restricted caller, and routes the owner's outside.* operations."

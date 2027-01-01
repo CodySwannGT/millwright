@@ -58,6 +58,8 @@ const SOURCES: usize = 40; // per page
 const LEVELS: [&str; 3] = ["high", "medium", "low"];
 const RESULTS: [&str; 3] = ["done", "failed", "blocked"];
 const OPEN: [&str; 3] = ["trying", "tried", "graded"];
+/// What a question asks a person for.
+const KINDS: [&str; 3] = ["fact", "access", "tool"];
 const FINISHED: [&str; 2] = ["completed", "observing"];
 const FILE: usize = 64 << 10;
 const PATCH: usize = 96 << 10;
@@ -851,6 +853,7 @@ fn source_kind(kind: &str) -> Option<&'static [&'static str]> {
         "commit" => &["kind", "repo", "revision"],
         "answer" => &["kind", "id"],
         "link" => &["kind", "ref"],
+        "said" => &["kind", "ref"],
         _ => return None,
     })
 }
@@ -867,7 +870,7 @@ fn sources(
     require(
         !list.is_empty(),
         "source_required",
-        "Cite where this comes from: a line, a commit, a link or a person's answer.",
+        "Cite where this comes from: a line, a commit, a link, a ticket or a review, or a person's answer.",
     )?;
     let mut result = Vec::new();
     let mut lines = Vec::new();
@@ -906,9 +909,18 @@ fn sources(
                 };
                 result.push(with(item, vec![("mark", json!(hash(&json!(said))?))]));
             }
+            "said" => {
+                // A ticket, a review or a message. It may have no address that others can open.
+                let said = py::split(prose(&m["ref"], 300, "invalid_source")?).join(" ");
+                result.push(with(item, vec![("ref", json!(said))]));
+            }
             _ => {
                 let ok = matches!(&m["ref"], Value::String(r) if LINK.fullmatch(r).is_some());
-                require(ok, "invalid_source", "")?;
+                require(
+                    ok,
+                    "invalid_source",
+                    "A link starts with https:// and has no query. Without one, use said and name the place.",
+                )?;
                 let link = prose(&m["ref"], 400, "invalid_source")?.to_string();
                 result.push(with(item, vec![("ref", json!(link))]));
             }
@@ -1204,6 +1216,52 @@ fn unchecked(c: &Store, p: &Value, since: &Value) -> Result<Vec<Value>, Error> {
     Ok(result)
 }
 
+/// `_allowed(rows, asked)`: access or tools that a person has answered about since the last
+/// session began.
+fn allowed(rows: &[Value], asked: &[Value]) -> Result<Vec<Value>, Error> {
+    let began = match rows.last() {
+        Some(r) => py::at(r, "began")?.clone(),
+        None => json!(0),
+    };
+    let (mut out, fact) = (Vec::new(), json!("fact"));
+    for q in asked {
+        let kind = py::get(q, "kind", &fact)?;
+        if !is(kind, "fact")
+            && is(py::at(q, "state")?, "answered")
+            && py::le(&began, py::at(q, "answered")?)?
+        {
+            out.push(py::at(q, "key")?.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// `_places(rows)`: what sessions have read about the project's past, and what they could not.
+/// The latest word about a place counts.
+fn past_places(rows: &[Value]) -> Result<Value, Error> {
+    let mut found: Vec<(String, Value)> = Vec::new();
+    for r in rows {
+        let none = json!([]);
+        for row in py::iterate(py::get(r, "past", &none)?)? {
+            let place = casefold(text(py::at(&row, "place")?)?);
+            let kept = with(&row, vec![("round", py::at(r, "number")?.clone())]);
+            match found.iter_mut().find(|(k, _)| *k == place) {
+                Some(entry) => entry.1 = kept,
+                None => found.push((place, kept)),
+            }
+        }
+    }
+    let (mut read, mut not_read) = (Vec::new(), Vec::new());
+    for (_, x) in found {
+        if has(&x, "why") {
+            not_read.push(x);
+        } else {
+            read.push(json!({"place": py::at(&x, "place")?, "round": py::at(&x, "round")?}));
+        }
+    }
+    Ok(json!({"read": read, "not_read": not_read}))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn steps(
     live: Option<&Value>,
@@ -1213,6 +1271,7 @@ fn steps(
     places: &Placed,
     unchecked: &[Value],
     old: bool,
+    allowed: &[Value],
 ) -> Result<Vec<Value>, Error> {
     let mut out = Vec::new();
     if let Some(live) = live {
@@ -1259,6 +1318,12 @@ fn steps(
         );
     }
     let due = !v.done || old || !lost.is_empty() || !conflicts.is_empty();
+    if due && !allowed.is_empty() {
+        out.push(
+            json!({"do": "arrange", "owner": "agent", "questions": allowed,
+                        "why": words::step("arrange")}),
+        );
+    }
     let short = (NEEDED - v.streak).max(1) * PER_ROUND as i64 - unseen as i64;
     if due && short > 0 {
         out.push(
@@ -1299,6 +1364,7 @@ fn public_question(q: &Value) -> Result<Value, Error> {
     let mut out = Map::new();
     for k in [
         "key",
+        "kind",
         "version",
         "ask",
         "matters",
@@ -1426,31 +1492,33 @@ pub fn status(c: &Store, p: &Value) -> Result<Value, Error> {
         }
         pages.insert(name.clone(), page);
     }
+    let allowed = allowed(&rows, &asked)?;
+    let next = steps(
+        live.as_ref(),
+        &v,
+        unseen.len(),
+        &lost,
+        &places,
+        &unchecked,
+        old,
+        &allowed,
+    )?;
     let summaries: Vec<Value> = rows.iter().map(summary).collect::<Result<_, _>>()?;
+    let past = past_places(&rows)?;
     Ok(object(vec![
         ("schema", json!(1)),
         ("project", pid(p)?.clone()),
         ("state", json!(state)),
         ("clean_rounds", json!(v.streak.min(NEEDED))),
         ("needed", json!(NEEDED)),
-        (
-            "next",
-            Value::Array(steps(
-                live.as_ref(),
-                &v,
-                unseen.len(),
-                &lost,
-                &places,
-                &unchecked,
-                old,
-            )?),
-        ),
+        ("next", Value::Array(next)),
         ("rounds", Value::Array(summaries)),
         (
             "tasks",
             json!({"rev": py::at(&record, "rev")?, "chosen": tasks_of(&record)?.len(), "untried": unseen.len()}),
         ),
         ("questions", Value::Object(counts)),
+        ("past", past),
         ("untested_pages", json!(untested)),
         ("files", Value::Object(pages)),
         ("limits", json!(words::LIMITS)),
@@ -2060,7 +2128,8 @@ fn oldest_first(p: &Value, tasks: Vec<Value>) -> Result<Vec<Value>, Error> {
             mirror(p, repo)?,
             &["rev-list", "--count", text(py::at(t, "done")?)?],
         )?;
-        Ok(vec![json!(int(&count)?)])
+        // Work that left no change shows in no folder, so it waits.
+        Ok(vec![json!(has(t, "did")), json!(int(&count)?)])
     })
 }
 
@@ -2399,15 +2468,42 @@ fn repair(c: &mut Store, a: &Value) -> Result<Value, Error> {
     let p = c.need_value("project", py::at(&r, "project")?)?;
     let state = py::at(&r, "state")?;
     require(is(state, "graded"), "wrong_step", &py::str(state))?;
+    let chosen = py::iterate(py::at(&r, "tasks")?)?;
+    let mut tried: Vec<Value> = Vec::new();
+    for t in tasks_of(&record_of(c, pid(&p)?)?)? {
+        let id = py::at(&t, "id")?;
+        if py::value::member(&chosen, id)? {
+            match tried.iter_mut().find(|x| py::eq(&x["id"], id)) {
+                Some(x) => *x = t,
+                None => tried.push(t),
+            }
+        }
+    }
+    // The history shows a finished change. What else the team did stands nowhere but here.
+    let mut results = Vec::new();
+    for row in py::iterate(py::at(py::at(&r, "grade")?, "results")?)? {
+        let task = py::at(&row, "task")?;
+        let t = tried
+            .iter()
+            .find(|x| py::eq(&x["id"], task))
+            .ok_or_else(|| Error::raised("KeyError"))?;
+        results.push(match t.get("did") {
+            Some(did) => with(&row, vec![("did", did.clone())]),
+            None => row,
+        });
+    }
+    // Read before anything is written, so that what only Python can read declines before any
+    // effect. Python reads it after the pages and grade.json, which nothing here reads.
+    let before = super::intake_past::view(c, &p, &tried)?;
     let ((), root) = folder(c, py::at(a, "output")?, |root| {
         let kept = pages(c, &p, root, true)?;
-        let results = py::at(py::at(&r, "grade")?, "results")?;
-        placed_ok(root, "grade.json", &pretty(results))?;
+        placed_ok(root, "grade.json", &pretty(&Value::Array(results)))?;
+        placed_ok(root, "past.json", &pretty(&before))?;
         let asked = questions(c, pid(&p)?)?;
         placed_ok(
             root,
             "README.md",
-            words::fix(&p, &asked, &kept, None)?.as_bytes(),
+            words::fix(&p, &asked, &kept, Some(&before))?.as_bytes(),
         )?;
         Ok(())
     })?;
@@ -2469,8 +2565,8 @@ fn choose_tasks(c: &mut Store, p: &Value, a: &Value) -> Result<Value, Error> {
     let rows = items(
         py::get(a, "tasks", &none)?,
         64,
-        &["id", "repo", "done", "ask"],
-        &[],
+        &["id", "repo", "ask"],
+        &["done", "at", "did"],
         "invalid_intake",
     )?;
     let drop = py::get(a, "drop", &none)?;
@@ -2517,6 +2613,44 @@ fn choose_tasks(c: &mut Store, p: &Value, a: &Value) -> Result<Value, Error> {
             Value::String(r) if obj(py::at(p, "mirrors")?)?.contains_key(r) => r.as_str(),
             _ => return Err(Error::new("invalid_intake", "")),
         };
+        let mut rest: Vec<&str> = obj(row)?
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !matches!(*k, "id" | "repo" | "ask"))
+            .collect();
+        rest.sort_unstable();
+        require(
+            rest == ["done"] || rest == ["at", "did"],
+            "invalid_intake",
+            "A finished change needs done. Other work needs at, the commit the project was at, and did.",
+        )?;
+        if has(row, "did") {
+            // Work that left no change, such as a release, an alert or a monthly job.
+            let at = commit(p, repo, &row["at"])?;
+            listing(p, repo, &at)?;
+            let did = prose(&row["did"], 8000, "invalid_intake")?;
+            let ask = prose(&row["ask"], 4000, "invalid_intake")?;
+            let change = hash(&json!([casefold(&py::split(did).join(" "))]))?;
+            let task = object(vec![
+                ("id", row["id"].clone()),
+                ("repo", json!(repo)),
+                ("done", json!(at)),
+                ("base", json!(at)),
+                ("did", json!(did)),
+                ("ask", json!(ask)),
+                ("change", json!(change)),
+            ]);
+            for other in kept.iter().chain(added.iter()) {
+                require(
+                    !py::eq(py::at(other, "change")?, &task["change"]),
+                    "duplicate_task",
+                    &id,
+                )?;
+            }
+            known.insert(casefold(&id));
+            added.push(task);
+            continue;
+        }
         let done = commit(p, repo, &row["done"])?;
         let root = mirror(p, repo)?;
         let listed = git(root, &["rev-list", "--parents", "-n", "1", &done])?;
@@ -2574,7 +2708,7 @@ fn choose_tasks(c: &mut Store, p: &Value, a: &Value) -> Result<Value, Error> {
             task["holds"] = json!(holds);
         }
         for other in kept.iter().chain(added.iter()) {
-            if !is(py::at(other, "repo")?, repo) {
+            if !is(py::at(other, "repo")?, repo) || has(other, "did") {
                 continue;
             }
             let none = json!([]);
@@ -2711,7 +2845,9 @@ fn withdraw(
         &SOURCE_FIELDS,
         "invalid_intake",
     )?;
-    if is(py::at(prior, "importance")?, "high") && list.iter().all(|i| is(&i["kind"], "link")) {
+    if is(py::at(prior, "importance")?, "high")
+        && list.iter().all(|i| one_of(&i["kind"], &["link", "said"]))
+    {
         return Ok(Asked::Aside("source_required"));
     }
     let settled = if list.is_empty() {
@@ -2764,12 +2900,15 @@ fn ask(c: &Store, p: &Value, r: &Value, row: &Value) -> Result<Asked, Error> {
         "guess",
         "looked",
         "reopen",
+        "kind",
     ];
+    let fact = json!("fact");
     let ok = ["id", "ask", "matters", "importance"]
         .iter()
         .all(|k| m.contains_key(*k))
         && m.keys().all(|k| fields.contains(&k.as_str()))
-        && one_of(&m["importance"], &LEVELS);
+        && one_of(&m["importance"], &LEVELS)
+        && one_of(m.get("kind").unwrap_or(&fact), &KINDS);
     require(ok, "invalid_question", "")?;
     let prior = prior.filter(py::truthy);
     let replied = match &prior {
@@ -2782,6 +2921,19 @@ fn ask(c: &Store, p: &Value, r: &Value, row: &Value) -> Result<Asked, Error> {
     };
     if replied && !prior_open && !m.contains_key("reopen") {
         return Ok(Asked::Aside("already_answered"));
+    }
+    let asks_for = match &prior {
+        Some(q) => py::get(q, "kind", &fact)?.clone(),
+        None => fact.clone(),
+    };
+    let kind = m.get("kind").cloned().unwrap_or_else(|| asks_for.clone());
+    if let Some(q) = &prior
+        && told(&with(q, vec![("state", json!("open"))]))?.is_some()
+        && !py::eq(&kind, &asks_for)
+    {
+        // What somebody answered stays what it was asked for. Otherwise a yes could come to mean
+        // something else.
+        return Ok(Asked::Aside("needs_its_own_id"));
     }
     // Once a person has replied, asking again is allowed and only a person can make it hold things
     // up.
@@ -2833,6 +2985,9 @@ fn ask(c: &Store, p: &Value, r: &Value, row: &Value) -> Result<Asked, Error> {
         "invalid_question",
         "",
     )?;
+    if !is(&kind, "fact") {
+        data.insert("kind".into(), kind);
+    }
     for field in ["guess", "looked", "reopen"] {
         if let Some(v) = m.get(field) {
             let said = prose(v, 1000, "invalid_intake")?;
@@ -2844,7 +2999,7 @@ fn ask(c: &Store, p: &Value, r: &Value, row: &Value) -> Result<Asked, Error> {
     let version = match &prior {
         Some(q) => {
             let same = !m.contains_key("reopen")
-                && ["ask", "guess"].iter().all(|k| {
+                && ["ask", "guess", "kind"].iter().all(|k| {
                     py::eq(
                         obj(q).ok().and_then(|o| o.get(*k)).unwrap_or(&Value::Null),
                         data.get(*k).unwrap_or(&Value::Null),
@@ -2861,6 +3016,34 @@ fn ask(c: &Store, p: &Value, r: &Value, row: &Value) -> Result<Asked, Error> {
     };
     put(c, "intake_question", &id, &Value::Object(data), &expected)?;
     Ok(Asked::Saved)
+}
+
+/// `_list(value)`.
+fn listed(value: &Value) -> Result<&Vec<Value>, Error> {
+    match value {
+        Value::Array(l) if l.len() <= 40 => Ok(l),
+        _ => Err(Error::new("invalid_intake", "Send a list of at most 40.")),
+    }
+}
+
+/// `_went(field, rows)`: places that a session read or could not read. One that cannot be kept is
+/// named, so that it is easy to mend.
+fn went(field: &str, rows: Vec<Value>) -> Result<Vec<Value>, Error> {
+    let dash = json!("-");
+    for (no, row) in rows.iter().enumerate() {
+        let checked = prose(py::at(row, "place")?, 300, "invalid_intake")
+            .and_then(|_| prose(py::get(row, "why", &dash)?, 600, "invalid_intake"));
+        if let Err(e) = checked {
+            if !py::is_error(&e) {
+                return Err(e);
+            }
+            return Err(Error::new(
+                &e.code,
+                format!("{field}, entry {}: {}", no + 1, e.text()),
+            ));
+        }
+    }
+    Ok(rows)
 }
 
 /// `finish(c, a)`.
@@ -2999,6 +3182,19 @@ fn finish(c: &mut Store, a: &Value) -> Result<Value, Error> {
         ids.insert(canonical(&shown).map_err(|_| Error::raised("ValueError"))?);
     }
     require(ids.len() == list.len(), "duplicate_question", "")?;
+    let read: Vec<Value> = listed(m.get("read").unwrap_or(&none))?
+        .iter()
+        .map(|place| json!({"place": place}))
+        .collect();
+    let mut past = went("read", read)?;
+    let not_read = items(
+        m.get("not_read").unwrap_or(&none),
+        40,
+        &["place", "why"],
+        &[],
+        "invalid_intake",
+    )?;
+    past.extend(went("not_read", not_read.to_vec())?);
     let mut asked = Vec::new();
     let mut aside = Vec::new();
     for row in list {
@@ -3022,6 +3218,7 @@ fn finish(c: &mut Store, a: &Value) -> Result<Value, Error> {
             ("files", json!(names)),
             ("questions", Value::Array(asked)),
             ("read", Value::Object(pins)),
+            ("past", Value::Array(past)),
             ("claimed_ready", m["ready"].clone()),
         ],
     );
@@ -3087,8 +3284,15 @@ fn sheet(c: &mut Store, p: &Value, a: &Value) -> Result<Value, Error> {
             before.push_str(text(py::at(q, "reopen")?)?);
         }
         let empty = json!("");
-        let mut cells = Vec::new();
-        for k in ["ask", "matters", "guess", "looked"] {
+        let mut asks = text(py::at(q, "ask")?)?.to_string();
+        let kind = py::get(q, "kind", &Value::Null)?;
+        py::hashable(kind)?;
+        if let Some(yes) = kind.as_str().and_then(words::a_yes) {
+            asks.push('\n');
+            asks.push_str(yes);
+        }
+        let mut cells = vec![cell(&asks)];
+        for k in ["matters", "guess", "looked"] {
             cells.push(cell(text(py::get(q, k, &empty)?)?));
         }
         cells.push(cell(&before));
@@ -3699,8 +3903,16 @@ fn fields(op: &str) -> (&'static [&'static str], &'static [&'static str]) {
         "intake.repair" => (&["round", "output"], &[]),
         "intake.finish" => (
             &["round", "expected"],
-            &["files", "questions", "ready", "abandoned"],
+            &[
+                "files",
+                "questions",
+                "ready",
+                "abandoned",
+                "read",
+                "not_read",
+            ],
         ),
+        "intake.past" => (&["project"], &[]),
         "intake.status" => (&["project"], &[]),
         "intake.sheet" => (&["project"], &["output"]),
         "intake.answer" => (&["project"], &["answers", "file"]),
@@ -3726,7 +3938,9 @@ fn inner_fields(name: &str, x: &Value) -> Vec<&'static str> {
             "reopen",
             "withdraw",
             "sources",
+            "kind",
         ],
+        "not_read" => vec!["place", "why"],
         "wrong" => vec!["guess", "truth"],
         _ => {
             let kind = match x {
@@ -3751,7 +3965,14 @@ fn keep(row: &Value, fields: &[&str], place: &str, extra: &mut BTreeSet<String>)
             extra.insert(format!("{place}{k}"));
         }
     }
-    for name in ["results", "files", "questions", "wrong", "sources"] {
+    for name in [
+        "results",
+        "files",
+        "questions",
+        "not_read",
+        "wrong",
+        "sources",
+    ] {
         if let Some(Value::Array(list)) = out.get(name) {
             let kept = list
                 .iter()
@@ -3814,18 +4035,8 @@ fn reported(op: &str, a: &Value) -> Result<(Value, Vec<String>), Error> {
     Ok((Value::Object(merged), extra.into_iter().take(20).collect()))
 }
 
-/// The change of `engine/intake.py` since its port, which Python serves (engine-rs/routed.json):
-/// questions that ask for access or a tool, sources a person said, work that left no change,
-/// what a session read of the project's past (`intake_past.py`) and `intake.past`.
-pub const ROUTE: &str = "intake";
-
-/// Every intake operation reaches the change, so each goes to Python before any effect.
-pub fn handle(_c: &mut Store, _op: &str, _a: &Value) -> Result<Value, Error> {
-    Err(crate::routed(ROUTE))
-}
-
-/// The port as of 1.40.62, served again once the change is ported.
-pub fn handle_ported(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
+/// `handle(c, op, a)`.
+pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     require(c.role == "owner", "denied", "")?;
     let (a, ignored) = if has(a, "report") {
         reported(op, a)?
@@ -3868,6 +4079,7 @@ pub fn handle_ported(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error>
     let p = c.need("project", &safe(py::at(&a, "project")?)?)?;
     match op {
         "intake.status" => status(c, &p),
+        "intake.past" => super::intake_past::view(c, &p, &[]),
         "intake.tasks" => choose_tasks(c, &p, &a),
         "intake.begin" => begin(c, &p, &a),
         "intake.sheet" => sheet(c, &p, &a),

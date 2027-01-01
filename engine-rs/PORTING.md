@@ -123,6 +123,10 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
   took too long. `ticket_prepare` and `ticket_voice` were routed again at their new digests: the
   new reasons of `ticket_prepare` belong to its run, and `ticket_voice`'s `save`, `unmoved` and
   the `open` validation are ported.
+  `intake` was ported in full after 1.40.64, with the project's past (engine/intake_past.py:
+  `numbers`, `address`, `changes`, `view` and `intake.past`). A remote whose bracketed host
+  Python accepts and Rust cannot check (an IPvFuture address), or whose host is not ASCII,
+  declines before any effect: `intake.repair` reads the past before it writes a file.
 - `dispatch` resolves the home first, as `engine/controller.py` does with `Path(MW_HOME).resolve()`,
   so paths stored through a linked home name the real folder in both engines.
 
