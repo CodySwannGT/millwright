@@ -62,6 +62,7 @@ jobs:
           python3 -m compileall -q engine scripts tests examples
       - name: Build and install a disposable local package
         run: |
+          cargo fetch --locked
           make build NPM_CACHE_MODE=--prefer-offline
           python3 -B scripts/release.py install --prefix "$RUNNER_TEMP/platform" --feed "$PWD/dist" --trust "$PWD/dist/trust.pem"
       - name: Prepare the worker image and check the runner's sandboxed Chrome
