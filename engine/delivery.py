@@ -970,7 +970,7 @@ def report(c, candidate, key, landed=False):
     """The proof, if it still counts. What has `landed` goes on, even when the machine that checked it may not any more."""
     run = c.need("proof", candidate)
     require(run["passed"] and run["key"] == key and run["verifier"] == c.instance
-            and (landed or reach.trusted(c, run["tests"])), "proof_required")
+            and (landed or reach.trusted(c, reach.results(run))), "proof_required")
     for ref in run["evidence"]:
         c.read(ref)
     project = c.need("project", run["project"])
@@ -1011,7 +1011,7 @@ def verify_batch(c, p, candidate, run):
             run["evidence"].append(artifact)
             run.setdefault("private_evidence", []).append(artifact)
             import execution
-            check = execution.run(c, run["plan"], c.home / "artifacts" / artifact, policy, command)
+            check = execution.run(c, run["plan"], c.home / "artifacts" / artifact, policy, command, place=run.get("place"))
             check["artifact"] = artifact
             check["log_ref"] = c.blob(check.pop("log").encode())
             run["evidence"].append(check["log_ref"])
@@ -1059,7 +1059,7 @@ def verify(c, a):
         require(spec["execution"]["selected"], "execution_requirements")
     old = c.get("proof", cid, {})
     if (not a.get("fresh") and old.get("key") == key and old["passed"]
-            and not delivery_readiness.failed(c, p) and reach.trusted(c, old["tests"])):
+            and not delivery_readiness.failed(c, p) and reach.trusted(c, reach.results(old))):
         return dict(report(c, cid, key), cached=True)
     require(old.get("state") != "running" or old["updated"] + 600 < now(), "busy")
     import work
@@ -1219,7 +1219,7 @@ def verify(c, a):
         state = "unavailable" if reason in unavailable else "failed"
         run.update(state=state, reason=reason, message=str(e)[:1200])
     lost = run.get("reason") == "worker_lost"
-    if lost or any(x.get("place") and not x.get("cached") for x in run.get("tests", [])):
+    if run.get("place") and (lost or any(x.get("place") and not x.get("cached") for x in reach.results(run))):
         reach.settle(c, run["place"], *((run["reason"], run["message"]) if lost else ()), project=p["id"])
     require(c.need("proof", cid)["rev"] == started_proof["rev"], "superseded")
     delivery_scope.retain(c, run)
@@ -1249,6 +1249,7 @@ def land(c, a):
     t, p, _, _, _, key = preflight(c, cand)
     require(not (t.get("experiment") and a.get("defer_release")), "exposure_denied")
     waiver = None
+    current = heads(p)
     require(not (p.get("delivery_lane") and a.get("exception")), "lane_checks")
     if a.get("exception"):
         waiver = c.need("exception", cand["id"])
@@ -1264,7 +1265,10 @@ def land(c, a):
         for ref in proof["evidence"]:
             c.read(ref)
     else:
-        proof = report(c, cand["id"], key)
+        # An interrupted landing goes on with the proof it began with. Its record comes before the first move, so the
+        # record alone does not show that anything has landed.
+        began = c.get("pr", cand["id"], {}).get("verified_run") == c.need("proof", cand["id"])["run"]
+        proof = report(c, cand["id"], key, landed=began and any(current[n] == cand["pins"][n] for n in cand["changed"]))
     require(not proof.get("pending_prd") or a.get("defer_release") is True, "incomplete_prd")
     if p.get("delivery_lane"):
         required = set(t["lane_grant"]["target"]["checks"])
@@ -1272,7 +1276,6 @@ def land(c, a):
     unresolved = [x["id"] for x in c.all("pr") if x["project"] == p["id"]
                   and x["state"] == "exception" and x["id"] != cand["id"]]
     require(not unresolved, "outstanding_exception", str(unresolved))
-    current = heads(p)
     for n, base in cand["bases"].items():
         require(current[n] in (base, cand["pins"][n]), "stale_base", n)
     order = list(dict.fromkeys([*p["policy"].get("landing_order", []), *cand["changed"]]))

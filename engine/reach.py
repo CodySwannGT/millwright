@@ -70,6 +70,11 @@ def checker(c, p, t, running):
     return min(rows, key=lambda x: (used[x["id"]] / x["checks"], x["id"]))["id"] if rows else None
 
 
+def results(run):
+    """Every result of a check, also of the steps in between when a change touches several repositories."""
+    return [*run.get("tests", []), *(x for step in run.get("intermediate", []) for x in step["checks"])]
+
+
 def trusted(c, tests):
     """Whether these results still count. Those of another machine do only while it may check, without a break since then."""
     rows = [(x, c.get("reach", x["place"], {})) for x in tests if x.get("place")]

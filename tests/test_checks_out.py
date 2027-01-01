@@ -9,11 +9,12 @@ import time
 import unittest
 from unittest.mock import patch as mock
 
-from test_control import patch
+from test_control import patch, repo
 import test_reach as shared
 from test_reach import IMAGE, ROOT
 from core import Error, now
 import agents
+import delivery
 import delivery_checks
 import reach
 import work
@@ -242,6 +243,83 @@ class Out(Checking):
         self.assertFalse(check()["cached"])
         self.c.call("git.land", dict(candidate=cid))
 
+    def both(self):
+        """A change to two repositories of one project, checked on the other machine."""
+        for name in ("site", "api"):
+            repo(self.root / f"both-{name}", self.FILES)
+        rule = dict(id="unit", cwd="site", argv=["python3", "-m", "unittest"], cases=["test_f1"])
+        self.c.call("project.adopt", dict(id="both", repos={n: str(self.root / f"both-{n}") for n in ("site", "api")}, policy=dict(
+            workers=["far"], checks=[rule], required=["unit"], landing_order=["site", "api"])))
+        self.room.return_value = True
+        self.ticket("both", profile="offline", scope=["site/f1", "api/f1"], verification={"f1": ["unit"]},
+                    edits=[{n: patch("f1", "one\n", "two\n") for n in ("site", "api")}])
+        cid = self.c.call("run", dict(ticket="both-1", until="commit"))["candidate"]
+        self.room.return_value = False
+        self.other()
+        done = self.c.call("check.run", dict(candidate=cid))
+        self.assertEqual((done["place"], done["state"]), ("far", "passed"), done)
+        step, = done["intermediate"]  # Only the first repository has moved. That is tried there as well.
+        self.assertEqual((step["components"], step["checks"][0]["place"]), (["site"], "far"))
+        return cid
+
+    def land(self, cid, stop=None):
+        """Land it. With `stop` the process ends at the first move: right before or right after it."""
+        real = delivery.git
+
+        def git(*args, **more):
+            if stop and "update-ref" in args:
+                if stop == "after":
+                    real(*args, **more)
+                raise KeyboardInterrupt
+            return real(*args, **more)
+        with mock.object(delivery, "git", side_effect=git):
+            return self.c.call("git.land", dict(candidate=cid))
+
+    def moved(self, cid):
+        cand = self.c.need("candidate", cid)
+        now = delivery.heads(self.c.need("project", cand["project"]))
+        return [n for n in sorted(cand["changed"]) if now[n] == cand["pins"][n]]
+
+    def test_a_landing_that_has_begun_is_finished_without_the_permission(self):
+        cid = self.both()
+        with self.assertRaises(KeyboardInterrupt):
+            self.land(cid, "after")
+        self.assertEqual(self.moved(cid), ["site"])
+        self.c.call("worker.reach", dict(id="far", checks=0))
+        self.assertEqual(self.land(cid)["state"], "landed")
+        self.assertEqual(self.moved(cid), ["api", "site"])
+
+    def test_a_landing_that_has_moved_nothing_needs_the_permission(self):
+        cid = self.both()
+        with self.assertRaises(KeyboardInterrupt):
+            self.land(cid, "before")
+        self.assertEqual((self.moved(cid), self.c.need("pr", cid)["state"]), ([], "landing"))
+        self.c.call("worker.reach", dict(id="far", checks=0))
+        with self.assertRaises(Error) as raised:
+            self.land(cid)
+        self.assertEqual((raised.exception.code, self.moved(cid)), ("proof_required", []))
+
+    def test_only_the_proof_that_began_a_landing_can_finish_it(self):
+        cid = self.both()
+        with self.assertRaises(KeyboardInterrupt):
+            self.land(cid, "after")
+        self.c.call("check.run", dict(candidate=cid, fresh=True))  # Another proof, by the same machine.
+        self.c.call("worker.reach", dict(id="far", checks=0))
+        with self.assertRaises(Error) as raised:
+            self.land(cid)
+        self.assertEqual(raised.exception.code, "proof_required")
+
+    def test_the_steps_in_between_count_like_every_other_result(self):
+        cid = self.both()
+        proof = self.c.need("proof", cid)
+        for x in proof["tests"]:
+            del x["place"], x["grant"]
+        self.c.put("proof", cid, proof)
+        self.c.call("worker.reach", dict(id="far", checks=0))
+        with self.assertRaises(Error) as raised:
+            self.land(cid)
+        self.assertEqual(raised.exception.code, "proof_required")
+
     def test_a_reused_result_keeps_its_machine_and_loses_it_with_the_permission(self):
         rule = dict(id="unit", cwd="site", argv=["python3", "-m", "unittest"], cases=["test_f1"], components=["site"])
         self.policy(workers=["far"], checks=[rule])
@@ -258,7 +336,9 @@ class Out(Checking):
         self.c.put("proof", "other", dict(self.c.need("proof", "other"), state="passed"))
         self.c.put("reach", "far", dict(self.row(), resting={"one": dict(failed=1, away=0)}))
         self.assertEqual(again(), (None, [("far", True)]))  # This run is here. What it reuses was checked there.
-        self.assertEqual(self.rest()["failed"], 1)  # Nobody asked that machine anything.
+        self.other()
+        self.assertEqual(again(), ("far", [("far", True)]))
+        self.assertEqual(self.rest()["failed"], 1)  # Nobody asked that machine anything, either time.
         self.c.call("worker.reach", dict(id="far", checks=0))
         self.c.call("worker.reach", dict(id="far", checks=2))
         self.other()

@@ -65,7 +65,7 @@ The machine needs Python 3, Docker, an image with the agent's client and a login
 
 **Whoever controls a machine that checks can decide what passes, and so what lands.** Both sides have to agree to it for that reason, and the factory never does it by itself. Do not allow it on a machine where agents can do more than run a closed session.
 
-Take the permission away with `"checks":0`, or with `"enabled":false` when the machine does not answer. From then on nothing lands on a result of that machine: what it passed is checked again. That also holds after the machine gets a new permission or another `host`. What has landed before stays landed, and its release goes on.
+Take the permission away with `"checks":0`, or with `"enabled":false` when the machine does not answer. From then on nothing lands on a result of that machine: what it passed is checked again. That also holds after the machine gets a new permission or another `host`. What has landed before stays landed, and its release goes on. A landing that was interrupted after its first repository had moved is finished, so that the repositories fit together again.
 
 Look at it with `millwright list --kind reach`. Stop using it with `millwright worker reach '{"id":"builder1","enabled":false}'`, then remove the line from `authorized_keys`. A session that runs there at that moment still finishes.
 
