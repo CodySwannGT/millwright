@@ -4,6 +4,14 @@ const assert=require("node:assert/strict");
 const {createHash}=require("node:crypto");
 const read=require("node:fs").readFileSync;
 const {html,script,history,design,container,scenario,channel}=JSON.parse(read(0));
+// On Linux, D-Bus messages that arrive while the browser starts can crash it. Starting containers sends such messages.
+const env=process.platform==='linux' ? {...process.env,DBUS_SESSION_BUS_ADDRESS:'disabled:',DBUS_SYSTEM_BUS_ADDRESS:'disabled:'} : process.env;
+function crash(error){
+  if(error?.name==='TimeoutError') return; // Stopped for taking too long.
+  const [,number,name]=/Received signal (\d+)|signal=(SIG[A-Z]+)/.exec(String(error?.message)) || [];
+  const known=Object.entries(require('node:os').constants.signals).find(([key,value])=>key===name || value===Number(number));
+  return known && `The browser crashed while starting (${known[0]})`;
+}
 // A fixed layer can cover the version even when a keyboard can focus it.
 // Compare the composited button with the same layout minus only its lettering.
 async function visibleVersion(button,reader){
@@ -61,10 +69,10 @@ async function visibleVersion(button,reader){
 (async()=>{
   const browser=await chromium.launch({
     ...(channel === "chrome" ? {channel} : {}),
-    chromiumSandbox:true,
+    env,chromiumSandbox:true,
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND',
           '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']
-  });
+  }).catch(error=>{throw crash(error) || error});
   const evidence=[];
   try{
     const reader=await browser.newPage();

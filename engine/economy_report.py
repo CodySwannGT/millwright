@@ -12,16 +12,25 @@ from delivery_checks import cmd
 
 CHECK = """
 let stage='launch', failed=false;
+// On Linux, D-Bus messages that arrive while the browser starts can crash it. Starting containers sends such messages.
+const env=process.platform==='linux' ? {...process.env,DBUS_SESSION_BUS_ADDRESS:'disabled:',DBUS_SYSTEM_BUS_ADDRESS:'disabled:'} : process.env;
+function crash(error){
+ // Only the name of a known signal leaves the browser's log. A browser stopped for taking too long did not crash.
+ if(error?.name==='TimeoutError') return;
+ const [,number,name]=/Received signal (\\d+)|signal=(SIG[A-Z]+)/.exec(String(error?.message)) || [];
+ const known=Object.entries(require('os').constants.signals).find(([key,value])=>key===name || value===Number(number));
+ return known && 'crash '+known[0];
+}
 function fail(error){
  if(failed) return; // Preserve the first failure even if browser cleanup also fails.
  failed=true;
  process.exitCode=1;
- const reason=error?.name==='TimeoutError' ? 'timeout' : 'error';
+ const reason=stage==='launch' && crash(error) || (error?.name==='TimeoutError' ? 'timeout' : 'error');
  process.stdout.write('Browser replay '+reason+' at '+stage);
 }
 (async()=>{
  const {chromium}=require(process.argv[1]);
- const browser=await chromium.launch({chromiumSandbox:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']});
+ const browser=await chromium.launch({env,chromiumSandbox:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']});
  const outputs={};
  try {
   stage='input';
@@ -68,7 +77,7 @@ def measure(c, r, binding):
     if code:
         # The driver emits one fixed label on failure. Never forward a partial label or extra output.
         if code == 1 and re.fullmatch(
-            r"Browser replay (error|timeout) at (launch|input|close|(?:light|dark)\.(?:context|content|selection|close))", res
+            r"Browser replay (error|timeout|crash SIG[A-Z]{2,8}(?= at launch$)) at (launch|input|close|(?:light|dark)\.(?:context|content|selection|close))", res
         ):
             raise Error("executor_failed", res)
         raise Error("executor_failed", f"Browser replay exited with status {code}")
