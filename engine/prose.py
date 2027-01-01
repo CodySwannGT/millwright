@@ -27,6 +27,10 @@ au aux avec ce ces cette dans de des du elle est et il ils je la le les leur leu
 al como cu\u00e1l cu\u00e1ndo d\u00f3nde el en es esta este hay las lo los nos para por qu\u00e9 qui\u00e9n se su sus un una y""".split())
 
 
+# After these an "e" comes before the "s": boxes, matches.
+_HISS = ("s", "x", "z", "ch", "sh")
+
+
 def telling(query, words):
     """The words of a question that say what it is about. All of them when it has no others.
 
@@ -47,9 +51,27 @@ def named(values, asked):
     return names.intersection(word for text in flat for word in _WORD.findall(text))
 
 
+def forms(asked):
+    """The same words for one and for many. Who asks about refunds means what is written about a refund."""
+    found = set()
+    for word in asked:
+        if len(word) < 3 or not word.isalpha() or word != word.casefold():
+            continue
+        found.add(word + ("es" if word.endswith(_HISS) else "s"))
+        if word.endswith("y"):
+            found.add(word[:-1] + "ies")
+        if word.endswith("ies"):
+            found.add(word[:-3] + "y")
+        if word.endswith("s") and not word.endswith(("ss", "us", "is")):
+            found.add(word[:-1])
+            if word.endswith("es") and word[:-2].endswith(_HISS):
+                found.add(word[:-2])
+    return {word for word in found if len(word) > 2} - asked - _FILLER
+
+
 def missing(asked, page):
     """The words of a question that a page does not have, so that a reader sees how far the page answers it."""
-    return sorted(word for word in asked if not {word, word + "s", word.removesuffix("s"), word.removesuffix("es")} & set(page))
+    return sorted(word for word in asked if not {word, *forms({word})} & set(page))
 
 
 class Piece(NamedTuple):
