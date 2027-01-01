@@ -71,7 +71,6 @@ const PENDING: &str = "not ported yet: ";
 pub const ROUTED: &[&str] = &[
     "guardrail_look",
     "host_settings",
-    "intake",
     "outside",
     "reach",
     "ticket_prepare",
