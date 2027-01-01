@@ -1061,7 +1061,7 @@ def verify(c, a):
     require(old.get("state") != "running" or old["updated"] + 600 < now(), "busy")
     import work
 
-    admitted, c.admitted = getattr(c, "admitted", None) == cid, None
+    admitted, c.admitted = c.admitted == cid, None
     require(not work.check_waits(c, p["id"], now(), admitted), "ci_capacity")
     started = time.monotonic()
     run = dict(

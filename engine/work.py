@@ -978,20 +978,20 @@ def turn(c, t, slot, states, checks=False):
     """Wait for this ticket's turn instead of giving up finished work."""
     if not slot.get("automatic"):
         return
-    c.admitted = t["candidate"] if checks else None  # Holds for the check that follows in the same transaction.
-    if not _ahead(c, t, slot, states, checks):
-        return
-    c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=now()))
-    try:
-        while _ahead(c, t, slot, states, checks):
-            c.unlock()
-            try:
-                time.sleep(TURN)
-            finally:
-                c.lock()
-            current(c, t["id"])
-    finally:
-        waited(c, slot["id"])
+    if _ahead(c, t, slot, states, checks):
+        c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=now()))
+        try:
+            while _ahead(c, t, slot, states, checks):
+                c.unlock()
+                try:
+                    time.sleep(TURN)
+                finally:
+                    c.lock()
+                current(c, t["id"])
+        finally:
+            waited(c, slot["id"])
+    if checks:
+        c.admitted = t["candidate"]  # Holds for the check that follows in the same transaction.
 
 
 def follow(c, t):

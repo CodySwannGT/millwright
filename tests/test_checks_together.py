@@ -194,6 +194,11 @@ class Together(Base):
         self.c.admitted = "another candidate"
         with mock.object(work, "room", return_value=False):
             self.assertEqual(self.refused(mine, fresh=True), "ci_capacity")
+        # It ends with the transaction, whatever stopped the check in between.
+        work.turn(self.c, t, slot, (), checks=True)
+        self.c.commit()
+        with mock.object(work, "room", return_value=False):
+            self.assertEqual(self.refused(mine, fresh=True), "ci_capacity")
         # Having had its turn lets nobody past a check of its own project.
         work.turn(self.c, t, slot, (), checks=True)
         self.checking("two", id="later")
