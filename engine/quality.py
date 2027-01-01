@@ -165,10 +165,12 @@ def ingest(c, p, pins=None, reports=None):
         result = scan(c, p, source(p, pins), pins, pins, intake=not same)
         allowances = {} if p["managed"] else result["allowances"]
         if same:
-            # A repository that came later brings its own debt, as it would have at the first look.
-            before = c.need("quality_scan", prior["scan"])["pins"]
-            found = json.loads(c.read(result["report"]))["findings"] if pins.keys() - before.keys() else ()
-            brought = Counter(f["fingerprint"] for f in found if f["path"].partition("/")[0] not in before)
+            # A repository that came later brings the debt it had when it joined, as it would have at the first look.
+            new = pins.keys() - c.need("quality_scan", prior["scan"])["pins"].keys()
+            then = dict(pins, **{name: p["joined"][name]["head"] for name in new})
+            first = result if then == pins else scan(c, p, source(p, then), then, then, intake=True)
+            found = json.loads(c.read(first["report"]))["findings"] if new else ()
+            brought = Counter(f["fingerprint"] for f in found if f["path"].partition("/")[0] in new)
             allowances = dict((Counter(prior["allowances"]) + brought) & Counter(allowances))
         c.put(
             "quality_baseline",

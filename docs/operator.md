@@ -252,7 +252,7 @@ What happens:
 * **Readiness answers** are looked at again, also the ones that say a need does not exist. [Intake](intake.md) needs clean rounds that had the new repository.
 * **The next release** contains it for the first time. Its manifest names it under `first_release`, with the commit it came with.
 * **Nothing is published** from it, and no issue list is read. Connect its [issue list](factory-github.md#choose-the-work) and its publication like those of the others. Add its checks to the policy.
-* **Findings of the quality rules** in it stay allowed, as at the first look at a project. New ones are not.
+* **Findings of the quality rules** in the commit it joins with stay allowed, as at the first look at a project. What comes later is not.
 * **Compacted folders** of finished work are unpacked. An older version could not back up the factory otherwise. Folders from before cannot be compacted afterwards (`older_than_project`). Remove them with `millwright git prune`.
 
 **When it would stop every ticket.** Each ticket works with all repositories of its project. So the factory first looks at the new one the way it looks at a ticket's work. It does that after the approval, because nothing is sent before. If something would fail, it answers `would_stop_every_ticket`, lists what under `stops`, and keeps nothing of the repository.

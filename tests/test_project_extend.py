@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -16,6 +17,7 @@ import delivery_stack
 import guardrails
 import knowledge
 import project_extend
+import quality_git
 import readiness_inventory
 import work
 
@@ -321,6 +323,41 @@ class Adding(Case):
         asked = self.other(**{"old.py": "def g(x=[]):\n    return x\n"})
         self.extend(approve=self.extend(**asked)["approve"], **asked)
         self.assertEqual(sum(allowed().values()), 1)
+
+    def test_a_file_name_that_is_no_text_stops_it_wherever_it_is(self):
+        def add(name):  # As bytes, because not every computer can write such a file.
+            folder = self.root / name
+            entry = b"100644 " + git(folder, "rev-parse", "HEAD:" + ("list" if name == "api" else "page")).encode() + b"\tbad\xff\0"
+            subprocess.run(["git", "-C", folder, "update-index", "-z", "--index-info"], input=entry, check=True)
+            git(folder, "commit", "-qm", "odd name")
+        whole = dict(name="whole", path=str(self.root / "whole"))
+        repo(self.root / "whole", {"page": "one\n"})
+        self.assertIn("approve", self.extend(**whole))
+        add("api")
+        self.assertEqual([row["why"] for row in self.extend()["stops"]], ["unsupported_path_encoding"])
+        add("web")
+        self.c.call("project.refresh", dict(project="shop", expected=self.p["rev"]))
+        self.assertEqual([row["why"] for row in self.extend(**whole)["stops"]], ["unsupported_path_encoding"])
+
+    def test_it_only_brings_what_it_had_when_it_joined(self):
+        self.policy(quality=dict(packs=["python"]))
+        allowed = lambda: sum(self.c.need("quality_baseline", "shop")["allowances"].values())
+        asked = self.other(**{"old.py": "def f(x=[]):\n    return x\n", "older.py": "def f(x=[]):\n    return x\n"})
+        real = quality_git.inspect_snapshot
+
+        def partial(*args):  # A file name that is no text. Nothing is allowed then until the whole source can be read.
+            return (lambda r: dict(r, skipped=[*r["skipped"], dict(path=None, reason="non-UTF-8 path")]))(real(*args))
+        with mock.patch("quality_git.inspect_snapshot", partial):
+            self.extend(approve=self.extend(**asked)["approve"], **asked)
+        self.assertEqual(allowed(), 0)
+        for name, text in {"later.py": "def g(x=[]):\n    return x\n", "older.py": "def f(x):\n    return x\n"}.items():
+            (self.root / "other" / name).write_text(text)
+        git(self.root / "other", "add", ".")
+        git(self.root / "other", "commit", "-qm", "one corrected and one new, after it joined")
+        self.c.call("project.refresh", dict(project="shop", expected=self.p["rev"]))
+        self.assertEqual(allowed(), 1)
+        self.assertEqual(self.c.need("quality_scan", self.c.need("quality_baseline", "shop")["scan"])["pins"]["other"],
+                         git(self.root / "other", "rev-parse", "HEAD"))
 
     def test_a_request_that_was_cut_off_can_be_sent_again(self):
         asked = self.extend()["approve"]
