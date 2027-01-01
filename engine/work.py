@@ -246,8 +246,8 @@ def tracker_ready(c, p, t, *, internal=False):
             and "sync" in route["actions"] and sync.get("complete")
             and 0 <= now() - sync.get("updated", 0) <= 300):
         return False
-    # Controller comparisons and owner-pinned releases have no source issue.
-    # Neither internal marker can be set through ticket submission.
+    # Controller comparisons, owner-pinned releases and requests for advice have no source issue.
+    # None of these markers can be set through ticket submission.
     if internal:
         return True
     if not t.get("external"):
@@ -312,7 +312,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
                 reasons.append(error.code)
     if p["gaps"]:
         reasons.append("incomplete_inventory")
-    if not tracker_ready(c, p, t, internal=protected or bool(request) or ticket_start.own(c, p, t)):
+    if not tracker_ready(c, p, t, internal=protected or bool(request) or bool(t.get("consultation"))
+                         or ticket_start.own(c, p, t)):
         reasons.append("tracker_incomplete")
     if t.get("external_closed"):
         reasons.append("external_closed")
