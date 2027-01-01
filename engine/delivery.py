@@ -912,9 +912,10 @@ def inherited(p, files, scan, bases, policy):
     found = scan["findings"]
     if not found:
         return []
-    before = source(p, bases)
+    before = delivery_inputs.source(p, bases, git, include={f["path"] for f in found})
     scan["findings"] = checks.stops(files, found, before, checks.scan(before, policy)["findings"], policy)
-    return [f for f in found if f not in scan["findings"]]
+    new = {id(f) for f in scan["findings"]}
+    return [f for f in found if id(f) not in new]
 
 
 def request_release(c, a):
@@ -1132,7 +1133,7 @@ def verify(c, a):
         scan = checks.scan(files, policy)
         scan["inherited"] = inherited(p, files, scan, cand["bases"], policy)
         run["evidence"].append(c.blob(canonical(scan).encode()))
-        run.update(findings=scan["findings"][:40], inherited=scan["inherited"][:40])
+        run.update(findings=scan["findings"][:40], inherited=scan["inherited"][:40], inherited_count=len(scan["inherited"]))
         if scan["findings"]:
             raise Error("static_failure", str(run["findings"][0]))
         # Source comparisons must never see candidate-only release history or generated assets.
@@ -2182,7 +2183,8 @@ def handle(c, op, a):
                     for n, path in w["paths"].items()}
             files = source(dict(p, mirrors=w["paths"]), pins)
         result = checks.scan(files, p["policy"])
-        result["inherited"] = inherited(p, files, result, w["bases"], p["policy"])
+        old = inherited(p, files, result, w["bases"], p["policy"])
+        result.update(inherited=old[:40], inherited_count=len(old))
         if quality.plan(p)["packs"]:
             result["quality"] = quality.scan(c, p, files, {}, w["bases"], edit=True)
         return dict(result, stage=stage, elapsed=time.monotonic() - started, authority="feedback",

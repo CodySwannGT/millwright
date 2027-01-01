@@ -132,7 +132,7 @@ Before any check of yours runs, the factory looks at the whole source itself. It
 | `syntax`, `manifest` (a file nobody can read) | Does not count as long as nobody changes the file | Stops the ticket |
 | `credentials`, `size`, and what your policy names, such as `advisories` or `forbidden_imports` | Stops every ticket | Stops the ticket |
 
-If the policy names anything about dependencies, a `manifest` nobody can read stops every ticket too. Old findings are under `inherited`, in the result of `check.edit` and in each verification. `check.baseline` lists all of them under `findings`, and `stops` counts those that would stop a ticket.
+If the policy names anything about dependencies, a `manifest` nobody can read stops every ticket too. Old findings are under `inherited`, in the result of `check.edit` and in each verification: the first 40, and how many there are under `inherited_count`. `check.baseline` lists all of them under `findings`, and `stops` counts those that would stop a ticket.
 
 ## Independent product review
 

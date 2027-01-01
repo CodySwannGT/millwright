@@ -48,7 +48,7 @@ class Tickets(shared.Case):
         t, proof = self.deliver("", scope="web/page")
         self.assertEqual((t["state"], proof["passed"], proof["findings"]), ("completed", True, []))
         # It stays visible, also in the evidence.
-        self.assertEqual(rules(proof["inherited"]), RULES)
+        self.assertEqual((rules(proof["inherited"]), proof["inherited_count"]), (RULES, 5))
         self.assertIn(rules(proof["inherited"]), [rules(e["inherited"]) for e in (json.loads(x) for x in map(
             self.c.read, proof["evidence"]) if x.startswith(b"{")) if "inherited" in e])
 
@@ -72,8 +72,15 @@ class Tickets(shared.Case):
         x = self.t("shop")["attempt"]
         (shared.Path(self.c.need("workspace", x)["paths"]["web"]) / "app.js").write_text("let a = 1; \nlet b = 2; \n")
         seen = self.c.call("check.edit", dict(attempt=x))
-        self.assertEqual(([(f["path"], f["line"]) for f in seen["findings"]], rules(seen["inherited"])), ([("web/app.js", 2)], RULES))
+        self.assertEqual(([(f["path"], f["line"]) for f in seen["findings"]], rules(seen["inherited"]), seen["inherited_count"]),
+                         ([("web/app.js", 2)], RULES, 5))
         self.assertEqual(self.c.call("check.edit", dict(attempt=x, stage="push"))["findings"], [])
+
+    def test_a_project_with_very_many_keeps_its_answers_short(self):
+        self.adopt({"app.js": "let a = 1; \n" * 50})
+        t, proof = self.deliver("")
+        whole = next(e for e in (json.loads(x) for x in map(self.c.read, proof["evidence"]) if x.startswith(b"{")) if "inherited" in e)
+        self.assertEqual((t["state"], len(proof["inherited"]), proof["inherited_count"], len(whole["inherited"])), ("completed", 40, 50, 50))
 
     def test_a_release_without_a_change(self):
         p = self.adopt()
