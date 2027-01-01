@@ -52,17 +52,37 @@ jobs:
           persist-credentials: false
       - name: Check source and locked dependencies
         run: |
+          python3 --version
           cargo fmt --check
-          cargo test --locked
           cargo clippy --locked --all-targets -- -D warnings
           cargo fmt --all --check
+          cargo clippy --locked -p mw-core -p mw-oracle -p mw-store -p mw-engine -p mw-shadow --all-targets -- -D warnings
+          python3 -m compileall -q engine scripts tests examples
+      # The Rust engine reproduces CPython 3.14, and its tests compare it with a live python3.
+      # So they run against that exact version. This step only installs it: update-environment is
+      # off, and only the next step puts it on PATH. Every other step keeps the runner's own
+      # Python (3.12) as the supported floor.
+      - name: Install the Python the Rust engine reproduces, for its tests only
+        id: python314
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.3"
+          update-environment: false
+      - name: Test the Rust crates and their differentials against Python 3.14.3
+        env:
+          PYTHON314: ${{ steps.python314.outputs.python-path }}
+        run: |
+          PATH="$(dirname "$PYTHON314"):$PATH"
+          export PATH
+          python3 --version
+          test "$(python3 -c 'import platform; print(platform.python_version())')" = 3.14.3
+          cargo test --locked
           # The release builds only the root package, which links mw-engine; the engine crates'
           # own tests and the shadow tool are checked here.
           cargo test --locked -p mw-core -p mw-oracle -p mw-store -p mw-engine -p mw-shadow
-          cargo clippy --locked -p mw-core -p mw-oracle -p mw-store -p mw-engine -p mw-shadow --all-targets -- -D warnings
-          python3 -m compileall -q engine scripts tests examples
       - name: Build and install a disposable local package
         run: |
+          python3 --version
           make build NPM_CACHE_MODE=--prefer-offline
           python3 -B scripts/release.py install --prefix "$RUNNER_TEMP/platform" --feed "$PWD/dist" --trust "$PWD/dist/trust.pem"
       - name: Prepare the worker image and check the runner's sandboxed Chrome
