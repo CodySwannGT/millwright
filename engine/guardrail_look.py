@@ -416,7 +416,7 @@ def record(c, p, a, context, alone=False):
         try:
             handles["handles"] = recommended_level.save(
                 c, p, report["handles"], _follow(p, report["handles"] if isinstance(report["handles"], list) else [],
-                                                 held["pins"], answers._pins(p)))
+                                                 held["pins"], answers._pins(p), saw))
         except Error as e:
             handles["handles_refused"] = dict(code=e.code, detail=_plain(e.message, 300))
     # A question without an answer gets one more look at the same source, then it is left alone. Otherwise one bad
