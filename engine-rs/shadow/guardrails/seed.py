@@ -1,7 +1,7 @@
 """Synthetic projects, recorded answers and check baselines for engine-rs/shadow/guardrails.
 
-No project has a current index: `delivery.heads` is not in Rust yet, so the requests in this
-directory read guardrails with the index unknown or stale. Answers are written the way
+No project here has a current index, so these requests read guardrails with the index unknown or
+stale; indexed.seed.py adopts real mirrors for the requests that need a current one. Answers are written the way
 `guardrail.assess` stores them. Clock: the comparison runs request N at 1767000000 + 10 * N.
 """
 import os
