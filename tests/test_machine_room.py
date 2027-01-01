@@ -231,9 +231,26 @@ class Room(shared.Case):
         self.day()
         self.show = full
         self.show()
-        self.day(disk=.9)
-        self.day(disk=.9)
+        self.day()
+        self.day()
         self.assertEqual(self.report(), dict(state="ready", days=3, not_shown=["disk"]))
+        self.day()
+        self.assertEqual(self.report(), dict(state="ready", days=4))
+
+    def test_bad_days_count_also_when_few_were_measured(self):
+        full = self.show
+        for bad in (1, 2):
+            with self.subTest(bad=bad):
+                self.c.delete("telemetry", "machine")
+                self.show = lambda: (full(), (self.proc / "pressure/io").unlink())
+                self.day()
+                self.show = full
+                self.show()
+                for n in range(2):
+                    self.day(disk=.9 if n < bad else 0)
+                found = self.report()
+                self.assertEqual((found["state"], found["days"], "not_shown" in found), ("unknown", 3, False))
+                self.assertIn(f"Work waited for the disk on {bad} of 2 days.", found["next"])
         self.day(disk=.9)
         self.assertEqual(self.short(), [("disk", 3, 3, 108)])
 

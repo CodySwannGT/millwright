@@ -96,7 +96,7 @@ What it cannot see:
 - It measures the whole machine. It cannot tell whose work waited, and work with a low priority counts as well.
 - For memory and the disk it only counts time in which nothing at all could go on. Beside other busy work it rather says too little.
 - A Mac only shows how much wants to run. Then `not_shown` names memory and the disk, and `ready` does not cover them.
-- `not_shown` also names what was measured on fewer than three days, for example because the system shows it only since an update.
+- `not_shown` also names what was measured on fewer than three days, for example because the system shows it only since an update. If one of those days was bad, the answer is `unknown` instead of `ready`.
 - In a container it sees the whole machine and not the limits of the container.
 - It does not look at free disk space. A full disk cannot wait for three days: the alert `low_disk` reports it at once, and the factory pauses by itself until there is space again.
 - It is about this machine only, not about [the others](other-machines.md) that the factory reaches.
