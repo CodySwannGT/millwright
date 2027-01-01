@@ -104,6 +104,11 @@ question:
   public repository has leaked once it is pushed. A load test before every commit would be a waste, and a
   penetration test once a year can be enough. When it comes too late, or anyone can skip it and nothing later
   catches the same thing, the answer is `partial`.
+- For `secrets.cared-for`, any way of keeping credentials can be enough: a vault, a gateway, or access that ends by
+  itself so that there is little to keep. One credential that never ends and is shared, for example by the pipeline
+  and the agents, is `partial` at most, however well it is hidden. Most of this leaves no trace in the source. Say
+  `unknown` for what you cannot see and ask one plain question, such as when a credential was last replaced. Say in
+  general terms where credentials are kept. Never write down one, its name or its address.
 - `check_history.json` says how this project's own checks really ran in recent weeks: for each check how often it ran
   and failed, how long it took and what share of a change's wait that was, and whether changes were merged while it
   failed. It is based on a few changes from each week, and on the last result a check gave on each commit, so one that
