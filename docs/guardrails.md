@@ -62,6 +62,23 @@ The project needs a current index before an answer can be recorded. After an upd
 | `run` | `ref`, `at`, `until` and `caught`: `planted`, `real` or `nothing` | `observed` if it caught something, otherwise `declared` |
 | `statement` | `from` the `client` or a `vendor`, `note`, `at` and `until` | `stated` |
 
+Any of these can also say when the safeguard runs, with `"runs":{"when":["push"],"stops":true,"skippable":true}`:
+
+| `when` | It runs |
+| --- | --- |
+| `agent` | While an agent works |
+| `commit`, `push` | Before a commit or a push |
+| `post` | Before a comment or message is posted |
+| `pull_request` | On a pull request |
+| `merge`, `main` | Before or after a merge |
+| `deploy` | Before or after a deployment |
+| `schedule` | On a schedule, with `every_days` if known |
+| `hand` | Only when somebody starts it |
+
+`stops` says whether a finding stops the work, and `skippable` whether somebody can get past it. Leave out what nobody could tell. In the report, `when` lists the times for each question, earliest first. An empty list means that nobody wrote it down, which does not lower the answer.
+
+There is no time at which something has to run. The agent judges whether it is in time for the need. A scan for credentials that starts after a push to a public repository is too late to prevent a leak. A load test before each commit would be a waste. A schedule in a file does not show that it still runs, so the agent looks for a recent run. [Assurance](assurance.md) decides what blocks a release. This report only describes what is there.
+
 `seen_working` is true only for `verified` or `observed` evidence. For a `covered` answer it looks at the recorded evidence alone, so the factory's own partial cover cannot prove a wider claim. A check can exist, report success and inspect nothing. The controller does not contact the address in `ref`. It records what the agent reported. Times are UTC seconds, and `until` can be at most 400 days after `at`. Keep names, credentials and private details out of `why` and `note`.
 
 Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record what they say with `guardrail.correct`.
