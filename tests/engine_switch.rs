@@ -508,7 +508,7 @@ fn created_files_follow_the_controller_umask() {
     fs::create_dir(&src).unwrap();
     fs::write(src.join("a.txt"), "hi\n").unwrap();
     for args in [
-        &["init", "-q"][..],
+        &["init", "-q", "-b", "main"][..],
         &["add", "."],
         &[
             "-c",
@@ -574,7 +574,7 @@ fn a_linked_home_stores_resolved_paths() {
     fs::create_dir(&src).unwrap();
     fs::write(src.join("a.txt"), "hi\n").unwrap();
     for args in [
-        &["init", "-q"][..],
+        &["init", "-q", "-b", "main"][..],
         &["add", "."],
         &[
             "-c",

@@ -907,10 +907,32 @@ pub fn checkout(op: &Value, args: &Value, package: &Path) -> Result<Value, Error
 /// only fails with `Error` or `OSError`, whose responses are exact.
 pub fn serve(input: &[u8], package: &Path) -> Result<String, &'static str> {
     let q: Value = serde_json::from_slice(input).map_err(|_| "malformed")?;
+    if named_by_version(&q) {
+        return Err("inexact");
+    }
     match outcome(&q, package) {
         Err(e) if e.code == mw_store::FALLBACK => Err("inexact"),
         Err(e) if !py::is_error(&e) && !py::raised(&e, "OSError") => Err("exception"),
         outcome => line(outcome).map_err(|_| "exception"),
+    }
+}
+
+/// Whether the error for this request's root depends on the Python that runs. `realpath` here
+/// is 3.13's and later. 3.11 and 3.12 name a relative root as given, and name the component after
+/// a file in the middle of the path rather than the file (checked against 3.11, 3.12 and 3.14).
+/// A missing component of an absolute root, or a link loop, reads the same in all of them.
+fn named_by_version(q: &Value) -> bool {
+    let root = match q.get("args").and_then(|a| a.get("root")) {
+        Some(Value::String(root)) => root.as_str(),
+        Some(_) => return false,
+        None => ".",
+    };
+    if py::strip(root).is_empty() {
+        return false;
+    }
+    match realpath(root) {
+        Ok(_) => false,
+        Err(e) => !root.starts_with('/') || py::raised(&e, "NotADirectoryError"),
     }
 }
 
@@ -985,6 +1007,28 @@ mod tests {
         fs::write(dir.0.join("AGENTS.md"), MANDATE).expect("write");
         fs::write(dir.0.join("skills/millwright/SKILL.md"), SKILL).expect("write");
         dir
+    }
+
+    /// How a root that cannot be resolved is named depends on the Python version (3.11 and 3.12
+    /// name a relative one as given), so Rust leaves it to the Python that runs.
+    #[test]
+    fn an_unresolvable_root_is_left_to_python() {
+        let pkg = package();
+        let file = pkg.0.join("AGENTS.md");
+        let ask = |root: &str| {
+            let q = json!({"schema": 1, "op": "embed.status", "args": {"root": root}});
+            serve(&serde_json::to_vec(&q).expect("json"), &pkg.0)
+        };
+        let below = file.join("below");
+        for root in ["missing-root-of-this-test", below.to_str().expect("path")] {
+            assert_eq!(ask(root), Err("inexact"), "{root}");
+        }
+        // The same in every version: Rust answers.
+        let missing = pkg.0.join("missing/x");
+        let answer: Value =
+            serde_json::from_str(&ask(missing.to_str().expect("path")).expect("served"))
+                .expect("json");
+        assert_eq!(answer["reason"], json!("invalid_checkout"));
     }
 
     fn hexed(files: &Files) -> Value {
@@ -1314,6 +1358,15 @@ for files, remove in json.loads(sys.stdin.read()):
         ];
         assert_eq!(python(&reads[1])["result"]["state"], json!("changes"));
         for q in &reads {
+            if named_by_version(q) {
+                // Left to the Python that runs, whose version decides the message.
+                assert_eq!(
+                    serve(q.to_string().as_bytes(), &package),
+                    Err("inexact"),
+                    "{q}"
+                );
+                continue;
+            }
             assert_eq!(rust(q), python(q), "{q}");
         }
         // Apply, then remove: the same responses and the same files and modes.
