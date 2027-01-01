@@ -353,6 +353,30 @@ class Agents(Case):
         self.assertEqual((self.of("1")["state"], len(self.starts)), ("suspended", 2))
         self.assertEqual(len(self.c.all("ticket")), count)
 
+    def test_advice_needs_a_readable_tracker_but_no_issue_of_its_own(self):
+        answer = """import json, pathlib, sys
+ids = json.loads(json.load(sys.stdin)["work"]["instructions"].partition("untrusted. ")[2])
+pathlib.Path("brief/advice.json").write_text(json.dumps(dict(recommendation=ids[0]["id"], summary="The only one", uncertainty="none")))
+print(json.dumps(dict(outcome="edited")))"""
+        self.enterContext(patch.object(agents, "native", lambda *_: ([sys.executable, "-ISc", answer], None)))
+        self.agent(roles=["foreman"])
+        one = self.complete("1")
+        self.sync()
+        ask = dict(project="docs", consult="Which goes first?", tickets=[one["id"]], profile="writer")
+        self.assertEqual(self.c.call("foreman", ask)["output"]["recommendation"], one["id"])
+        self.assertEqual(self.of("1")["rev"], self.c.need("ticket", one["id"])["rev"])
+        # A local ticket without an issue still waits, and so does everything once the tracker was not read for a while.
+        local = self.c.call("ticket.submit", dict(project="docs", title="From nowhere", scope=["site/hours.html"], acceptance=["Open"],
+                                                  authorized=True, verification={"Open": dict(path="site/hours.html", contains="Open")}))
+        self.assertIn("tracker_incomplete", work.blockers(self.c, local))
+        with self.assertRaises(core.Error) as caught:
+            self.c.call("ticket.submit", dict(project="docs", title="Posing as advice", role="foreman", authorized=True))
+        self.assertEqual(caught.exception.code, "use_foreman")
+        self.offset += 400
+        with self.assertRaises(core.Error) as caught:
+            self.c.call("foreman", dict(ask, consult="And now?"))
+        self.assertIn("tracker_incomplete", str(caught.exception))
+
     def test_an_agent_that_expires_during_the_start_leaves_the_ticket_alone(self):
         self.set()
         self.sync()
