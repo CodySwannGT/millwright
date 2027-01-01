@@ -84,7 +84,7 @@ class Context:
         self.root, self.home, self.request = ROOT, home, request
         self.poll = None
         self.recheck = 0
-        self.admitted = None  # A candidate whose turn to be checked it is. Ends with the transaction.
+        self.admitted = None  # The candidate whose turn to be checked it is, and where. Ends with the transaction.
         self.actor = self.role = "owner"
         self.instance = ""
         if init:

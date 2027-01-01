@@ -1,4 +1,4 @@
-"""Machines the factory reaches out to. Only the closed session runs there. All that surrounds it stays in the factory."""
+"""Machines the factory reaches out to. Only closed sessions and closed checks run there. What they mean is decided here."""
 
 import io
 import json
@@ -6,9 +6,11 @@ import os
 import re
 import subprocess
 import tarfile
+import time
+from collections import Counter
 from pathlib import Path
 
-from core import Error, now, require, safe
+from core import Error, digest, now, require, safe, uid
 
 SSH = ["ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oClearAllForwardings=yes", "-oForwardAgent=no",
        "-oConnectTimeout=15", "-oServerAliveInterval=15", "-oServerAliveCountMax=4"]
@@ -52,6 +54,55 @@ def waiting(c, active):
     return bool(_open(c, active))
 
 
+def checker(c, p, t, running):
+    """The machine that checks this ticket when there is no room here. Checking is a permission of its own."""
+    import delivery_readiness
+    import execution
+
+    policy = p["policy"]
+    # A browser, a prepared environment and a named provider need more than one command and one answer.
+    if (policy.get("product") or delivery_readiness.contract(policy)["active"] or "execution" in policy or "execution" in t
+            or execution.config(c)["rev"]):
+        return None
+    used = Counter(x.get("place") for x in running)
+    rows = [x for x in c.all("reach") if x["enabled"] and x["id"] in policy.get("workers", [])
+            and x.get("resting", {}).get(p["id"], {}).get("away", 0) <= now() and used[x["id"]] < x.get("checks", 0)]
+    return min(rows, key=lambda x: (used[x["id"]] / x["checks"], x["id"]))["id"] if rows else None
+
+
+def results(run):
+    """Every result of a check, also of the steps in between when a change touches several repositories."""
+    return [*run.get("tests", []), *(x for step in run.get("intermediate", []) for x in step["checks"])]
+
+
+def trusted(c, tests):
+    """Whether these results still count. Those of another machine do only while it may check, without a break since then."""
+    rows = [(x, c.get("reach", x["place"], {})) for x in tests if x.get("place")]
+    return all(row.get("enabled") and row.get("checks") and row["grant"] == x["grant"] for x, row in rows)
+
+
+def check(c, place, artifact, *, image, command, seconds, **limits):
+    """Run one command of a check there. Any doubt about the machine or its answer is no result at all."""
+    import worker_io
+
+    source = Path(artifact).read_bytes()
+    head = dict(limits, version=1, op="check", image=image, command=command, seconds=seconds, source=len(source),
+                artifact=digest(source))
+    cmd, env = connection(c, place)
+    limit = seconds + 60  # For the connection, the source and the start of the container.
+    try:
+        raw, _ = worker_io.exchange(cmd, None, env, c.home, json.dumps(head).encode() + b"\n" + source,
+                                    dict(expires=time.time() + limit, remaining_seconds=limit), away=True)
+        line, _, output = raw.partition(b"\n")
+        answer = json.loads(line)
+        require(answer["version"] == 1 and answer["artifact"] == head["artifact"] and answer["size"] == len(output)
+                and type(answer["rc"]) is int and 0 <= answer["rc"] <= 255 and type(answer["timeout"]) is bool,
+                "worker_lost", "invalid answer")
+    except (Error, OSError, ValueError, KeyError, TypeError) as e:
+        raise Error("worker_lost", f"{place}: {e}") from e
+    return answer["rc"], answer["timeout"], output
+
+
 def _environment():
     return {k: os.environ[k] for k in ("PATH", "HOME", "SSH_AUTH_SOCK") if k in os.environ}
 
@@ -68,7 +119,7 @@ def configure(c, a):
     """Add a machine, change it or stop using it. Asks the machine what it can do."""
     id = safe(a["id"])
     require(id not in ("local", "owner"), "RESERVED_ID")
-    require(set(a) <= {"id", "host", "slots", "enabled", "expected"}, "protected")
+    require(set(a) <= {"id", "host", "slots", "checks", "enabled", "expected"}, "protected")
     old = c.get("reach", id, {})
     if a.get("enabled") is False:
         require(old, "missing", id)
@@ -76,22 +127,28 @@ def configure(c, a):
     host = a.get("host", old.get("host"))
     require(isinstance(host, str) and re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9._@-]*", host), "invalid_host")
     c.unlock()
+    why = ""
     try:
         r = subprocess.run(_command(dict(host=host)), input=b'{"version":1,"op":"hello"}\n', env=_environment(),
                            capture_output=True, timeout=40)
+        why = r.stderr.decode(errors="replace").strip()[-300:]  # Whoever sets this up has to know what to repair.
         can = json.loads(r.stdout) if r.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, ValueError):
-        can = None
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        can, why = None, why or type(e).__name__
     finally:
         c.lock()
-    require(isinstance(can, dict) and can.get("version") == 1, "worker_unreachable", host)
-    providers, limit = can.get("providers"), can.get("slots")
+    require(isinstance(can, dict) and can.get("version") == 1, "worker_unreachable", f"{host}: {why}")
+    providers, limit, most = can.get("providers"), can.get("slots"), can.get("checks")
     require(isinstance(providers, list) and set(providers) <= {"claude", "codex"}
-            and type(limit) is int and 1 <= limit <= 128, "invalid_worker_answer")
-    require(providers, "no_agent", f"{host} has no agent that is ready")
+            and type(limit) is int and 1 <= limit <= 128 and type(most) is int and 0 <= most <= 128, "invalid_worker_answer")
     slots = a.get("slots", limit)
-    require(type(slots) is int and 1 <= slots <= limit, "capacity")
-    return c.put("reach", id, dict(host=host, slots=slots, providers=sorted(providers), enabled=True, failed=0, away=0,
+    # Who checks decides what lands. So nobody gets that permission without being named for it.
+    checks = a.get("checks", min(old.get("checks", 0), most))
+    require(type(slots) is int and 1 <= slots <= limit and type(checks) is int and 0 <= checks <= most, "capacity")
+    require(providers or checks, "no_agent", f"{host} has no agent that is ready")
+    lasts = old.get("enabled") and old.get("checks") and old["host"] == host
+    return c.put("reach", id, dict(host=host, slots=slots, checks=checks, grant=old["grant"] if lasts else uid(),
+                                   providers=sorted(providers), enabled=True, failed=0, away=0,
                                    system=str(can.get("system", ""))[:40], machine=str(can.get("machine", ""))[:40]),
                  a.get("expected", old.get("rev", 0)))
 
@@ -129,12 +186,25 @@ def launch(c, t, workspace, slot):
         if e.code not in MACHINE:
             raise
         c.lock()
-        row = c.need("reach", slot["place"])
-        times = row.get("failed", 0) + 1
-        c.put("reach", row["id"], dict(row, failed=times, away=now() + min(3600, 30 << min(times, 7)), reason=e.code))
+        settle(c, slot["place"], e.code, str(e))
         c.commit()
-        raise Error("worker_lost", f"{row['id']}: {e.code}") from e
-    row = c.need("reach", slot["place"])
-    if row.get("failed"):
-        c.put("reach", row["id"], dict(row, failed=0, away=0, reason=None))
+        raise Error("worker_lost", f"{slot['place']}: {e.code}") from e
+    settle(c, slot["place"])
     return result
+
+
+def settle(c, place, reason=None, detail="", project=None):
+    """Leave a machine that failed alone for a while, longer each time. One that worked starts anew.
+
+    With `project` only its checks rest there: they need an image of their own, and no login."""
+    row = c.need("reach", place)
+    resting = row.get("resting", {})
+    last = resting.get(project, {}) if project else row
+    if reason:
+        times = last.get("failed", 0) + 1
+        news = dict(failed=times, away=now() + min(3600, 30 << min(times, 7)), reason=reason, detail=detail[:300])
+    elif last.get("failed"):
+        news = dict(failed=0, away=0, reason=None, detail=None)
+    else:
+        return
+    c.put("reach", place, dict(row, resting=dict(resting, **{project: news})) if project else dict(row, **news))
