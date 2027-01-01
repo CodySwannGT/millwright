@@ -480,7 +480,8 @@ class Host(Machine):
         (target / "file").symlink_to(outside / "planted")
         for name, kind in (("folder/planted", tarfile.REGTYPE), ("folder/deep/planted", tarfile.REGTYPE), ("file", tarfile.REGTYPE),
                            ("folder", tarfile.DIRTYPE), ("folder/planted", tarfile.DIRTYPE),
-                           (f"/{target}/inside", tarfile.REGTYPE)):  # An absolute name is refused even if it leads into the folder.
+                           # These two lead into the folder and are refused for what they look like.
+                           (f"/{target}/inside", tarfile.REGTYPE), ("new/../inside", tarfile.REGTYPE)):
             with self.subTest(name, kind=kind):
                 entry, data = tarfile.TarInfo(name), io.BytesIO()
                 entry.type = kind
