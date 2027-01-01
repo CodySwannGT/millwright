@@ -97,7 +97,11 @@ Use the `hold` status, `ticket.hold`, or `ticket.revise` with `"authorized":fals
 
 ## Alerts
 
-If the project maps an alert to one known outcome (`review.signals` in its policy, see [ticket refinement](ticket-refinement.md)), the factory fills in that outcome, its check and its paths, and starts. An alert without such a mapping waits for somebody, or the agent below, to say what fixing it means. An alert that has stopped meanwhile is worked on as well, because its cause is usually still there.
+If the project maps an alert to one known outcome (`review.signals` in its policy, see [ticket refinement](ticket-refinement.md)), the factory fills in that outcome, its check and its paths, and starts. An alert without such a mapping waits for somebody, or the agent below, to say what fixing it means.
+
+- **However often it is reported, it is one ticket.** Only reports that stand for different outcomes wait for somebody to decide.
+- **An alert that stops, or comes and goes, changes nothing about its ticket,** because its cause is usually still there. This holds with `everything`. With `ask` and `chosen`, such a ticket waits for another look.
+- **An error that is still reported a day after its fix was finished gets another ticket.** It names the first one and asks why that was not enough. `chain` limits how often this happens by itself. Two cases get none: a report that names a `release`, because the next release has an alert of its own, and an alert that is reported only once and never again.
 
 ## Let an agent fill in what is missing
 

@@ -80,9 +80,10 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
         identity = digest(["internal", instrument, identity])
     if release:
         identity = digest(["release.request", identity, release])
+    episode = incident.get("episode", identity) if incident else None
     for prior in c.all("ticket"):
         if (prior.get("dedup") == identity and prior["project"] == a["project"]
-                and prior.get("episode") == (identity if incident else None)
+                and prior.get("episode") == episode
                 and prior.get("release_request") == release):
             require(prior.get("execution") == a.get("execution"), "execution_conflict")
             c.event("duplicate", prior["id"], dict(source=a.get("source", "local")))
@@ -174,7 +175,7 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
     )
     t["forecast"] = economy.forecast(c, t)
     if incident:
-        t["episode"] = identity
+        t["episode"] = episode
     if noticed_in:
         t["noticed_in"] = noticed_in["id"]
     if opened_by:
