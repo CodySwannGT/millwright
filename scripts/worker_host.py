@@ -119,13 +119,18 @@ def header():
 
 
 def unpack(data, target):
-    """Plain files and directories only. Never what an archive says about owners or links."""
+    """Plain files and directories below `target` only. Never what an archive says about owners or links."""
+    target = target.resolve()
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
         for index, entry in enumerate(archive):
             parts = PurePosixPath(entry.name).parts
-            if index > 100000 or not parts or ".." in parts or parts[0] == "/" or not (entry.isdir() or entry.isfile()):
+            # The name itself, not its parts: two slashes at the beginning are a root of their own there.
+            if (index > 100000 or not parts or ".." in parts or entry.name.startswith("/")
+                    or not (entry.isdir() or entry.isfile())):
                 stop(2, "invalid source")
             path = target.joinpath(*parts)
+            if not path.resolve().is_relative_to(target):  # Wherever it leads, whatever the name looks like.
+                stop(2, "invalid source")
             if entry.isdir():
                 path.mkdir(parents=True, exist_ok=True)
                 continue
@@ -160,7 +165,10 @@ def run(s, head):
         source = exactly(head["source"])
         task = exactly(head["task"])
         (work / "seed").mkdir()
-        unpack(source, work / "seed")
+        try:
+            unpack(source, work / "seed")
+        except (tarfile.TarError, FileExistsError, NotADirectoryError):
+            stop(2, "invalid source")
         (work / "task").write_bytes(task)
         size = head["storage"] // 4096 * 4096
         with (work / "task").open("rb") as stdin:
@@ -276,7 +284,12 @@ def main():
         return 0
     if head.get("op") not in ("run", "check"):
         stop(2, "invalid job")
-    return (run if head["op"] == "run" else check)(s, head)
+    try:
+        return (run if head["op"] == "run" else check)(s, head)
+    except OSError as e:  # A full disk, for example. Python would end with 1, which means that the session failed.
+        stop(75, f"this machine cannot take the job: {e.strerror}")
+    except subprocess.TimeoutExpired:
+        stop(75, "the container service does not answer")
 
 
 if __name__ == "__main__":
