@@ -17,6 +17,12 @@ for told in sys.argv[1:]:
     pathlib.Path(told).write_text(given["work"]["title"])
 print(json.dumps(dict(outcome="edited")))"""
 
+# Writes the file of its own ticket only, so several may work side by side.
+ROOMS = """import json, pathlib, sys
+key = json.load(sys.stdin)["work"]["title"][-1]
+pathlib.Path(f"site/room{key}.html").write_text(f"Room {key} is open\\n")
+print(json.dumps(dict(outcome="edited")))"""
+
 
 class Case(shared.Tracker):
     """A project with a tracker and a source. Agents start for real, but without their container."""
@@ -151,13 +157,225 @@ class Agents(Case):
         t = self.complete()
         def spent(*_, **__):
             raise core.Error("quota", "used up")
-        for left, state in (("two", "ready"), ("", "suspended")):
+        for left in ("two", ""):
             with patch.object(agents, "launch", spent), self.assertRaises(core.Error):
                 self.c.call("run", dict(ticket=t["id"], until="commit"))
             self.c.lock()
-            self.assertEqual(self.of("1")["state"], state)
+            self.assertEqual((self.of("1")["state"], work.counted(self.of("1"))), ("ready", 0))
             if left:
                 self.assertEqual(self.reserved()["profile"], left)
+                self.offset += 300
+                self.sync()
+        # Both rest now. The ticket waits for the one that may be tried first.
+        self.assertEqual(self.who(), ["agent_limit"])
+        first, second = (self.c.need("agent_limit", k)["until"] for k in ("one", "two"))
+        self.assertGreaterEqual(second - first, 300)
+        self.assertEqual(work.explain(self.c, self.of("1"))["waits_until"], first)
+
+    def limited(self, *keys, **fields):
+        """A factory that runs by itself, with one agent and a ticket for each key."""
+        self.set()
+        self.sync()
+        self.agent(**fields)
+        for key in keys:
+            line, path = f"Room {key} is open", f"site/room{key}.html"  # A file each, so they may run side by side.
+            self.complete(key, scope=[path], acceptance=[line], verification={line: dict(path=path, contains=line)})
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True, paused=False))
+        self.enterContext(patch.object(agents, "qualified", lambda *_: True))
+        self.starts, self.spent, real = [], True, agents.launch
+
+        def launch(c, t, ws, slot):
+            self.starts.append(t.get("external", "-")[-1])
+            core.require(not self.spent, "quota", "used up")
+            return real(c, t, ws, slot)
+        self.enterContext(patch.object(agents, "launch", launch))
+        self.enterContext(patch.object(agents, "native", lambda *_: ([sys.executable, "-ISc", ROOMS], None)))
+
+    def tick(self, times=1, later=0):
+        for _ in range(times):
+            self.offset += later
+            self.sync()
+            try:
+                self.c.call("tick", {})
+            except core.Error as e:
+                self.assertEqual(e.code, "quota")
+            self.c.lock()
+
+    def test_tickets_wait_for_an_agent_at_its_limit_and_go_on_by_themselves(self):
+        keys = ["1", "2", "3"]
+        self.limited(*keys)
+        self.tick(6)
+        # One start is enough to find out. Nobody is suspended, no attempt is used up, and everyone says until when.
+        self.assertEqual(len(self.starts), 1)
+        self.assertEqual([(self.of(k)["state"] in ("ready", "refined"), work.counted(self.of(k)), work.blockers(self.c, self.of(k))) for k in keys],
+                         [(True, 0, ["agent_limit"])] * 3)
+        row = self.c.need("agent_limit", "writer")
+        self.assertEqual({work.explain(self.c, self.of(k))["waits_until"] for k in keys}, {row["until"]})
+        self.assertIn("by itself", work.explain(self.c, self.of("1"))["next"])
+        self.assertEqual(self.c.call("status", {})["agents_at_limit"], [dict(agent="writer", since=row["since"], until=row["until"], tries=1)])
+        # It is tried again after 10, 20 and 40 minutes, then every hour, with one ticket each time.
+        for minutes in (10, 20, 40, 60, 60):
+            before, since, row = len(self.starts), row["since"], self.c.need("agent_limit", "writer")
+            self.assertEqual(row["since"], since)
+            self.assertAlmostEqual(row["until"] - self.c.need("attempt", self.of(self.starts[-1])["last_attempt"])["ended"], minutes * 60, delta=5)
+            self.tick(later=row["until"] - core.now() - 60)
+            self.assertEqual(len(self.starts), before, minutes)
+            self.tick(3, later=60)
+            self.assertEqual(len(self.starts), before + 1, minutes)
+        self.assertEqual([work.counted(self.of(k)) for k in keys], [0, 0, 0])
+        self.spent = False
+        self.tick(8, later=1000)
+        self.assertEqual([self.of(k)["state"] for k in keys], ["completed"] * 3)
+        self.assertIsNone(self.c.get("agent_limit", "writer"))
+        self.assertEqual(self.c.call("status", {})["agents_at_limit"], [])
+
+    def test_any_answer_shows_that_the_limit_has_reset(self):
+        self.limited("1")
+        self.tick()
+        self.assertTrue(self.c.get("agent_limit", "writer"))
+        self.spent = False
+        # This one changes a file that is not the ticket's. The change is refused, but the agent works again.
+        with patch.object(agents, "native", lambda *_: ([sys.executable, "-ISc", AGENT], None)):
+            self.tick(later=700)
+        t = self.of("1")
+        self.assertEqual((t["state"], t["cause"], work.counted(t)), ("suspended", "scope", 1))
+        self.assertIsNone(self.c.get("agent_limit", "writer"))
+
+    def test_only_one_ticket_tries_an_agent_after_its_rest(self):
+        limit = work.agent_limit
+        self.limited("1", "2", "3", concurrency=3)
+        early = self.c.call("claim", dict(ticket=self.of("1")["id"]))
+        slot = self.c.call("claim", dict(ticket=self.of("2")["id"], expected=self.of("2")["rev"]))
+        self.offset += 5
+        limit.hit(self.c, slot)
+        row = self.c.need("agent_limit", "writer")
+        # The other one that runs already goes on. When it meets the limit too, that is the same one.
+        self.assertEqual(work.current(self.c, self.of("1")["id"])["id"], early["id"])
+        limit.hit(self.c, early)
+        limit.worked(self.c, early)
+        self.assertEqual(self.c.need("agent_limit", "writer")["rev"], row["rev"])
+        for s in (early, slot):
+            work.finish(self.c, self.c.need("attempt", s["id"]), "ready", "quota")
+        self.offset += 600
+        self.sync()
+        self.assertEqual([work.blockers(self.c, self.of(k)) for k in "123"], [[], [], []])
+        first = self.c.call("claim", dict(ticket=self.of("1")["id"]))
+        self.assertEqual([w for k in "23" for w in work.blockers(self.c, self.of(k)) if w.startswith("agent")], ["agent_limit"] * 2)
+        self.assertEqual(limit.until(self.c, self.c.need("profile", "writer")), first["started"] + limit.TRY)
+        # What another agent does at the same time says nothing about this one.
+        self.c.put("attempt", first["id"], dict(self.c.need("attempt", first["id"]), route=dict(first["route"], profile="other")))
+        self.assertIsNone(limit.until(self.c, self.c.need("profile", "writer")))
+        self.c.put("attempt", first["id"], dict(self.c.need("attempt", first["id"]), route=first["route"]))
+        # Still at work after some minutes: the limit has reset, so the others need not wait for the end.
+        self.offset += limit.TRY
+        self.assertEqual([w for k in "23" for w in work.blockers(self.c, self.of(k)) if w.startswith("agent")], [])
+        limit.worked(self.c, first)
+        self.assertIsNone(self.c.get("agent_limit", "writer"))
+
+    def test_a_changed_agent_is_tried_at_once_and_a_stuck_one_is_named(self):
+        self.limited("1")
+        self.tick()
+        self.assertEqual(work.blockers(self.c, self.of("1")), ["agent_limit"])
+        for _ in range(9):
+            self.tick(later=86400)
+        self.agent(expires=core.now() + 10**6)  # Its enrollment ran out in the meantime.
+        self.assertEqual((work.blockers(self.c, self.of("1")), self.c.call("status", {})["agents_at_limit"]), ([], []))
+        self.tick()
+        row = self.c.need("agent_limit", "writer")
+        self.assertEqual((row["times"], row["revision"]), (0, self.c.need("profile", "writer")["rev"]))
+        # Work that started with the agent as it was before says nothing about the changed one.
+        slot = self.c.need("attempt", self.of("1")["last_attempt"])
+        self.c.delete("agent_limit", "writer")
+        work.agent_limit.hit(self.c, dict(slot, route=dict(slot["route"], profile_revision=row["revision"] - 1)))
+        self.assertIsNone(self.c.get("agent_limit", "writer"))
+        # A limit lasts a week at most. After that a person has to look, and it is still tried every hour.
+        self.c.put("agent_limit", "writer", {**{k: row[k] for k in ("revision", "until", "times")}, "since": core.now() - work.agent_limit.STUCK - 1})
+        self.assertEqual(work.blockers(self.c, self.of("1")), ["agent_stuck"])
+        self.assertIn("profile.put", work.explain(self.c, self.of("1"))["next"])
+        before = len(self.starts)
+        self.tick(later=3600)
+        self.assertEqual(len(self.starts), before + 1)
+
+    def test_work_that_an_older_version_suspended_at_the_limit_goes_on(self):
+        self.limited("1", "2", "3")
+        self.tick(4)
+        first = next(self.of(k) for k in "123" if self.of(k)["last_attempt"])
+        # What 1.40.54 leaves: suspended, with the agent noted on the ticket. The rest of the agent is unknown to it.
+        self.c.delete("agent_limit", "writer")
+        profile = self.c.need("profile", "writer")
+        old = dict(first, state="suspended", cause="quota", exhausted={"writer": profile["rev"]}, spared=0)
+        def suspend(**fields):
+            self.c.put("attempt", first["last_attempt"], dict(self.c.need("attempt", first["last_attempt"]), spared=False))
+            self.c.put("ticket", old["id"], dict(old, **fields))
+
+        def resumed(**fields):
+            suspend(**fields)
+            work.agent_limit.resume(self.c)
+            return self.c.need("ticket", old["id"])["state"]
+        self.assertEqual(resumed(cause="ineligible"), "suspended")
+        self.assertEqual(resumed(checkpoint=None), "suspended")  # The draft was not saved, so somebody looks first.
+        self.assertEqual(resumed(source="consultation"), "suspended")  # Advice that somebody asked for and did not get.
+        self.assertEqual(resumed(source="consultation", monitor={"objective": "x"}), "ready")  # The factory asks for this by itself.
+        self.assertEqual(resumed(), "ready")
+        self.assertEqual((work.counted(self.c.need("ticket", old["id"])), work.blockers(self.c, self.c.need("ticket", old["id"]))), (0, []))
+        # The factory does it by itself, at its next look.
+        suspend()
+        self.spent = False
+        self.tick(8, later=1000)
+        self.assertEqual([self.of(k)["state"] for k in "123"], ["completed"] * 3)
+
+    def test_work_that_would_get_lost_and_advice_wait_for_a_person(self):
+        self.limited("1", roles=["implementation", "foreman"])
+        ask = dict(consult="Which goes first?", project="docs", tickets=[self.of("1")["id"]], profile="writer")
+        self.enterContext(patch.object(work, "tracker_ready", lambda *_, **__: True))  # Advice has no issue in the tracker.
+        with self.assertRaises(core.Error) as caught:
+            self.c.call("foreman", ask)
+        self.c.lock()
+        self.assertEqual(caught.exception.code, "quota")
+        advice = next(t for t in self.c.all("ticket") if t["role"] == "foreman")
+        self.assertEqual((advice["state"], work.counted(advice)), ("suspended", 1))
+        # Asked again while the agent rests, it is refused and says why. No request stays behind that nobody waits for.
+        count = len(self.c.all("ticket"))
+        self.c.commit()
+        self.c.lock()
+        with self.assertRaises(core.Error) as caught:
+            self.c.call("foreman", dict(ask, consult="And now?"))
+        self.assertIn("agent_limit", str(caught.exception))
+        self.c.db.rollback()  # As the controller does with a refused request.
+        self.c.lock()
+        self.offset += 700
+        self.sync()
+        with patch.object(agents, "snapshot", side_effect=core.Error("size", "too large")):
+            self.tick()
+        t = self.of("1")
+        self.assertEqual((t["state"], t["cause"], t["checkpoint"]), ("suspended", "quota", None))
+        self.tick(3, later=4000)
+        self.assertEqual((self.of("1")["state"], len(self.starts)), ("suspended", 2))
+        self.assertEqual(len(self.c.all("ticket")), count)
+
+    def test_advice_needs_a_readable_tracker_but_no_issue_of_its_own(self):
+        answer = """import json, pathlib, sys
+ids = json.loads(json.load(sys.stdin)["work"]["instructions"].partition("untrusted. ")[2])
+pathlib.Path("brief/advice.json").write_text(json.dumps(dict(recommendation=ids[0]["id"], summary="The only one", uncertainty="none")))
+print(json.dumps(dict(outcome="edited")))"""
+        self.enterContext(patch.object(agents, "native", lambda *_: ([sys.executable, "-ISc", answer], None)))
+        self.agent(roles=["foreman"])
+        one = self.complete("1")
+        self.sync()
+        ask = dict(project="docs", consult="Which goes first?", tickets=[one["id"]], profile="writer")
+        self.assertEqual(self.c.call("foreman", ask)["output"]["recommendation"], one["id"])
+        self.assertEqual(self.of("1")["rev"], self.c.need("ticket", one["id"])["rev"])
+        # A local ticket without an issue still waits, and so does everything once the tracker was not read for a while.
+        local = self.c.call("ticket.submit", dict(project="docs", title="From nowhere", scope=["site/hours.html"], acceptance=["Open"],
+                                                  authorized=True, verification={"Open": dict(path="site/hours.html", contains="Open")}))
+        self.assertIn("tracker_incomplete", work.blockers(self.c, local))
+        with self.assertRaises(core.Error) as caught:
+            self.c.call("ticket.submit", dict(project="docs", title="Posing as advice", role="foreman", authorized=True))
+        self.assertEqual(caught.exception.code, "use_foreman")
+        self.offset += 400
+        with self.assertRaises(core.Error) as caught:
+            self.c.call("foreman", dict(ask, consult="And now?"))
+        self.assertIn("tracker_incomplete", str(caught.exception))
 
     def test_an_agent_that_expires_during_the_start_leaves_the_ticket_alone(self):
         self.set()
