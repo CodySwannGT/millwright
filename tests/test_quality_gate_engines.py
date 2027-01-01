@@ -11,12 +11,13 @@ import subprocess
 import tempfile
 import unittest
 
-from helper import BIN, ROOT, reproduced_python
+from helper import BIN, ROOT, needs, reproduced_python
 
 PROG = "millwright quality-gate"
 RUN = ("import sys; sys.path[:0] = [sys.argv[1]]; ref = sys.argv[2]; "
        "sys.argv = [sys.argv[3], *sys.argv[4:]]; "
        "exec(compile(open(ref, 'rb').read(), ref, 'exec'), {'__name__': '__main__', '__file__': ref})")
+CHECKOUT = Path(os.environ.get("GITHUB_WORKSPACE") or ROOT)
 FACT = '<!-- mw-fact: {"source":"package.json","pointer":"/version","equals":"%s"} -->\n'
 
 
@@ -84,12 +85,10 @@ class QualityGateEngines(unittest.TestCase):
         self.case(sub / "dir", status=1)
         self.case(self.root / "missing", status=1)
 
+    @needs("a Millwright checkout: run from one, or name it in GITHUB_WORKSPACE", lambda: (CHECKOUT / ".git").exists())
     def test_checkout(self):
         """This checkout's own commit, as CI runs it (an installed copy checks the workspace)."""
-        checkout = Path(os.environ.get("GITHUB_WORKSPACE") or ROOT)
-        if not (checkout / ".git").exists():
-            self.skipTest("no Millwright checkout")
-        self.case(checkout, status=0)
+        self.case(CHECKOUT, status=0)
 
     def test_shim(self):
         """The old script now runs the binary."""
