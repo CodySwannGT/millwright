@@ -199,6 +199,28 @@ SPARE = 512 << 20  # For the checks and the factory itself.
 SETTLES = 60
 
 
+def room(c, started):
+    """Whether this machine takes one more beside what `started` at these times. Never ask for the first one."""
+    import metric_events
+
+    # What started a moment ago does not show in the measurements yet.
+    coming = 1 + sum(now() - at < SETTLES for at in started)
+    host = metric_events.host_sample(c.home)
+    return (metric_events.free_cores(c, host) >= coming
+            and host.get("host.available_bytes", float("inf")) >= coming * SESSION + SPARE)
+
+
+def check_waits(c, project, at=None, admitted=False):
+    """Whether a check of this project has to wait. One check always runs. A check of another project may run beside it,
+    up to the slots and while the machine has room. Those of one project build on each other and go one at a time.
+    `admitted` is for a ticket whose turn it was a moment ago: free processors may look different by now."""
+    at = now() if at is None else at
+    running = [x for x in c.all("proof") if x["state"] == "running" and at - x["updated"] < 600]
+    return bool(running) and (any(x.get("project") in (None, project) for x in running)
+                              or len(running) >= c.need("system", "instance")["slots"]
+                              or not admitted and not room(c, [x.get("start", x["updated"]) for x in running]))
+
+
 class _QueueReads:
     """Share record reads only within one queue scan. Never retain an eligibility decision."""
 
@@ -216,16 +238,8 @@ class _QueueReads:
     @cached_property
     def machine_busy(self):
         """Whether this machine is too busy for one more session. It always takes the first one."""
-        import metric_events
-
         here = [a for a in self.active if a["worker"] == "local" and a.get("driver") and alive(a["driver"])]
-        if not here:
-            return False
-        # What started a moment ago does not show in the measurements yet.
-        coming = 1 + sum(now() - a["started"] < SETTLES for a in here)
-        host = metric_events.host_sample(self.c.home)
-        return (host.get("host.load", 0) + coming > (os.cpu_count() or 1)
-                or host.get("host.available_bytes", float("inf")) < coming * SESSION + SPARE)
+        return bool(here) and not room(self.c, [a["started"] for a in here])
 
     @cached_property
     def usage(self):
@@ -927,7 +941,7 @@ def _ahead(c, t, slot, states, checks):
     """Whether another ticket has to finish something first."""
     if checks and c.get("proof", t["candidate"], {}).get("state") == "running":
         return False  # Its own check. Only check.run knows what to do about that.
-    if checks and any(now() - updated < 600 for updated in _QueueReads(c).running):
+    if checks and check_waits(c, t["project"]):
         return True
     for x in c.all("attempt"):
         if x["id"] != slot["id"] and working(x):
@@ -968,19 +982,22 @@ def waited(c, id, at=None):
 
 def turn(c, t, slot, states, checks=False):
     """Wait for this ticket's turn instead of giving up finished work."""
-    if not slot.get("automatic") or not _ahead(c, t, slot, states, checks):
+    if not slot.get("automatic"):
         return
-    c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=now()))
-    try:
-        while _ahead(c, t, slot, states, checks):
-            c.unlock()
-            try:
-                time.sleep(TURN)
-            finally:
-                c.lock()
-            current(c, t["id"])
-    finally:
-        waited(c, slot["id"])
+    if _ahead(c, t, slot, states, checks):
+        c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=now()))
+        try:
+            while _ahead(c, t, slot, states, checks):
+                c.unlock()
+                try:
+                    time.sleep(TURN)
+                finally:
+                    c.lock()
+                current(c, t["id"])
+        finally:
+            waited(c, slot["id"])
+    if checks:
+        c.admitted = t["candidate"]  # Holds for the check that follows in the same transaction.
 
 
 def follow(c, t):
