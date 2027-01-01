@@ -315,6 +315,17 @@ class AppBinding(unittest.TestCase):
         self.assertEqual((p["tracker"], "trackers" in p, c.need("route", "source")["hosted"]), ("other", False, False))
         self.assertEqual(self.page(), p)
 
+    def test_turning_an_app_off_never_puts_its_list_back(self):
+        """An older version may have dropped it, because it knows one list only."""
+        c = self.c
+        cfg = dict(self.cfg, hosted=True)
+        c.call("github.setup", dict(cfg, approve=c.call("github.setup", cfg)["plan_sha256"]))
+        p = c.need("project", "shop")
+        self.assertEqual(p["tracker"], "source")
+        p = c.put("project", "shop", dict(p, tracker="other"))
+        c.call("github.disable", dict(id="source", approve=c.call("github.disable", dict(id="source"))["plan_sha256"]))
+        self.assertEqual(c.need("project", "shop"), p)
+
     def test_a_page_from_before_the_lists_were_kept_on_it_does_not_block_another_list(self):
         c = self.c
         p = c.need("project", "shop")

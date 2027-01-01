@@ -1,4 +1,6 @@
 """A project in several repositories trusts the issue list of each. A ticket waits only for the list that it came from."""
+import json
+from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
@@ -8,9 +10,13 @@ from test_runtime import IMAGE
 import test_ticket_start as shared
 from test_ticket_start import agents, core, signals, ticket_start, work
 
+import capabilities
+import feedback_readiness
 import knowledge
 import lanes
+import readiness
 import readiness_operations
+import ticket_prepare
 import trackers
 
 AGENT = """import json, pathlib, sys
@@ -176,6 +182,52 @@ class Trust(Lists):
         self.assertNotIn("issue_list", work.explain(self.c, local))
         self.assertEqual(trackers.repository(self.c, self.project(), "nowhere"), None)
 
+    def test_an_agent_that_completes_a_ticket_learns_it_too(self):
+        for name in self.rows:
+            self.issue(name)
+        self.sync()
+        for name in ("api", None):
+            t = self.of(name) if name else self.c.call("ticket.submit", dict(project="shop3", title="Something local"))
+            self.c.put(ticket_prepare.KIND, t["id"], dict(project="shop3", gaps=["missing_scope"]))
+            given = {}
+
+            def launch(c, t, workspace, slot):
+                given.update(json.loads((Path(workspace["paths"]["prepare"]) / "ticket.json").read_text()))
+                raise core.Error("enough")
+
+            job = dict(t, scope=["prepare/report.json"], consultation=dict(prepares=t["id"]))
+            with patch.object(ticket_prepare, "approved", return_value=True), patch.object(agents, "launch", launch), \
+                    patch.object(ticket_prepare, "_request", return_value={}), self.assertRaises(core.Error):
+                ticket_prepare.prepare(self.c, job, dict(id="slot"))
+            self.assertEqual((given["ticket"], given.get("opened_in")), (t["id"], name))
+
+    def test_each_list_that_does_not_answer_is_a_gap_of_its_own(self):
+        for name in self.rows:
+            self.issue(name)
+        self.sync()
+        self.down = {"web", "api"}
+        self.offset += 400
+        self.sync()
+        mission = dict(id="m", title="Keep the hours right", rev=1, needs=[dict(kind="intake")])
+        with patch.object(readiness_operations, "grant", return_value=None), patch.object(readiness, "definitions", return_value=[mission]):
+            actions = readiness.report(self.c, self.project())[1].values()
+        self.assertEqual(len([a for a in actions if a["kind"] == "intake"]), 2, actions)
+
+    def test_a_path_is_judged_by_the_list_that_its_report_reached(self):
+        for name in self.rows:
+            self.issue(name)
+        self.sync()
+        self.down = {"api"}
+        self.offset += 400
+        self.sync()
+        need = dict(kind="path", id="crash", environment="live")
+        key = capabilities.key("shop3", "crash", "live")
+        with patch.object(readiness_operations, "grant", return_value=None):
+            for name, route in (("api", "api"), ("elsewhere", None), ("web", None)):
+                self.c.put("capability_receipt", key, dict(data=dict(delivery=dict(tracker=name))))
+                found = feedback_readiness.pathway(self.c, self.project(), need)
+                self.assertEqual((found["evidence"].get("route"), found["reason"] == "path_unverified"), (route, route is None), name)
+
 
 class Choice(Lists):
     def test_a_project_with_one_list_stays_as_it_was(self):
@@ -246,6 +298,10 @@ class Choice(Lists):
         self.assertEqual([lanes.issue_terms(self.c, p, self.of(name))["queue"] for name in self.rows], ["web", "api", "ops"])
         with self.assertRaises(core.Error):
             lanes.issue_terms(self.c, dict(p, trackers=["ops"]), self.of("api"))
+        chat = dict(provider="slack", project="shop3", channel="team", actions=["chat"], members=dict(u1="sam"), id="chat")
+        for name in self.rows:
+            said = dict(op="submit", channel="team", user="u1", title="Hours", external=name + "/7")
+            self.assertEqual(signals.chat(self.c, chat, dict(id=name, at=core.now(), payload=said))["ticket"], self.of(name)["id"])
         found = self.c.call("integrations.discover", dict(project="shop3"))
         self.assertEqual((found["tracker"], found["trackers"]), ("web", ["web", "api", "ops"]))
 
