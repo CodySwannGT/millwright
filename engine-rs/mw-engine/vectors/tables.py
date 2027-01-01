@@ -33,6 +33,8 @@ for i in range(0x110000):
     c=chr(i); a=fin(c+"\u03a3"); b=fin("A"+c+"\u03a3")
     is_c=c.islower() or c.isupper() or c.istitle()
     assert a == (is_c and not (b and not a)), hex(i)
+alpha=ranges(lambda i: chr(i).isalpha())
+upper_chars=ranges(lambda i: chr(i).isupper())
 print(len(w),len(d),len(s),len(tit),len(low),len(up),len(cased),len(ign), unicodedata.unidata_version, file=sys.stderr)
 def fmt(name, rs):
     body=",\n".join("    (0x%X, 0x%X)"%r for r in rs)
@@ -48,4 +50,6 @@ with open(sys.argv[1],'w') as f:
     pairs("UPPER", "`str.upper()` of each character it changes.", up)
     f.write("/// Cased characters (Lowercase, Uppercase or Lt).\n"+fmt("CASED", cased))
     f.write("/// Case-ignorable characters, as Python's final-sigma rule skips them.\n"+fmt("CASE_IGNORABLE", ign))
+    f.write("/// `str.isalpha()`: letters.\n"+fmt("ALPHA", alpha))
+    f.write("/// `str.isupper()` of one character.\n"+fmt("UPPERCASE", upper_chars))
     f.write("/// Characters whose `str.title()` differs from `str.upper()`.\npub const TITLE: &[(u32, &str)] = &[\n"+",\n".join("    (0x%X, %s)"%(i, '"'+''.join('\\u{%x}'%ord(ch) for ch in t)+'"') for i,t,u in tit)+",\n];\n")

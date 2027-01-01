@@ -143,6 +143,17 @@ impl Secret {
         plain
     }
 
+    /// `[m.start() for m in SECRET.finditer(data)]`.
+    pub fn starts(&self, data: &[u8]) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        while let Some((start, end)) = self.find_at(data, at) {
+            out.push(start);
+            at = end;
+        }
+        out
+    }
+
     /// `bool(SECRET.search(data))`.
     pub fn is_match(&self, data: &[u8]) -> bool {
         self.find_at(data, 0).is_some()

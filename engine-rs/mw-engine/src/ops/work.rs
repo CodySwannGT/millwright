@@ -403,9 +403,7 @@ fn run_routes(c: &Store, a: &Value) -> Result<(), Error> {
             return Err(crate::routed(super::guardrail_look::ROUTE));
         }
     }
-    // A launch reads the brief (`knowledge.search`) and lays what is known beside the source
-    // (`known.put`), and a release builds the index again. Python serves those for now.
-    knowledge::unported()
+    Ok(())
 }
 
 fn run_ported() -> Result<(), Error> {
@@ -3821,6 +3819,9 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
     }
     super::assurance::schedule(c)?;
     let sys = c.need("system", "instance")?;
+    if !truthy(at(&sys, "paused")?) {
+        knowledge::renew(c)?;
+    }
     // Project observations only after dispatch has first use of the slot.
     let progress = super::metrics::advance(c)?;
     if truthy(at(&sys, "autonomous")?) && !truthy(at(&sys, "paused")?) && !improvement_due(c)? {
@@ -3860,9 +3861,9 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
 
 /// What a tick cannot do in Rust yet, found before its first effect. The request goes to Python
 /// instead: a machine to reach out to, an approved examination or ticket preparation that may be
-/// due, the factory writing on tickets, a ticket whose move may have arrived, and an index to
-/// build again (`knowledge.renew`). guardrail_look.schedule, ticket_prepare.schedule,
-/// ticket_voice.schedule and knowledge.renew have nothing to do otherwise.
+/// due, the factory writing on tickets and a ticket whose move may have arrived.
+/// guardrail_look.schedule, ticket_prepare.schedule and ticket_voice.schedule have nothing to do
+/// otherwise.
 fn tick_routes(c: &Store) -> Result<(), Error> {
     if reach::any(c)? {
         return Err(crate::routed(reach::ROUTE));
@@ -3885,9 +3886,6 @@ fn tick_routes(c: &Store) -> Result<(), Error> {
     }
     if truthy(at(&sys, "autonomous")?) && !paused {
         run_routes(c, &json!({}))?;
-    }
-    if !paused && knowledge::renews(c)? {
-        return Err(crate::routed("knowledge"));
     }
     Ok(())
 }

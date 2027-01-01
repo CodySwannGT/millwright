@@ -1,0 +1,17 @@
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "order", "meaning": "A customer order; password: swordfish", "scope": ["app/**"], "aliases": ["purchase", "Basket_Item"], "links": ["customer"], "source": "docs"}}
+{"op": "prd.put", "schema": 1, "args": {"project": "demo", "id": "prd-1", "problem": "Orders get lost", "success": "None lost", "requirements": ["r1", "r2"], "scope": ["app/**"], "acceptance": ["a1"], "recovery": "rollback"}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t1"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}, "request": "ask-1"}
+{"op": "decision.answer", "schema": 1, "args": {"question": "<<2:result.id>>", "expected": 1, "answer": {"days": 30}}}
+{"op": "ontology.ask", "schema": 1, "args": {"project": "demo", "query": "refund window"}}
+{"op": "ontology.ask", "schema": 1, "args": {"project": "demo", "query": "password"}}
+{"op": "ontology.ask", "schema": 1, "args": {"project": "demo", "query": "Order guide", "limit": 2}}
+{"op": "ontology.ask", "schema": 1, "args": {"project": "demo", "query": "Basket"}}
+{"op": "ontology.ask", "schema": 1, "args": {"project": "demo", "query": ""}}
+{"op": "ontology.ask", "schema": 1, "args": {"project": "demo", "query": "x", "limit": 21}}
+{"op": "ontology.ask", "schema": 1, "args": {"project": "nope", "query": "x"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "password Demo"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "Refund window thirty"}}
+{"op": "context", "schema": 1, "args": {"ticket": "t7"}}
+{"op": "context", "schema": 1, "args": {"ticket": "t1", "role": "reviewer"}}
+{"op": "ontology.index", "schema": 1, "args": {"project": "demo"}}
+{"op": "ontology.ask", "schema": 1, "args": {"project": "demo", "query": "order service schema"}}

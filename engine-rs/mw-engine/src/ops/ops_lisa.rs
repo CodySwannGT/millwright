@@ -2,9 +2,9 @@
 //! transfer. Helper module of `ops` (`project.migrate`, `migration.callback`); it owns no
 //! operations in `operations.py`.
 //!
-//! `knowledge` is routed to Python: `project.migrate` hands an apply, resume or rollback to
-//! Python before its first effect, as each adopts or reindexes (`knowledge::index_ready` stays
-//! as the guard inside `align`). The migration ticket comes from `work::submit`. `project.adopt` goes through
+//! Applying, resuming and rolling back adopt or reindex the project in Rust
+//! (`knowledge::index_ready` stays as the guard inside `align`). The migration ticket comes from
+//! `work::submit`. `project.adopt` goes through
 //! `crate::call`, which hands the request to Python while adoption's own calls are pending.
 //!
 //! Differences that only a concurrent change can show: Python reads a file of the checkout again
@@ -2313,10 +2313,6 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     {
         return Ok(m);
     }
-    // Applying adopts the project (`project.adopt` builds the index) and every move of the
-    // writer aligns it (`align` rebuilds the index): Python serves both while `knowledge` is
-    // routed, so the request goes to Python here, before the first effect.
-    super::knowledge::unported()?;
     require(
         !py::truthy(py::item(py::item(&m, "observed")?, "unknown")?),
         "UNRESOLVED_CONTROLS",

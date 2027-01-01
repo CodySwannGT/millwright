@@ -98,11 +98,12 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
 - **`engine-rs/routed.json` is the step-6 blocker list.** Step 6 cannot start while any entry
   remains. An entry goes stale, and `pin-sources.py` fails, when its Python file changes again, so
   nothing drifts in silence. Port the routed modules in order of how often they fire, then re-pin
-  each file, which drops its entry. Since 1.40.60 (the merge of main at 1.40.61): `knowledge`
-  (prose, credential_text and known: the index, search, brief and `ontology.ask`), `reach`
+  each file, which drops its entry. Since 1.40.60 (the merge of main at 1.40.61): `reach`
   (another machine), `ticket_prepare`, `ticket_voice` and `guardrail_look` (their agent runs and
   schedules; their checks, summaries and blockers are ported). `guardrail.correct` and the
-  kept-corrections logic (engine/guardrail_corrections.py) are ported.
+  kept-corrections logic (engine/guardrail_corrections.py) are ported. `knowledge` was routed
+  from then until its port at 1.40.62: prose, credential_text and known (the index, `renew`,
+  search, brief and `ontology.ask`).
 - `dispatch` resolves the home first, as `engine/controller.py` does with `Path(MW_HOME).resolve()`,
   so paths stored through a linked home name the real folder in both engines.
 

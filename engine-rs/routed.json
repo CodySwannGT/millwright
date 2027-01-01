@@ -3,10 +3,6 @@
   "sha256": "sha256:d341accda3450103230cadc463680b932fa4fd9b419e36f3440c405443995982",
   "what": "Approved agents that look at a project's guardrails: the look run, its schedule and its answers. Rust routes run and dispatch for a ticket that looks, and tick when one is scheduled."
  },
- "engine/knowledge.py": {
-  "sha256": "sha256:280e374155f56c68f904a51326b0e44256e8bb0f4c345564da04e089bf73c4d1",
-  "what": "Written documents read as paragraphs (prose.py), kept free of what may be a credential (credential_text.py) and laid beside the source (known.py): index, renew, search, brief and ontology.ask. Rust routes project.create/adopt/refresh, ontology.rebuild/index/search/ask, context, ticket.refine, run, dispatch and Lisa alignment that would reindex."
- },
  "engine/reach.py": {
   "sha256": "sha256:292d17da87df1b5a245a4e0180d280c7c28507ddb61e2c9a71901e1cc1da292f",
   "what": "Sessions and checks on another machine: launch, check, settle, connection and configure (worker.reach). Rust routes run, dispatch and tick while any reach row exists, and check.run when the check would run elsewhere."

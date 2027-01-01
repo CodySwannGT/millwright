@@ -108,14 +108,14 @@ static NO_ANSWER: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// `_HIDDEN`: control, bidirectional and tag characters. Surrogates cannot occur in Rust text.
-fn hidden(c: char) -> bool {
+pub(crate) fn hidden(c: char) -> bool {
     let n = c as u32;
     matches!(n, 0x00..=0x08 | 0x0b | 0x0c | 0x0e..=0x1f | 0x7f..=0x9f | 0x202a..=0x202e
         | 0x2066..=0x2069 | 0xe0000..=0xe007f)
 }
 
 /// Common shapes only. A person still has to keep credentials out of what they write.
-static KEY: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static KEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"-----BEGIN [A-Z ]*PRIVATE KEY|\bxox[abeoprs]-[A-Za-z0-9-]{10,}|\bgithub_pat_\w{20,}",
         r"|\bgh[opsur]_\w{30,}|\bglpat-[\w-]{16,}|\bAIza[\w-]{30,}|\b[rs]k_live_\w{10,}",
@@ -123,7 +123,7 @@ static KEY: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Ordinary code and its fixtures hold these too, so a patch may. What someone writes down may not.
-static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)(?<![a-z0-9])((?:pass(?:word|wd|phrase|code)|pwd|token|secret|(?:api|access|secret|private|signing)[ _-]?key)",
         r#"(?: for [\w ]{1,30})?)[\"'`*]*\s*(?:is|=|:|\|)\s*[\"'`]?"#,
