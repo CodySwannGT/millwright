@@ -270,6 +270,24 @@ class Stacked(unittest.TestCase):
         self.at(2)
         self.assertEqual(self.candidate(2)["on"], self.candidate(1)["id"])
 
+    def test_the_lower_one_is_on_its_way_only_while_nothing_else_has_landed(self):
+        import delivery_stack
+        self.begin(1)
+        self.at(1)
+        self.begin(2)
+        self.at(2)
+        c, one, two = Context(self.root / "home", "look", True), self.candidate(1), self.candidate(2)
+        self.addCleanup(c.close)
+        mirror, base, pin = c.need("project", "one")["mirrors"]["site"], one["bases"]["site"], one["pins"]["site"]
+        git = lambda *a: subprocess.run(["git", "-C", mirror, *a], capture_output=True, text=True, check=True).stdout.strip()
+        other = git("-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit-tree", base + "^{tree}", "-p", base, "-m", "Another change")
+        # Its own commit is there a moment before its release is.
+        for what, there, stands in (("nothing new", base, True), ("its own commit", pin, True), ("another commit", other, False)):
+            with self.subTest(what):
+                git("update-ref", "refs/heads/main", there)
+                self.assertEqual((delivery_stack.standing(c, one["id"]), delivery_stack.waits(c, two)), (stands, stands))
+        git("update-ref", "refs/heads/main", base)
+
     def test_one_started_by_hand_builds_on_nothing(self):
         self.begin(1)
         self.at(1)
@@ -356,6 +374,13 @@ class Stacked(unittest.TestCase):
         self.addCleanup(c.close)
         before, active = c.need("proof", two["id"]), c.need("deployment", "one")
         first = c.need("release", active["active"])["manifest"]["previous"]
+        t, _, spec, manifest, history, _ = delivery.preflight(c, two, review=True)
+        key = lambda **other: delivery_stack.foreseen(c, two, t, spec, dict(manifest, **other), history)
+        self.assertEqual(key(), before["key"])
+        c.put("release", "another", dict(c.need("release", active["active"]), manifest=dict(candidate="another")))
+        self.assertIsNone(key(previous="another"))  # Something else is there, so this is not what the check assumed.
+        self.assertIsNone(key(previous=None))
+        c.db.rollback()
         for what, value in (
             ("taken back and put there again", dict(active, sequence=active["sequence"] + 2)),
             ("taken back", dict(active, active=first, sequence=active["sequence"] + 1)),
