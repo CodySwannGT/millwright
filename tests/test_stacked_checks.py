@@ -247,6 +247,21 @@ class Stacked(unittest.TestCase):
         self.assertEqual(self.checked(), ["t1", "t2"] * 2)  # Each was cut off once.
         self.assertEqual(self.landed(), (["two", "two", "one", "one"], 3))
 
+    def test_a_check_that_still_runs_is_left_alone_when_another_one_is_lost(self):
+        self.begin(1)
+        self.at(1)
+        self.begin(2)
+        self.at(2)
+        self.runs[2].kill()
+        self.runs[2].wait()
+        self.go(2)
+        self.begin("recover")
+        self.until(lambda: self.look("ticket", "t2")["state"] == "integrating")
+        self.go(1)
+        self.assertEqual((self.result(1), self.result("recover")), ("completed", "recovered"))
+        self.assertEqual(self.checked(), ["t1", "t2", "t2"])
+        self.assertEqual(self.landed(), (["two", "two", "one", "one"], 3))
+
     def test_without_room_they_go_one_at_a_time(self):
         (self.gates / "busy").touch()
         self.begin(1)
