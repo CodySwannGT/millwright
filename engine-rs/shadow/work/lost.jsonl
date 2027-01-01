@@ -1,0 +1,6 @@
+{"op": "status", "schema": 1, "args": {}}
+{"op": "dispatch", "schema": 1, "args": {}}
+{"op": "dispatch", "schema": 1, "args": {}}
+{"op": "status", "schema": 1, "args": {"ticket": "T-W"}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-W"}}
+{"op": "history", "schema": 1, "args": {"limit": 30}}

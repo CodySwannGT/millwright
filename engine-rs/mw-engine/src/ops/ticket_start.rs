@@ -502,7 +502,8 @@ impl Usage {
     fn projects(&mut self, c: &Store) -> Result<&HashMap<String, Used>, Error> {
         if self.projects.is_none() {
             let mut found: HashMap<String, Used> = HashMap::new();
-            let since = json!(now() - DAY);
+            let when = json!(now());
+            let since = py::sub(&when, &json!(DAY))?;
             for a in c.all("attempt")? {
                 let start = get(&a, "start")?;
                 if !truthy(&start) {
@@ -518,14 +519,18 @@ impl Usage {
                     }
                 }
                 let end = if is(at(&a, "state")?, "active") {
-                    at(&a, "expires")?.clone()
+                    work::ends(&a, &when)?
                 } else {
                     get_or(&a, "ended", at(&a, "expires")?.clone())?
                 };
                 if gt(&end, &since)? {
                     // Of work that began earlier, only the part within these 24 hours counts.
-                    let part = py::sub(&end, &max_of(at(&a, "started")?, &since)?)?;
-                    let part = max_of(&json!(0), &part)?;
+                    // Waiting for others is no work.
+                    let part = if is(at(&a, "state")?, "active") {
+                        work::worked(&a, &since)?
+                    } else {
+                        work::worked(&py::merge(&a, json!({"ended": end})), &since)?
+                    };
                     row.seconds = py::add(&row.seconds, &part)?;
                     let reservation = record_or(c, "reservation", at(&a, "id")?, json!({}))?;
                     let debit = get_or(&reservation, "debit", json!({}))?;

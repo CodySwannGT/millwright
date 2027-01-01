@@ -396,6 +396,7 @@ pub fn checkout(c: &mut Store, a: &Value) -> Result<Value, Error> {
         c,
         &json!({"ticket": at(&ticket, "id")?, "expected": at(a, "expected")?, "worker": actor}),
         false,
+        false,
     )?;
     let route = at(&x, "route")?.clone();
     let profile = need(c, "profile", at(&route, "profile")?)?;

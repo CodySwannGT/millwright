@@ -83,6 +83,7 @@ pub fn os_error(e: &std::io::Error, filename: Option<&Path>) -> Error {
         code: "operation_failed".into(),
         message,
         exception: Some(class.into()),
+        next: None,
     }
 }
 

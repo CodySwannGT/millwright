@@ -218,6 +218,7 @@ fn binascii_error() -> Error {
         code: "invalid_input".into(),
         message: "Error".into(),
         exception: Some("Error".into()),
+        next: None,
     }
 }
 

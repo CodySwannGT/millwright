@@ -22,6 +22,8 @@ pub struct Error {
     /// A Python exception other than `core.Error` (KeyError, TypeError, OSError...): the controller
     /// reports it with its type name and no instance, as `controller.py`'s outer handler does.
     pub exception: Option<String>,
+    /// `core.Error.next`: what to do instead, where that is known.
+    pub next: Option<String>,
 }
 
 impl Error {
@@ -31,7 +33,14 @@ impl Error {
             code: code.to_string(),
             message: message.into(),
             exception: None,
+            next: None,
         }
+    }
+
+    /// `core.Error(code, message, next=...)`.
+    pub fn with_next(mut self, next: impl Into<String>) -> Self {
+        self.next = Some(next.into());
+        self
     }
 
     /// A Python built-in exception, by type name: `Error::raised("KeyError")`.
@@ -47,6 +56,7 @@ impl Error {
             code: code.to_string(),
             message: name.to_string(),
             exception: Some(name.to_string()),
+            next: None,
         }
     }
 

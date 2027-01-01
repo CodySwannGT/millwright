@@ -319,7 +319,7 @@ pub const WORK: &[(&str, &str)] = &[
     ("resume", "Resume admissions"),
     (
         "configure",
-        "Set {expected,autonomous?,slots?,incident_reserve?,routing?}",
+        "Set {expected,autonomous?,slots?,local_slots?,incident_reserve?,routing?}",
     ),
     ("claim", "Reserve {ticket,expected?,worker?}"),
     ("run", "Run next eligible or {ticket,expected?,until?}"),
@@ -333,6 +333,10 @@ pub const WORK: &[(&str, &str)] = &[
     ),
     ("recover", "Reconcile expired leases and waits"),
     ("tick", "Reconcile and dispatch when enabled"),
+    (
+        "dispatch",
+        "Work on the next ticket. The service calls this when tick answers start",
+    ),
     (
         "foreman",
         "Inspect {ticket?}, consult {consult,project,tickets,profile} or delegate {assign,expected,advice?}",

@@ -233,7 +233,7 @@ fn work_submit(c: &mut Store, args: Value, instrument: &str) -> Result<Value, Er
 
 /// `work.claim(c, args, comparison=True)`.
 fn work_claim(c: &mut Store, args: Value) -> Result<Value, Error> {
-    super::work::claim(c, &args, true)
+    super::work::claim(c, &args, true, false)
 }
 
 fn work_finish(c: &mut Store, lease: &Value, state: &str, note: &str) -> Result<Value, Error> {

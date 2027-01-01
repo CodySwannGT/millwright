@@ -1306,7 +1306,7 @@ pub fn work_current(c: &mut Store, ticket: &Value) -> Result<Value, Error> {
 
 /// `work.claim(c, a)`.
 fn work_claim(c: &mut Store, a: &Value) -> Result<Value, Error> {
-    super::work::claim(c, a, false)
+    super::work::claim(c, a, false, false)
 }
 
 /// `work.transition(c, t, state, why, **fields)`.

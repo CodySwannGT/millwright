@@ -1029,7 +1029,8 @@ impl<'a> Event<'a> {
             let lead = elapsed(&get(&t, "created")?, self.at);
             self.yield_fact("ticket.lead_seconds", lead, None, None, labels.clone())?;
             if py::truthy(&get(&t, "tries")?) {
-                let first = i64::from(py::eq(&at(&t, "tries")?, &json!(1)));
+                let spared = t.get("spared").cloned().unwrap_or(json!(0));
+                let first = i64::from(py::eq(&py::sub(&at(&t, "tries")?, &spared)?, &json!(1)));
                 self.yield_fact(
                     "ticket.first_pass",
                     json!(first),

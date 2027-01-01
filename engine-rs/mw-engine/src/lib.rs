@@ -46,6 +46,7 @@ const FORGET: &[&str] = &[
     "evidence",
     "audit.verify",
     "tick",
+    "dispatch",
     "logs",
     "workspace.list",
 ];
@@ -296,7 +297,11 @@ fn failure(mut r: Value, e: &Error) -> Value {
     r["ok"] = json!(false);
     r["reason"] = json!(e.code);
     r["message"] = json!(e.text());
-    r["next"] = json!("Review status, inputs and governing revisions.");
+    r["next"] = json!(
+        e.next
+            .as_deref()
+            .unwrap_or("Review status, inputs and governing revisions.")
+    );
     r
 }
 

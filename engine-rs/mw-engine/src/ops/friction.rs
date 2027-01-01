@@ -63,7 +63,7 @@ const CATEGORIES: &[(&str, &[&str])] = &[
     ),
     ("attempt_limit", &["attempt_limit"]),
     ("worker", &["revoked", "commission_required", "no_agent"]),
-    ("capacity", &["capacity", "worker_busy", "start_day"]),
+    ("capacity", &["capacity", "worker_busy", "machine_busy", "start_day"]),
     ("verification", &["ci_backpressure"]),
 ];
 
