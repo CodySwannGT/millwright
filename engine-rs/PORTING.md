@@ -123,6 +123,8 @@ that removes the Python engine. That release's entry must tell auditors and oper
   `scripts/reviewer.py`. The scripts stay as shims that run the binary through that release and one
   more published release, then go; the entry that removes them says so again.
 - `metrics page` and `review` take options only in full. The scripts accepted abbreviations.
+- `millwright quality-gate` replaces `scripts/quality_gate.py` on the same schedule; a failure
+  prints one line instead of a Python traceback.
 - HTTPS from the binary (`ci collect`, `gateway --remote`, job tokens) matches `http.client`, as
   the scripts did: it ignores `HTTPS_PROXY`/`NO_PROXY` and follows no redirect. It trusts
   OpenSSL's certificate files (`SSL_CERT_FILE`, `SSL_CERT_DIR`, else the system default files),
@@ -192,7 +194,11 @@ that removes the Python engine. That release's entry must tell auditors and oper
   cannot hold exactly (an integer past 64 bits, NaN, a lone surrogate) as `invalid_review_input`
   instead of Python's `invalid_code_review` or success, so no signature rests on a rounded value;
   `score` carries such values in a form that compares as Python's do and takes its digests from
-  the exact document. `tests/test_review_engines.py` compares it with the original script. Differentials run the scripts on Python
+  the exact document. `tests/test_review_engines.py` compares it with the original script. `millwright
+  quality-gate ROOT` runs `src/quality.rs` (from `scripts/quality_gate.py`, now a shim) over the
+  engine's `quality_git`, `quality_packs` and `guidance_facts` ports and prints the same report;
+  the script's tracebacks become one line. `tests/test_quality_gate_engines.py` compares both on
+  small repositories for each outcome and on this checkout. Differentials run the scripts on Python
   3.14 (`MW_PYTHON314` in CI): older versions differ in nesting limits and argparse text, which
   the ports follow only for 3.14. `tools/pin-sources.py` pins the scripts too, so a change on
   main flags the port.

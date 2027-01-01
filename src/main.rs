@@ -24,6 +24,7 @@ mod gateway;
 mod mcp;
 mod operator;
 mod pyj;
+mod quality;
 mod review;
 mod session;
 mod tunnel;
@@ -507,6 +508,15 @@ fn main() -> ExitCode {
     }
     if args.len() >= 2 && args[0] == "review" && review::is_command(&args[1]) {
         return ExitCode::from(review::main(&args[1..]) as u8);
+    }
+    if args.first().is_some_and(|w| w == "quality-gate") {
+        return match root() {
+            Ok(install) => ExitCode::from(quality::main(&install, &args[1..]) as u8),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     match run() {
         Ok(true) => ExitCode::SUCCESS,
