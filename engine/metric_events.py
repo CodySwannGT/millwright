@@ -159,7 +159,7 @@ def idle_seconds():
             try:
                 failed = system.host_statistics(host, 3, ctypes.byref(ticks), ctypes.byref(size))
             finally:
-                system.mach_port_deallocate(ctypes.c_uint.in_dll(system, "mach_task_self_"), host)
+                system.mach_port_deallocate(system.mach_task_self(), host)
             return None if failed else ticks[2] / os.sysconf("SC_CLK_TCK")
         with Path("/proc/stat").open() as f:
             return int(f.readline().split()[4]) / os.sysconf("SC_CLK_TCK")
