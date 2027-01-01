@@ -13,6 +13,8 @@ People plan with agents in a chat channel, an editor or a planning tool. Such an
 | `read` | Ask what is known about its projects and see how their tickets are doing |
 | `tickets` | The same, and open tickets |
 
+What is known are decisions, words, goals, answers, observations and open questions. Paragraphs from the projects' documents and lines of their code stay out, because somebody who may know a decision may not for that reason read the source. Add `"source":true` when everybody in the place may read that too. An agent plans better with it.
+
 A ticket from a key is an ordinary ticket of the team. It starts by itself when the project [lets tickets start](ticket-start.md), within the same limits. Otherwise it waits. A project that works from its [issue lists](factory-github.md#choose-the-primary-queues) takes tickets here only when every ticket may start. Otherwise the answer names the lists, and the agent can open an issue there. One place can open 50 tickets a day.
 
 No key approves anything, answers for a person, changes a setting or sees another project. The owner's own operations are refused.
@@ -82,7 +84,7 @@ millwright outside.list
 millwright outside.revoke '{"id":"team-chat","expected":REVISION}'
 ```
 
-A key that is taken away is useless at once, without a restart. To change its projects or rights, repeat `outside.allow` with `expected` and without `output`. The place keeps its key, and what you do not name stays as it is. To replace the key, name a new `output`. The old one ends. `expires` ends it at a given time in UTC seconds, and `null` takes that end away. A key that has ended never comes back. The place needs a new one.
+A key that is taken away is useless at once, without a restart. To change its projects, its rights or `source`, repeat `outside.allow` with `expected` and without `output`. The place keeps its key, and what you do not name stays as it is. To replace the key, name a new `output`. The old one ends. `expires` ends it at a given time in UTC seconds, and `null` takes that end away. A key that has ended never comes back. The place needs a new one.
 
 After a restore from a backup there are no keys. Make new ones. An older version of the factory knows no keys and accepts none. They work again after the next update.
 

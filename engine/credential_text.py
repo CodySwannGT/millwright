@@ -1,6 +1,6 @@
 """Keep credentials out of what the factory repeats, without guessing which sentence holds one.
 
-Near a word such as "password", only ordinary words are shown, those that the project also uses elsewhere, and plain words
+Near a word such as "password", only ordinary words are shown, those that the project often uses elsewhere, and plain words
 in a place where a sentence names a thing and no value: "on paper", "in the drawer". A real value is hardly ever one of them.
 A person still has to keep credentials out of what they write.
 """
@@ -34,6 +34,8 @@ _ODD = re.compile(r"\w[!$%^&*#?~+@]+\w")
 _RUN = re.compile(r"\[\u2026\](?:\s+\[\u2026\])+")
 _TAIL = re.compile(r"(?i)(?<=\w)['\u2019](?:t|s|d|m|re|ve|ll)\b")
 _DATE = re.compile(r"\W*(?:19|20)\d\d(?:-\d\d){0,2}\W*")
+# In so many paragraphs or files of code a project has to use a word before it is shown near the name of a credential.
+OFTEN = 5
 # Well known as passwords. Right after "password:" they are not shown, however usual they are.
 _WEAK = frozenset("""access admin administrator autumn backup computer default demo family green guest hello internet login manager master money network
 office operator pass password private public root secret security server service shadow spring summer support system test trust user welcome winter
@@ -106,15 +108,19 @@ def words(text):
 
 
 class Ordinary:
-    """The words that are in usual use, in English or in a project, where no credential is near."""
+    """The words that are in usual use, in English or often enough in a project, where no credential is near."""
 
     def __init__(self, texts=()):
-        self.used = Counter()
+        self.used, self.seen = Counter(), set()
         for text in texts:
             self.add(text)
 
     def add(self, text):
-        self.used.update(set(words(text)))
+        """Count the words of one place. The same text in five places is a copy, and makes none of its words usual."""
+        found = words(text)
+        if (key := hash(tuple(found))) not in self.seen:
+            self.seen.add(key)
+            self.used.update(set(found))
 
     def _plain(self, part, after, also):
         """Whether every word in the part is in usual use."""
@@ -125,7 +131,7 @@ class Ordinary:
             return True
         for word in found:
             short = len(found) == 1 and len(word) < 4 and word.isalpha()
-            if not (short or word in USUAL or word[:-1] in USUAL and word[-1] == "s" or word + "s" in USUAL or word in also or self.used[word] or _ONLY.fullmatch(word)
+            if not (short or word in USUAL or word[:-1] in USUAL and word[-1] == "s" or word + "s" in USUAL or word in also or self.used[word] >= OFTEN or _ONLY.fullmatch(word)
                     or word in ("pass", "key", "keys", "pin")):
                 return False
         return True
@@ -196,7 +202,7 @@ class Ordinary:
                 keep = not (value or number or near(part) and not names(part) or _strange(part) and not self._plain(part, "", also))
             else:
                 keep = counted or not (value or number) and self._plain(part, after, also)
-                if keep and low in _EVERYDAY and not title and (low in _WEAK or self.used[low] < 5):
+                if keep and low in _EVERYDAY and not title and (low in _WEAK or self.used[low] < OFTEN):
                     keep = place = not fresh and self._place(low, parts, at, said, place)
             out.append(part if keep else MARK)
             shown, hidden = shown + keep, hidden + (not keep)

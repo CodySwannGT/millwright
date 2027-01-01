@@ -85,7 +85,7 @@ ACCESS = {
 }
 
 OUTSIDE = {
-    "outside.allow": "Preview or give a place outside its own key {id,projects,may?,output?,expires?,expected?,approve?}. may is read or tickets",
+    "outside.allow": "Preview or give a place outside its own key {id,projects,may?,source?,output?,expires?,expected?,approve?}. may is read or tickets. source true adds text from documents and code",
     "outside.list": "List the places with a key, what each may do and when it was last used",
     "outside.revoke": "Take away the key of one place {id,expected}",
     "outside.projects": "With such a key: which projects it covers",
@@ -371,6 +371,7 @@ OPS = {
     "invite": "Create single-use invitation {id,output,ttl?,roles?,slots?}",
     "join": "Redeem invitation via restricted SSH or locally {file,output}",
     "worker.revoke": "Fence worker {id}",
+    "worker.reach": "Let the factory run sessions on another machine {id,host,slots?,expected?} or stop that {id,enabled:false}",
     "credential.grant": "Enroll local file or Bitwarden {ref,file,project,action,expires,actors,bitwarden?,url?,ticket?}",
     "credential.revoke": "Invalidate grant and unlink credential {ref}",
     "credential.use": "Broker scoped authenticated GET {ref,action,project,ticket?}",
