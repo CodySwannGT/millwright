@@ -11,6 +11,7 @@ import agent_limit
 import cut_off
 import delivery_stack
 import economy
+import faults
 import intent
 import knowledge
 import reach
@@ -293,7 +294,7 @@ def placement(c, p, t, worker="local", reads=None, moves=None):
     """What keeps this machine from one more session, and the other machine that takes it instead."""
     reads = reads or _QueueReads(c)
     s, w = c.need("system", "instance"), c.need("worker", worker)
-    here = [a for a in reads.active if not reach.out(a)]
+    here = [a for a in reads.active if not reach.out(a) and not faults.rests(a)]
     reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
     full = [name for name, yes in (
         ("worker_busy", sum(a["worker"] == worker for a in here) >= w["slots"]),
@@ -622,7 +623,8 @@ def explain(c, t, preview=False, *, reads=None):
         route=route, next=("run" if drafted(t) else "claim") if not reasons else ", ".join(dict.fromkeys(wake)),
         # Finished work only moves to the new base. `run` does that without a session, and a claim would pay for one.
         next_reason="finished_draft" if drafted(t) and not reasons else None,
-        waits_until=(agents_resting(c, t) or {}).get("until") if {"agent_limit", "agent_stuck"} & set(reasons) else None,
+        waits_until=((agents_resting(c, t) or {}).get("until") if {"agent_limit", "agent_stuck"} & set(reasons)
+                     else faults.until(c.get("attempt", t.get("attempt") or "", {}))),
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
         **ticket_prepare.notes(c, t),
@@ -832,6 +834,9 @@ def run(c, a):
     if a.get("continue"):
         slot = current(c, a["ticket"])
         require(slot["fence"] == a["continue"], "stale_attempt")
+        if faults.rests(slot):
+            require(returns(c, slot, early=True), "capacity", "Others have all the places now. It goes on when one is free.")
+            slot = c.put("attempt", slot["id"], dict(slot, faults=dict(slot["faults"], again=None)))
         slot = waited(c, slot["id"])
     else:
         slot = claim(c, a, moves=True)
@@ -1150,15 +1155,30 @@ def follow(c, t):
         require(heads[name] in (base, candidate["pins"][name]), "stale_base", name)
 
 
+def returns(c, x, early=False):
+    """Whether an attempt that rests takes a place again. After its pause it waits for a free one like any other ticket."""
+    if faults.until(x) and not early:
+        return False
+    t = c.need("ticket", x["ticket"])
+    return not placement(c, c.need("project", t["project"]), t, moves=False)[0]
+
+
 def _lost(c):
     """Whether a ticket's process ended in the middle of its work."""
     for x in c.all("attempt"):
-        if x["state"] == "active" and x.get("automatic") and not working(x):
+        if x["state"] == "active" and x.get("automatic") and not working(x) and (not faults.rests(x) or returns(c, x)):
             t = c.need("ticket", x["ticket"])
             # There the process has done its part. Only the owner's publication goes on from it.
             if not (t["state"] == "integrating" and t.get("review_target")):
                 return True
     return False
+
+
+def waits(c, t, reads):
+    """What stops this ticket. If even that cannot be told, this ticket waits and the queue goes on."""
+    with faults.apart(c, "ticket", t["id"]):
+        return blockers(c, t, reads=reads)
+    return ["unexpected_error"]
 
 
 def dispatch(c):
@@ -1177,7 +1197,7 @@ def dispatch(c):
     while True:
         reads = _QueueReads(c)  # The queue can have changed while the last one ran.
         t = next((t for t in order(c) if t["id"] not in tried and t["state"] not in CLOSED
-                  and not blockers(c, t, reads=reads)), None)
+                  and not waits(c, t, reads)), None)
         if not t:
             return dict(state="idle", tried=sorted(tried))
         tried.add(t["id"])
@@ -1194,7 +1214,7 @@ def afterwards(c, t):
     """A busy queue still advances one deferred check and the review of what was learned."""
     import assurance
 
-    assurance.schedule(c)
+    faults.step(c, assurance.schedule)
     if t.get("kind") != "incident" and c.all("lesson"):
         # Preserve the dispatch before optional work releases the database lock.
         c.commit()
@@ -1284,13 +1304,58 @@ def recover_checks(c):
         interrupt_check(c, t, slot, "driver_lost")
 
 
-def recover(c, *, drive=True):
-    """Settle what was interrupted. Without `drive`, leave the work that can go on to `dispatch`."""
+def draft(c, t, slot):
+    """What the cut-off run left in its folder, if that can still be read."""
     import agents
+
+    if c.get("workspace", slot["id"]):
+        try:
+            return agents.snapshot(c, t, slot)
+        except Exception as e:
+            if not faults.alone(c, e):
+                raise
+
+
+def settle(c, key, drive):
+    """Settle one attempt that may have lost its process."""
+    x = c.need("attempt", key)  # Going on with one ticket lets other processes write.
+    if x["state"] != "active":
+        return []
+    c.wake_by(0)  # Driver loss can happen without a new journal entry.
+    t = c.need("ticket", x["ticket"])
+    try:
+        current(c, t["id"])
+        if x.get("launching") and x.get("driver") and not alive(x["driver"]):
+            raise Error("launch_reconcile")
+        if x.get("automatic") and not alive(x["driver"]):
+            if x.get("launching") or t["state"] == "implementing":
+                raise Error("launch_reconcile")
+            if t["state"] == "integrating" and t.get("review_target"):
+                # The driver has finished. Only a live owner publication can advance this attempt.
+                return []
+            if not drive:
+                return []
+            interrupt_check(c, t, x, "driver_lost")
+            try:
+                return [run(c, {"ticket": t["id"], "continue": x["fence"]})]
+            except Error as error:
+                if not faults.alone(c, error):
+                    raise
+                c.event("recovery.error", t["id"], dict(reason=error.code))
+    except Error as e:
+        if not faults.alone(c, e):
+            raise
+        return [interrupted(c, t, x, e.code, draft(c, t, x))]
+    return []
+
+
+def recover(c, *, drive=True, early=False):
+    """Settle what was interrupted. Without `drive`, leave the work that can go on to `dispatch`. A ticket that failed in a
+    way nobody expected gets its next try after a pause, or now with `early`, as soon as a place is free."""
     import economy_trials
 
     # Reconcile lost comparisons even when paused or dispatch has first use of the slot.
-    economy_trials.reconcile_parents(c)
+    faults.step(c, economy_trials.reconcile_parents)
     recovered = []
     gone = {x["id"]: x for x in c.all("attempt") if x["state"] == "active" and x.get("automatic")
             and not x.get("launching") and not alive(x["driver"])} if drive else {}
@@ -1299,45 +1364,40 @@ def recover(c, *, drive=True):
     for proof in checking(c, now()) if len(gone) > 1 else ():
         t = c.get("ticket", proof.get("ticket") or "", {})
         if t.get("attempt") in gone:
-            interrupt_check(c, t, gone[t["attempt"]], "driver_lost")
+            with faults.apart(c, "ticket", t["id"]):
+                interrupt_check(c, t, gone[t["attempt"]], "driver_lost")
     for x in c.all("attempt"):
-        x = c.need("attempt", x["id"])  # Going on with one ticket lets other processes write.
         if x["state"] != "active":
             continue
-        c.wake_by(0)  # Driver loss can happen without a new journal entry.
-        t = c.need("ticket", x["ticket"])
-        try:
-            current(c, t["id"])
-            if x.get("launching") and x.get("driver") and not alive(x["driver"]):
-                raise Error("launch_reconcile")
-            if x.get("automatic") and not alive(x["driver"]):
-                if x.get("launching") or t["state"] == "implementing":
-                    raise Error("launch_reconcile")
-                if t["state"] == "integrating" and t.get("review_target"):
-                    # The driver has finished. Only a live owner publication can advance this attempt.
-                    continue
-                if not drive:
-                    continue
-                interrupt_check(c, t, x, "driver_lost")
-                try:
-                    recovered.append(run(c, {"ticket": t["id"], "continue": x["fence"]}))
-                except Error as error:
-                    c.event("recovery.error", t["id"], dict(reason=error.code))
-        except Error as e:
-            cp = None
-            if c.get("workspace", x["id"]):
-                try:
-                    cp = agents.snapshot(c, t, x)
-                except (Error, OSError):
-                    pass
-            recovered.append(interrupted(c, t, x, e.code, cp))
+        with faults.apart(c, "ticket", x["ticket"]) as failed:
+            x = c.need("attempt", x["id"])  # Going on with one ticket lets other processes write.
+            if drive and faults.rests(x) and returns(c, x, early):
+                x = c.put("attempt", x["id"], dict(x, faults=dict(x["faults"], again=None)))
+        # While it rests it does not go on, but a hold or a changed rule still ends it at once.
+        rests, ended = bool(failed) or faults.rests(x), x.get("driver")
+        with faults.apart(c, "ticket", x["ticket"]) as failed:
+            recovered += settle(c, x["id"], drive and not rests)
+        x = c.need("attempt", x["id"])
+        # What failed here is over, although this process is still there. So the one that had ended before counts again.
+        if (failed and not rests and x["state"] == "active" and x.get("automatic")
+                and (x["driver"] == os.getpid() or not alive(x["driver"]))):
+            t = c.need("ticket", x["ticket"])
+            # The pause uses up neither its budget nor its lease.
+            x = c.put("attempt", x["id"], dict(
+                x, faults=faults.pause(x, t["state"]), waiting=x.get("waiting") or now(), driver=ended))
+            if x["faults"]["times"] > len(faults.PAUSES):
+                with faults.apart(c, "ticket", t["id"]):
+                    recovered.append(interrupted(c, t, x, "unexpected_error", draft(c, t, x)))
     for t in c.all("ticket"):
-        if t["state"] == "waiting" and (r := c.get("callback", digest(t["wait"]))):
-            recovered.append(
-                transition(
-                    c, t, "ready" if r["result"] == "success" else "suspended", "callback " + r["result"]
+        if t["state"] != "waiting":
+            continue
+        with faults.apart(c, "ticket", t["id"]):
+            if r := c.get("callback", digest(t["wait"])):
+                recovered.append(
+                    transition(
+                        c, t, "ready" if r["result"] == "success" else "suspended", "callback " + r["result"]
+                    )
                 )
-            )
     return recovered
 
 
@@ -1556,7 +1616,7 @@ def handle(c, op, a):
         return r
     if op == "recover":
         recover_checks(c)
-        return recover(c)
+        return recover(c, early=True)  # Somebody asks for it, so it waits for no pause.
     import agents
 
     if op == "doctor":
@@ -1600,7 +1660,8 @@ def handle(c, op, a):
                 p = c.need("project", decision["project"])
                 key = decision["id"]
                 if key in p["policy"].get("intent", {}) and not intent.pending(c, p["id"], key):
-                    intent.reconcile(c, p, [key])
+                    with faults.apart(c, "project", p["id"]):
+                        intent.reconcile(c, p, [key])
         if (ROOT / "engine/signals.py").exists():
             import signals
 
@@ -1609,11 +1670,11 @@ def handle(c, op, a):
 
         if not c.need("system", "instance")["paused"]:
             import readiness
-            readiness.schedule(c)
+            faults.step(c, readiness.schedule)
             import guardrail_look
-            guardrail_look.schedule(c)
+            faults.step(c, guardrail_look.schedule)
             import host_settings
-            host_settings.schedule(c)
+            faults.step(c, host_settings.schedule)
             import delivery
             import delivery_rollout
             # Recovery of exposure must not wait for a qualified dispatch worker.
@@ -1627,7 +1688,7 @@ def handle(c, op, a):
                 # Keep what this tick did, such as recovered attempts and delivery receipts, and finish the job. An
                 # unfinished one stays an alert after the worker qualifies. Health names the reason until then.
                 c.call("schedule.record", dict(id=job, stage="empty", blocked=e.code))
-                assurance.schedule(c)  # Independent checks can still run without a dispatch worker.
+                faults.step(c, assurance.schedule)  # Independent checks can still run without a dispatch worker.
                 c.commit()
                 raise
             import friction
@@ -1638,17 +1699,17 @@ def handle(c, op, a):
             ticket_start.fill(c)
             import ticket_prepare
             import ticket_voice
-            ticket_prepare.schedule(c)
-            ticket_voice.schedule(c)
+            faults.step(c, ticket_prepare.schedule)
+            faults.step(c, ticket_voice.schedule)
             eligible = []
             reads = _QueueReads(c)
-            here = [a for a in reads.active if a["worker"] == "local"]
+            here = [a for a in reads.active if a["worker"] == "local" and not faults.rests(a)]
             busy = service and any(map(working, here))
             full = (busy and sum(not reach.out(a) for a in here) >= min(s["slots"], c.need("worker", "local")["slots"])
                     and not reach.waiting(c, reads.active))
             for t in [] if full else order(c):
                 closed = t["state"] in CLOSED
-                reasons = [] if closed else blockers(c, t, reads=reads)
+                reasons = [] if closed else waits(c, t, reads)
                 if not busy:  # Waiting behind other work is no friction.
                     friction.observe(c, t, reasons)
                 if not closed and not reasons:
@@ -1667,17 +1728,17 @@ def handle(c, op, a):
                 c.call("schedule.record", dict(id=job, stage="success"))
                 afterwards(c, t)
                 return result
-        assurance.schedule(c)
+        faults.step(c, assurance.schedule)
         s = c.need("system", "instance")
         if not s["paused"]:
-            knowledge.renew(c)
+            faults.step(c, knowledge.renew)
         # Project observations only after dispatch has first use of the slot.
         import metrics
         progress = metrics.advance(c)
         if s["autonomous"] and not s["paused"]:
             import improvement
-            if not improvement.due(c):
-                economy.maintain(c)
+            if not faults.step(c, improvement.due):
+                faults.step(c, economy.maintain)
         # A concurrent write or any action during the cycle requires a fresh check next time.
         quiet = (timer and not s["autonomous"] and progress.get("complete") and c.recheck > now()
                  and c.db.execute("SELECT max(seq) FROM events").fetchone()[0] == start)
