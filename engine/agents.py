@@ -16,6 +16,7 @@ import delivery_checks as checks
 import delivery_inputs
 import economy
 import guidance_delivery
+import known
 import worker_io
 import reach
 import response_edits
@@ -421,6 +422,8 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
             limit = route["limits"]["storage"]
             if p.get("response_edits"):
                 spec["response"] = response_edits.offer(t["scope"], paths, prior)
+            elif beside := known.put(c, t["project"], tmp):
+                spec["known"] = beside
             cmd, name = native(c, p, spec, tmp, limit)
             if x.get("place"):
                 command = cmd[cmd.index(checks.image(p)) + 1:]

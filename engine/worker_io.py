@@ -24,6 +24,7 @@ cd /tmp/work
 rc=0
 "$@" >/tmp/answer || rc=$?
 cd /tmp
+rm -rf work/_known.md
 tar -cf - answer work
 exit "$rc"
 """

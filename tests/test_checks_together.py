@@ -1,4 +1,6 @@
 """Checks of different projects run beside each other while the machine has room. Those of one project never do."""
+import ctypes
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -313,6 +315,37 @@ class Counter(unittest.TestCase):
         self.assertGreaterEqual(took, 0)
         # A Mac books the time of a sleeping processor only when that wakes up: up to 5 s too much here with 18 of them.
         self.assertLessEqual(took, (time.monotonic() - at + 1) * os.cpu_count())
+
+    def test_a_processor_that_waits_for_the_disk_is_not_free(self):
+        tick = os.sysconf("SC_CLK_TCK")
+        line = "cpu  " + " ".join(str(n * tick) for n in (1, 2, 3, 40, 500, 6, 7, 8, 9, 10)) + "\n"
+        with mock("metric_events.sys.platform", "linux"), mock("metric_events.Path") as path:
+            path.return_value.open.return_value = io.StringIO(line)
+            self.assertEqual(metric_events.idle_seconds(), 40)
+        path.assert_called_once_with("/proc/stat")
+
+    def test_reading_it_on_a_mac_keeps_nothing_open(self):
+        """Each call of mach_host_self adds a reference to the process. A factory reads this for weeks."""
+        for failed in (0, 5):
+            with self.subTest(failed), mock("metric_events.sys.platform", "darwin"), mock("ctypes.CDLL") as load:
+                system = load.return_value
+                system.mach_host_self.return_value, system.mach_task_self.return_value = 11, 7
+                system.host_statistics.return_value = failed
+                self.assertEqual(metric_events.idle_seconds(), None if failed else 0)
+                system.mach_host_self.assert_called_once_with()
+                system.mach_port_deallocate.assert_called_once_with(7, 11)
+        if sys.platform == "darwin":  # Here the system itself can say how many there are.
+            system = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+            system.mach_host_self.restype = ctypes.c_uint
+            me, host, held = system.mach_task_self(), system.mach_host_self(), []
+            self.addCleanup(system.mach_port_deallocate, me, host)
+            for _ in range(2):
+                n = ctypes.c_uint()
+                self.assertEqual(system.mach_port_get_refs(me, host, 0, ctypes.byref(n)), 0)
+                held.append(n.value)
+                for _ in range(50):
+                    self.assertIsNotNone(metric_events.idle_seconds())
+            self.assertEqual(*held)
 
 
 if __name__ == "__main__":

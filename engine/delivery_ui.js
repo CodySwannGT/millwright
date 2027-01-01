@@ -5,7 +5,8 @@ const {createHash}=require("node:crypto");
 const read=require("node:fs").readFileSync;
 const {html,script,history,design,container,scenario,channel}=JSON.parse(read(0));
 // On Linux, D-Bus messages that arrive while the browser starts can crash it. Starting containers sends such messages.
-const env=process.platform==='linux' ? {...process.env,DBUS_SESSION_BUS_ADDRESS:'disabled:',DBUS_SYSTEM_BUS_ADDRESS:'disabled:'} : process.env;
+// It also tries every graphics driver of the machine, and a faulty one can hold it up. It draws with its own, which it names here itself.
+const env=process.platform==='linux' ? {...process.env,DBUS_SESSION_BUS_ADDRESS:'disabled:',DBUS_SYSTEM_BUS_ADDRESS:'disabled:',VK_ICD_FILENAMES:'/nonexistent'} : process.env;
 function crash(error){
   if(error?.name==='TimeoutError') return; // Stopped for taking too long.
   const [,number,name]=/Received signal (\d+)|signal=(SIG[A-Z]+)/.exec(String(error?.message)) || [];

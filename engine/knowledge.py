@@ -14,6 +14,7 @@ from pathlib import Path
 import credential_text
 import index_rows
 import intent
+import known
 import prose
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
@@ -241,7 +242,9 @@ def index(c, p):
                 found, titles, near = prose.rows(ref, body)
                 rows.extend(found)
                 # Every piece counts once here, and so does a file of code below. Some of both come again line by line.
-                for row in found + titles:
+                # A heading that is too long for one is a text of its own on the same line.
+                texts = {row["line"] for row in found}
+                for row in found + [row for row in titles if row["line"] not in texts]:
                     if "near" not in row:
                         ordinary.add(row["text"])
                 # Headings and committed lessons are also found line by line.
@@ -279,17 +282,23 @@ def index(c, p):
         "index",
         p["id"],
         dict(sources=sources, rows=len(rows), blob=data, skipped=gaps, withheld=withheld, verify_version_ui=clients,
+             parser=guardrail_inventory.parser(),
              readiness=c.blob(canonical(readiness).encode()), inventory=c.blob(canonical(inventory).encode())),
     )
 
 
 def renew(c):
-    """An index from an older version holds no paragraphs. Build one such index again, once, while nothing else waits."""
-    old = next((row for row in c.all("index") if row.get("sources") and "withheld" not in row), None)
+    """An index from another version may hold no paragraphs, and its clues do not count until somebody reads the source
+    again. Build one such index again, once, while nothing else waits."""
+    import guardrail_inventory
+
+    rows = [row for row in c.all("index") if row.get("sources")]
+    parser = guardrail_inventory.parser() if rows else None
+    old = next((row for row in rows if "withheld" not in row or row.get("parser") != parser), None)
     if not old:
         return
     # Note the attempt first. The old one still answers, and the next change of the source builds a new one.
-    c.put("index", old["id"], dict(old, withheld=None))
+    c.put("index", old["id"], dict(old, withheld=old.get("withheld"), parser=parser))
     c.commit()
     c.db.execute("SAVEPOINT renew_index")
     try:
@@ -431,11 +440,9 @@ def words(value):
     return " ".join(re.findall(r"[^\W_]+", value.casefold()))
 
 
-def search(c, a, *, at=None):
-    import intake
+def search(c, a, *, at=None, given=None):
     project = a["project"]
     idx = c.need("index", project)
-    at = now() if at is None else at
     phrase = words(a["query"])
     terms = prose.telling(a["query"], words)
     limit = a.get("limit", 12)
@@ -447,38 +454,20 @@ def search(c, a, *, at=None):
               "requirements", "exclusions", "acceptance", "recovery", "source", "ask")
     candidates = []
     aliases = {}
-    for kind in ("term", "decision", "claim", "question", "prd", "intake_question"):
-        for f in c.all(kind):
-            if f.get("project") != project:
-                continue
-            if kind == "intake_question" and not intake.told(f):
-                continue
-            if kind == "decision":
-                f = governing(c, f["id"], project, at)
-                if f is None:
-                    continue
-            if f.get("withdrawn") or (a.get("scope") and f.get("scope") != a["scope"]):
-                continue
-            if kind == "claim":
-                answer = governing(c, f["rule"], project, at)
-                if answer and answer["scope"] != f["scope"]:
-                    answer = None
-                state = ("unresolved" if not answer
-                         else "agrees" if answer["answer"] == f.get("value") else "disputed")
-                f = dict(f, standing=state, governing_revision=answer["rev"] if answer else None)
-            scope = canonical(f.get("scope"))
-            parts = []
-            for k in fields:
-                if k in f:
-                    parts.extend(map(words, f[k] if isinstance(f[k], list) else [f[k]]))
-            parts.extend(prose.named([f[k] for k in fields if k in f], terms))
-            candidates.append((kind, f, scope, parts))
-            # Only direct matches expand. Do not cascade through terms in record order.
-            if kind == "term" and f.get("aliases"):
-                names = prose.telling(" ".join([f["id"], *f["aliases"]]), words)
-                meaning = f.get("meaning", "")
-                if terms & names or terms.intersection(words(meaning).split()) or prose.named([meaning], terms):
-                    aliases.setdefault(scope, set()).update(names)
+    for kind, f in (known.facts(c, project, a.get("scope"), at) if given is None else given):
+        scope = canonical(f.get("scope"))
+        parts = []
+        for k in fields:
+            if k in f:
+                parts.extend(map(words, f[k] if isinstance(f[k], list) else [f[k]]))
+        parts.extend(prose.named([f[k] for k in fields if k in f], terms))
+        candidates.append((kind, f, scope, parts))
+        # Only direct matches expand. Do not cascade through terms in record order.
+        if kind == "term" and f.get("aliases"):
+            names = prose.telling(" ".join([f["id"], *f["aliases"]]), words)
+            meaning = f.get("meaning", "")
+            if terms & names or terms.intersection(words(meaning).split()) or prose.named([meaning], terms):
+                aliases.setdefault(scope, set()).update(names)
 
     def score(parts, expanded, decision=False):
         tokens = set(" ".join(parts).split())
@@ -561,6 +550,7 @@ def brief(c, t, role):
     import feedback
     import intake_words
     import ticket_investigation
+    import ticket_prepare
     import ticket_refinement
     at = now()
     p = c.need("project", t["project"])
@@ -609,6 +599,7 @@ def brief(c, t, role):
         intent=[d for k in t.get("rules", []) if (d := governing(c, k, t["project"], at))],
         pins=current_pins,
         **checkpoint_context.external_wait(c, t, current_pins),
+        **ticket_prepare.notes(c, t),
         knowledge=ctx,
         quality=c.get("quality_intake", t["project"]),
         constraints="Only edit permitted project files. No deployment, external requests or privilege changes.",
@@ -854,6 +845,8 @@ def handle(c, op, a):
                     gaps=c.need("project", a["project"])["gaps"], coverage="static declarations only")
     if op == "ontology.index":
         return index(c, c.need("project", a["project"]))
+    if op == "ontology.ask":
+        return known.ask(c, a)
     if op == "ontology.search":
         return search(c, a)
     if op == "context":

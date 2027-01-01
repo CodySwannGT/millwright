@@ -206,14 +206,17 @@ def _citable(p, item):
             and item["repo"] + "/" + path not in p["policy"].get("omit_private", {}), "private_file")
 
 
+# What each kind of evidence has besides its kind.
+EVIDENCE = dict(source={"repo", "path", "line", "revision"}, check={"id"},
+                run={"ref", "at", "until", "caught"}, statement={"from", "note", "at", "until"})
+
+
 def _evidence(c, p, pins, items):
     """Validate new evidence. Keep a digest of a cited line, never its text."""
     require(isinstance(items, list) and len(items) <= ITEMS, "invalid_evidence", f"Give at most {ITEMS} items.")
-    fields = dict(source={"repo", "path", "line", "revision"}, check={"id"},
-                  run={"ref", "at", "until", "caught"}, statement={"from", "note", "at", "until"})
     for item in items:
-        require(isinstance(item, dict) and isinstance(item.get("kind"), str) and item["kind"] in fields
-                and set(item) == fields[item["kind"]] | {"kind"}, "invalid_evidence")
+        require(isinstance(item, dict) and isinstance(item.get("kind"), str) and item["kind"] in EVIDENCE
+                and set(item) == EVIDENCE[item["kind"]] | {"kind"}, "invalid_evidence")
         kind = item["kind"]
         if kind == "source":
             _citable(p, item)

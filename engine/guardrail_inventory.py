@@ -45,10 +45,23 @@ TOOLS = {
     "custom": "",
 }
 _BY_NAME = {name: prop for prop, names in TOOLS.items() for name in names.split()}
-_EXEC = re.compile(r"(?:^|[;&|]\s*)(?:(?:(?:npm|pnpm|yarn|bun)(?: run)?|npx|make|cargo(?: \+[\w.-]+)?|bundle exec|"
-                   r"(?:uv|poetry|pipx|swift|mint|go) run|uvx|go tool|"
-                   r"python[.0-9]* (?:-[A-Za-z]+ )*-[A-Za-z]*m|exec)\s+)?(?:[.\w/-]+/)?([a-z0-9][\w.-]*)"
-                   r"(?![\w.-]|\s+(?:install|init|--version)\b)", re.I)
+_SETS = re.compile(r"""\w+=(?:"[^"]*"|'[^']*'|[^\s;&|"'(`]*)(?=[\s;&|]|$)""")
+# A command in its pieces: a variable with its value, what ends the command, any other word.
+_PIECE = re.compile(_SETS.pattern + r"|[;&|]|[^\s;&|]+")
+_NAME = re.compile(r"(?:[.\w/-]+/)?([a-z0-9][\w.-]*)(?![\w.=-])", re.I)
+_NO_USE = re.compile(r"(?:install|init|--version)\b", re.I)
+# Programs that start another one. Some of them do it only with one of these words.
+_STARTERS = {"npm", "pnpm", "yarn", "bun", "npx", "make", "cargo", "uvx", "exec"}
+_STARTS_WITH = {"uv": ("run",), "poetry": ("run",), "pipx": ("run",), "swift": ("run",), "mint": ("run",),
+                "bundle": ("exec",), "go": ("run", "tool")}
+# Options of a starter that have a value of their own.
+_VALUED = re.compile(
+    r"--?(?:with(?:-editable|-requirements)?|python(?:-platform)?|(?:no-|only-)?(?:group|extra)|package|dir|directory|project|filter(?:-prod)?"
+    r"|workspace|env-file|prefix|cwd|tags|config(?:-file|-setting)?|manifest-path|target(?:-dir)?|features|(?:default-)?index|(?:extra-)?index-url"
+    r"|find-links|registry|userconfig|cache-(?:dir|folder)|loglevel|reporter|p|C|f)", re.I)
+# The name of a server program as well. Only this use of it is the tool.
+_ONLY_WITH = {"periphery": "scan"}
+_ALLOWED = re.compile(r"""\blevel\s*=\s*["']allow["']""")
 _FLOOR = re.compile(r"(?<![\w-])--cov-fail-under(?:=|\s+)(\d{1,6}(?:\.\d{1,6})?)(?=\s|$|['\"])")
 _RUN = re.compile(r"^\s*(?:-\s*)?(?:run|script|command|uses):\s*(.*)")
 _THRESHOLD = re.compile(r"(?:coverage|fail[_-]under|cov-fail-under|^(?:branches|functions|statements|lines)$)", re.I)
@@ -76,16 +89,72 @@ def _stage(path):
     return "repository"
 
 
-def _properties(row):
+def _properties(row, allowed):
     key = row["id"].lower()
     if row["kind"] == "threshold" and _THRESHOLD.search(key):
         return {"coverage"}
-    if row.get("value") == "allow":
+    # To a linter it means switched off. In a list of what a project checks it can mean the opposite.
+    if row["tool"] != "quality" and (row.get("value") == "allow" or row["line"] in allowed):
         return set()
     ids = [key, key.rsplit("/", 1)[-1], key.partition("/")[0]]
     if row["kind"] in ("rule", "threshold", "policy"):
         ids.append(row["tool"].lower())
     return {_BY_NAME[k] for k in ids if k in _BY_NAME}
+
+
+def _past(words, at, starter):
+    """Past the options of a starter, and past the values that belong to them."""
+    while at < len(words) and words[at].startswith("-"):
+        valued = _VALUED.fullmatch(words[at]) or (starter == "npm" and words[at] == "-w")
+        at += 2 if valued and at + 1 < len(words) and not words[at + 1].startswith("-") else 1
+    return at
+
+
+def _program(words):
+    """The program that one command starts, without its variables and starters. Every step goes forward, so no command takes long."""
+    at = 0
+    while at < len(words) and _SETS.fullmatch(words[at]):
+        at += 1
+    while at < len(words):
+        word = words[at].lower()
+        after = _past(words, at + 1, word)
+        then = words[after].lower() if after < len(words) else ""
+        if word in _STARTS_WITH:
+            if then not in _STARTS_WITH[word]:
+                break
+            at = _past(words, after + 1, word)
+            # A program of the project itself is no tool, whatever it is called: go run ./cmd/audit.
+            if (word, then) == ("go", "run") and at < len(words) and words[at].startswith("."):
+                return None
+        elif word in _STARTERS:
+            more = then == "run" if word in ("npm", "pnpm", "yarn", "bun") else word == "cargo" and then.startswith("+")
+            at = _past(words, after + 1, word) if more else after
+        elif re.fullmatch(r"python[.0-9]*", word):
+            module = at + 1
+            while module < len(words) and re.fullmatch(r"-[a-z]*[a-ln-z]", words[module], re.I):
+                module += 1
+            if module == len(words) or not re.fullmatch(r"-[a-z]*m", words[module], re.I):
+                break
+            at = module + 1
+        else:
+            break
+    found = _NAME.match(words[at]) if at < len(words) else None
+    if not found or at + 1 < len(words) and _NO_USE.match(words[at + 1]):
+        return None
+    name = found[1].lower()
+    needs = _ONLY_WITH.get(name)
+    return name if not needs or needs in (word.strip("\"'()").lower() for word in words[at + 1:]) else None
+
+
+def _programs(command):
+    words, found = [], set()
+    for piece in [*_PIECE.findall(command), ";"]:
+        if piece not in (";", "&", "|"):
+            words.append(piece)
+        else:
+            found.add(_program(words))
+            words = []
+    return found - {None}
 
 
 def parser():
@@ -177,6 +246,7 @@ def capture(files, report, repository=None, native=None):
             evidence[prop].append(item)
 
     exceptions = {(r["path"], r["line"]) for r in report["rules"] if r["kind"] == "exception"}
+    allowed = {}  # Lines of a manifest that switch a rule off. Each file is read once, however many rules it has.
     for row in report["rules"]:
         if row["kind"] not in ("rule", "threshold", "policy") or not _config(row["path"]):
             continue
@@ -185,7 +255,10 @@ def capture(files, report, repository=None, native=None):
         if type(threshold) not in (int, float) or not math.isfinite(threshold):
             threshold = None
         tool = row["tool"].lower()
-        for prop in sorted(_properties(row) or {"custom"}):
+        if row["tool"] == "manifest" and path not in allowed:
+            lines = files[path].decode(errors="replace").splitlines()
+            allowed[path] = {no for no, text in enumerate(lines, 1) if _ALLOWED.search(text)}
+        for prop in sorted(_properties(row, allowed.get(path, ())) or {"custom"}):
             add(prop, path, line, tool if tool in _BY_NAME else "declaration", threshold=threshold,
                 setting=row["id"], zero=prop == "coverage" and threshold == 0,
                 nonblocking=(path, line) in exceptions)
@@ -232,7 +305,7 @@ def capture(files, report, repository=None, native=None):
                 if len(command) > 4096:
                     unknown += 1
                     continue
-                found = {m[1].lower() for m in _EXEC.finditer(command.strip(" @-'\""))} & _BY_NAME.keys()
+                found = _programs(command.strip(" @-'\"")) & _BY_NAME.keys()
                 nonblocking = (path, no) in exceptions or bool(re.search(r"\|\|\s*(?:true|:)", command))
                 for name in sorted(found):
                     add(_BY_NAME[name], path, no, name, nonblocking=nonblocking)
