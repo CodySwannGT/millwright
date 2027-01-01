@@ -36,14 +36,15 @@ jobs:
           OLD: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
         run: python3 -IB .github/secret_check.py --seconds 120 commits "$OLD" HEAD
   tests:
-    # Each part runs its share of the one list below. To get faster, add a number to `part`.
+    # Each part runs its share of the one list below. To get faster, add a number to `part`. Part 1 also runs every
+    # step that is needed once. Keep the name's beginning: the release finds the parts by it to measure their time.
     name: Tests, part ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - name: Record the runner's Chrome before using the checkout
         id: browser
@@ -87,6 +88,8 @@ jobs:
         env:
           MW_CHECK_CHROME_SHA256: ${{ steps.browser.outputs.sha256 }}
           MW_SMOKE_PART: ${{ matrix.part }}/${{ strategy.job-total }}
+          MW_SMOKE_TIMES: ${{ github.workspace }}/.github/smoke_times.json
+          MW_SMOKE_EXTRA: 80 # Seconds that only part 1 needs, for the steps that run once.
           MW_SMOKE_REPORT: ${{ runner.temp }}/smoke-part-${{ matrix.part }}.json
         working-directory: ${{ runner.temp }}/platform/current
         run: |
