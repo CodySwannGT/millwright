@@ -137,6 +137,14 @@ class Past(Case):
         r, _ = self.repaired("s2")
         self.assertEqual(self.finish(r, questions=[dict(id="waiver", withdraw="The review says so", sources=[said])])["set_aside"], [dict(id="waiver", why="source_required")])
 
+    def test_a_line_that_does_not_exist_is_named(self):
+        """A real session cited line 1 of an empty file. The name of the file alone did not say what was wrong."""
+        self.tasks(0, 1)
+        r, _ = self.repaired()
+        with self.assertRaises(core.Error) as caught:
+            self.finish(r, files=[self.page(sources=[dict(kind="source", repo="src", path="README.md", line=999)])])
+        self.assertEqual((caught.exception.code, caught.exception.message), ("evidence_missing", "README.md has no line 999."))
+
     def test_wrong_lists_of_places_are_refused(self):
         self.tasks(0, 1)
         r, _ = self.repaired()

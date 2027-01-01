@@ -30,7 +30,7 @@ REPAIR = """\
 # Fix what was missing
 
 `grade.json` shows how your work compared with what the team did. `pages/` holds what has been
-written so far.
+written so far. Without that folder, nothing has been.
 
 You have seen where a newcomer goes wrong here. Now you may read everything you are allowed
 to: the current code and its history, docs, tickets, pull requests and their reviews, and logs.
@@ -87,7 +87,7 @@ GRADE = """\
 
 `tasks.json` has each request, the attempt and what the team did: `base` to `done` in `mirror`,
 a local Git repository, or `did` in words when it was not a change to files. Each attempt's change is in `TASK.patch`. Commit messages and nearby
-history are evidence of the project's rules. `pages/` and the answers below are what is known so
+history are evidence of the project's rules. `pages/`, if it is there, and the answers below are what is known so
 far. The session may not have had all of it. Another way of doing it is fine when the result meets
 the request.
 
