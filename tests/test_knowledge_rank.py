@@ -325,11 +325,11 @@ class Sentences(unittest.TestCase):
         for text in (f"The {word} is behind window.", f"Use the window {word}.", f"The {word} for window."):
             self.assertEqual(usual.hide(text), text)
         # Not where the project often speaks of it elsewhere. Well-known passwords are lost all the same.
-        often = credential_text.Ordinary(["The window opens on Monday."] * 5)
+        often = credential_text.Ordinary(f"The window opens on {day}." for day in ("Monday", "Tuesday", "Friday", "Saturday", "Sunday"))
         self.assertEqual(often.hide("The token window is an hour."), "The token window is an hour.")
         self.assertEqual(often.hide(f"Use {word} monday."), f"Use {word} {gap}")
         # But never right where the value stands, not even a word of the project.
-        often = credential_text.Ordinary(["The swordfish hangs near the window."] * 6)
+        often = credential_text.Ordinary(f"The swordfish hangs near the {thing}." for thing in ("window", "door", "desk", "shelf", "table", "stairs"))
         for value in ("swordfish", "window"):
             self.assertEqual(often.hide(f"Our shared {word} for the desk is {value}."), f"Our shared {word} for the desk is {gap}")
             self.assertEqual(often.hide(f"This is the {word} for the desk: {value}."), f"This is the {word} for the desk: {gap}")
@@ -420,7 +420,7 @@ class Sentences(unittest.TestCase):
     def test_right_after_its_name_even_a_usual_word_may_be_the_value(self):
         import credential_text
         word = "pass" + "word"
-        usual = credential_text.Ordinary(["summer party at the office", "it is required"] * 5)
+        usual = credential_text.Ordinary(f"{who} summer party at the office is required" for who in ("our", "a", "the", "one", "their"))
         for text, shown in (
                 (f"The {word} for the office is summer.", f"The {word} for the office is [\u2026]"), (f"In summer every {word} is required.",) * 2,
                 (f"The {word} for the desk is admin.", f"The {word} for the desk is [\u2026]"), (f"The desk must set an API key: summer", "The [\u2026] must set an API key: [\u2026]"),
