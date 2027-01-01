@@ -10,6 +10,7 @@ import guardrail_corrections as corrections
 from guardrail_history import breakages
 import guardrail_inventory as inventory
 import guardrail_look
+import host_settings
 import quality
 
 
@@ -302,6 +303,8 @@ def handle(c, op, a):
         require(set(a) == {"project"}, "invalid_scope")
         return report(c, c.need("project", safe(a["project"])))
     p = c.need("project", safe(a.get("project")))
+    if op == "guardrail.look":
+        host_settings.refresh(c, p)
     state, records, _, hints = _context(c, p)
     risks = _risks(records, hints)
     if op == "guardrail.watch":

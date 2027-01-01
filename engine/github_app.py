@@ -149,7 +149,10 @@ def api(c, app, method, path, permissions, body=None):
         data = canonical(body).encode() if body is not None else None
         conn.request(method, "/repos/" + app["repository"] + path, body=data, headers=headers)
         response = conn.getresponse()
-        require(200 <= response.status < 300, "http_" + str(response.status))
+        # GitHub also says 403 when somebody asked too often. That says nothing about what this connection may see.
+        often = response.status == 403 and (response.getheader("retry-after") or response.getheader("x-ratelimit-remaining") == "0"
+                                            or b"rate limit" in response.read(1 << 16).lower())
+        require(200 <= response.status < 300, "http_429" if often else "http_" + str(response.status))
         raw = response.read((4 << 20) + 1)
         require(len(raw) <= 4 << 20, "oversize")
         return json.loads(raw)

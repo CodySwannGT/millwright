@@ -19,6 +19,7 @@ from core import Error, now, require, uid
 import delivery_checks
 import guardrail_answers as answers
 from guardrail_questions import MOMENTS
+import host_settings
 from standing import WATCH
 
 KIND = "guardrail_look"
@@ -50,7 +51,9 @@ offers to its own users does not show that the project uses it.
 - Look past the obvious file: workflows, scripts, hooks, settings, deployment, runbooks, agent
   instructions and the documents beside the code.
 - Some answers are settings where the code is hosted, such as required checks, secret scanning and
-  dependency alerts. Check them there if you are allowed to read them. Otherwise say `unknown`.
+  dependency alerts. `host` has what the factory read there for each repository. Trust it over what a file says
+  should be set. `unreadable` names settings it may not see and why. That never means they are off. Check those
+  there if you are allowed to read them. Otherwise say `unknown`. Never ask a person for a setting that `host` shows.
 
 A question can come with more. `leads` are places to start, not answers. `look_for` names things people here
 told us we missed, so search for them. `said` is what a person told us: look for proof where it points, and
@@ -82,6 +85,8 @@ question:
 - `evidence` is required for `covered` and `partial` and welcome on any other row. Give at most eight items, each the
   line that does the work, not a heading or a brace. `path` starts inside the repository.
   When `checks` lists a check that does the work, cite `{"kind": "check", "id": "..."}`.
+  For a setting listed in `host`, cite `{"kind": "host", "repo": "NAME", "setting": "merge.checks"}`. That a check
+  must pass says nothing about what it looks at. Cite the line or the check that does the work as well.
 - For a result, a settings page or a commit you read yourself, cite `{"kind": "run", "ref": "ADDRESS or COMMIT",
   "at": SECONDS, "until": SECONDS, "caught": "nothing"}`. Leave out anything in the address from `?` or `#` on.
   `at` is when it happened and `until` is when somebody should look again, at most 400 days after `at`, so
@@ -110,8 +115,9 @@ ALONE = """\
 
 Only this folder, and `_known.md` beside it when the project has decisions, words or answers of its own. That file
 helps you understand the project. It does not show that anything runs, so it is no evidence. `source/` has no history
-and no private files, and you cannot read settings or results elsewhere. Cite source, checks and results that are
-already listed, never a new `run` or what a vendor says. When the answer would be somewhere else, say `unknown`. Change no file but `report.json`.
+and no private files, and you cannot read settings or results elsewhere. Cite source, checks, settings in `host` and
+results that are already listed, never a new `run` or what a vendor says. When the answer would be somewhere else,
+say `unknown`. Change no file but `report.json`.
 """
 
 
@@ -199,27 +205,28 @@ def look(c, p, a, state, view, alone=False):
     tried = before.get("open", before.get("tried", {})) if before.get("pins") == pins else {}
     with intake._folder(c, a["output"]) as root:
         left_out, unread = export(p, pins, root)
-        look = uid()
+        look, settings = uid(), host_settings.current(c, p)
         questions = dict(
             look=look, project=p["id"], areas={area: row["ask"] for area, row in areas.items()},
             questions=[{k: q[k] for k in SHOWN if q.get(k)} for q in asked],
             answered=[q["id"] for q in every if q not in asked], checks=sorted(answers._registered(p)),
             # An agent that cannot see a file must not report it as absent.
-            left_out=left_out, unread_repositories=unread)
+            left_out=left_out, unread_repositories=unread,
+            host=host_settings.shown(settings))
         intake._place(root, "questions.json",
                       (json.dumps(questions, indent=1, ensure_ascii=False) + "\n").encode(errors="replace"))
         intake._place(root, "README.md", _guide(p, alone).encode())
         held = c.put(KIND, p["id"], dict(project=p["id"], look=look, pins=pins, done={}, at=now(),
                                          last=before.get("last"), seen=_seen(before, pins),
                                          tried=tried,
-                                         asked=[q["id"] for q in asked],
+                                         asked=[q["id"] for q in asked], host=host_settings.kept(settings),
                                          shown={q["id"]: _mark(q) for q in asked},
                                          expected={q["id"]: q["revision"] for q in every}))
     return dict(look=held["look"], output=str(root), questions=len(asked), left_out=left_out,
                 unread_repositories=unread)
 
 
-def _follow(p, rows, old, new):
+def _follow(p, rows, old, new, saw):
     """Find cited lines again when the project moved on during the look. A changed line has to be read again."""
     places = set()
     for row in rows:
@@ -235,6 +242,8 @@ def _follow(p, rows, old, new):
     before, after = (answers._lines(p, pins, places)[0] if places else {} for pins in (old, new))
 
     def current(item):
+        if item["kind"] == "host":
+            return host_settings.seen(saw, item)
         repo, path, line = item.get("repo"), item.get("path"), item.get("line")
         if not isinstance(repo, str) or not isinstance(path, str) or type(line) is not int:
             return item
@@ -276,10 +285,10 @@ def _row(row, current, alone, known):
     known = [{f: v for f, v in k.items() if f in ("kind", "runs") or f in answers.EVIDENCE[k["kind"]]} for k in known
              if k["kind"] == "run" or k["kind"] == "statement" and k["from"] == "vendor"]
     items = [alone and _kept(i, known) or ("at" not in i and _kept(i, known)) or i for i in items]
-    listed = all(i.get("kind") in ("source", "check") or _kept(i, known) == i for i in items)
+    listed = all(i.get("kind") in ("source", "check", "host") or _kept(i, known) == i for i in items)
     require(listed or not alone, "not_seen_here",
-            "An agent that works alone can cite source, checks and results that are already recorded.")
-    return dict(given, evidence=[current(i) if i.get("kind") == "source" else i for i in items])
+            "An agent that works alone can cite source, checks, host settings and results that are already recorded.")
+    return dict(given, evidence=[current(i) if i.get("kind") in ("source", "host") else i for i in items])
 
 
 def _held(c, project):
@@ -331,7 +340,8 @@ def record(c, p, a, context, alone=False):
     names = [row["question"] if isinstance(row, dict) and isinstance(row.get("question"), str) else None
              for row in rows]
     count, done = Counter(names), dict(held["done"])
-    current = _follow(p, rows, held["pins"], answers._pins(p))
+    saw = host_settings.was(held["host"]) if "host" in held else host_settings.current(c, p)
+    current = _follow(p, rows, held["pins"], answers._pins(p), saw)
     recorded, refused, already = [], [], []
     for name, row in zip(names, rows):
         if name in held["done"]:
@@ -349,7 +359,7 @@ def record(c, p, a, context, alone=False):
                         "The question it replaces was answered since the look began.")
             given = _row(row, current, alone, known)
             saved = answers.assess(c, p, dict(given, project=p["id"], respondent_kind="agent",
-                                              expected=held["expected"].get(name, 0)), context)
+                                              expected=held["expected"].get(name, 0)), context, saw)
             recorded.append(dict(question=name, state=saved["state"]))
             done[name] = saved["rev"]
         except Error as e:
@@ -548,6 +558,7 @@ def examine(c, t, slot):
     p = c.need("project", t["project"])
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder).resolve() / "look"
+        host_settings.refresh(c, p)
         begun = look(c, p, dict(project=p["id"], output=str(path)), guardrails._scope(c, p)[0],
                      guardrails.coverage(c, p), alone=True)
         try:

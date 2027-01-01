@@ -13,6 +13,7 @@ from core import Error, canonical, digest, now, require, safe
 import delivery_checks
 import guardrail_corrections as corrections
 from guardrail_questions import AREAS, CONTROLS, LEADS, MOMENTS, QUESTIONS, RISKS, RULES
+import host_settings
 import quality_inventory
 
 KIND = "guardrail_answer"
@@ -208,7 +209,8 @@ def _citable(p, item):
 
 # What each kind of evidence has besides its kind.
 EVIDENCE = dict(source={"repo", "path", "line", "revision"}, check={"id"},
-                run={"ref", "at", "until", "caught"}, statement={"from", "note", "at", "until"})
+                run={"ref", "at", "until", "caught"}, statement={"from", "note", "at", "until"},
+                host={"repo", "setting", "value"})
 
 
 def _runs(value):
@@ -226,8 +228,10 @@ def _evidence(c, p, pins, items):
     """Validate new evidence. Keep a digest of a cited line, never its text."""
     require(isinstance(items, list) and len(items) <= ITEMS, "invalid_evidence", f"Give at most {ITEMS} items.")
     for item in items:
-        require(isinstance(item, dict) and isinstance(item.get("kind"), str) and item["kind"] in EVIDENCE
-                and set(item) - {"runs"} == EVIDENCE[item["kind"]] | {"kind"}, "invalid_evidence")
+        require(isinstance(item, dict) and isinstance(item.get("kind"), str) and item["kind"] in EVIDENCE, "invalid_evidence",
+                "kind is one of " + ", ".join(EVIDENCE) + ".")
+        require(set(item) - {"runs"} == EVIDENCE[item["kind"]] | {"kind"}, "invalid_evidence",
+                item["kind"] + " takes " + ", ".join(sorted(EVIDENCE[item["kind"]])) + ".")
         if "runs" in item:
             _runs(item["runs"])
         kind = item["kind"]
@@ -236,7 +240,7 @@ def _evidence(c, p, pins, items):
             require(item["revision"] == pins.get(item["repo"]), "stale_source", item["repo"])
         elif kind == "check":
             _text(item["id"], 200, "invalid_evidence")
-        else:
+        elif kind != "host":
             require(all(type(item[k]) is int for k in ("at", "until"))
                     and 0 < item["at"] <= now() + 30 and now() < item["until"] <= item["at"] + YEAR,
                     "invalid_evidence_dates",
@@ -252,6 +256,7 @@ def _evidence(c, p, pins, items):
     require(len(set(map(canonical, items))) == len(items), "duplicate_evidence")
     lines, _ = _lines(p, pins, {(i["repo"], i["path"]) for i in items if i["kind"] == "source"})
     missed = _survivors(c, p, {i["id"] for i in items if i["kind"] == "check"})
+    settings = host_settings.current(c, p) if any(i["kind"] == "host" for i in items) else {}
     result = []
     for item in items:
         if item["kind"] == "source":
@@ -266,11 +271,13 @@ def _evidence(c, p, pins, items):
             require(item["id"] in _registered(p), "evidence_missing", item["id"])
             # A miss the author already knew about is part of the answer, not news.
             item = dict(item, missed=item["id"] in missed)
+        elif item["kind"] == "host":
+            item = host_settings.cite(settings, item)
         result.append(item)
     return result
 
 
-def _observe(item, pins, lines, registered, controls, missed):
+def _observe(item, pins, lines, registered, controls, missed, settings):
     """Return what the same citation supports now."""
     kind = item["kind"]
     status, grade = "holds", "declared"
@@ -294,6 +301,8 @@ def _observe(item, pins, lines, registered, controls, missed):
         elif any(row["control"] == "paired" and row["authority"] == "blocking" and row.get("repositories", True)
                  for row in rows):
             grade = "verified"
+    elif kind == "host":
+        status, public = host_settings.observe(settings, item)
     else:
         grade = "stated" if kind == "statement" else "declared" if item["caught"] == "nothing" else "observed"
         if now() >= item["until"]:
@@ -354,13 +363,14 @@ def _factory(c, p, verified):
     return found
 
 
-def _leads(question, tools):
-    """Point at what the scan noticed. An empty list never means the need is unmet."""
-    return [dict(property=prop, tools=sorted(tools[prop])) for prop in LEADS.get(question, ()) if tools.get(prop)]
+def _leads(question, tools, hosted):
+    """Point at what the scan noticed and what the host enforces. An empty list never means the need is unmet."""
+    return [dict(property=prop, tools=sorted(tools[prop])) for prop in LEADS.get(question, ()) if tools.get(prop)] + [
+        dict(property=name, repositories=sorted(repos)) for name, repos in sorted(hosted.get(question, {}).items())]
 
 
 def _signals(leads):
-    return sorted(row["property"] + ":" + tool for row in leads for tool in row["tools"])
+    return sorted(row["property"] + ":" + name for row in leads for name in row.get("tools") or row["repositories"])
 
 
 def _tools(records):
@@ -447,6 +457,8 @@ def view(c, p, index, records, verified, risks):
     for _, row in verified:
         controls[row["rule"]].append(row)
     factory, tools = _factory(c, p, verified), _tools(records)
+    settings = host_settings.current(c, p)
+    hosted = host_settings.leads(settings)
     current = index in ("current", "partial")
     areas, steps = {}, []
     for area, (ask, _) in AREAS.items():
@@ -456,9 +468,9 @@ def view(c, p, index, records, verified, risks):
         for name in names:
             record = rows.get(name)
             source = corrections.subject(name, record)
-            items = [_observe(i, pins, lines, registered, controls, missed) for i in (record or {}).get("evidence", [])]
+            items = [_observe(i, pins, lines, registered, controls, missed, settings) for i in (record or {}).get("evidence", [])]
             own = factory.get(source, [])
-            leads = _leads(source, tools)
+            leads = _leads(source, tools, hosted)
             state, reason, recheck = _settle(record, items, own, leads, risks, current)
             found_, standing, said, checked = state, None, None, True
             if record:
@@ -586,8 +598,11 @@ def _decision(c, area, state, risks, *records):
     return next(iter(live.values()), None) or (declined[0] if declined and state != "covered" else None)
 
 
-def assess(c, p, a, context):
-    """Record one answer. Evidence must hold now. The result grants no authority."""
+def assess(c, p, a, context, shown=None):
+    """Record one answer. Evidence must hold now. The result grants no authority.
+
+    `shown` holds the host's settings as the agent saw them. One that was switched on since then is news to it.
+    """
     require(set(a) <= {"project", "question", "state", "why", "ask", "replaces", "importance", "evidence", "options",
                        "ask_client", "respondent_kind", "expected"} and {"question", "state", "why"} <= set(a),
             "invalid_answer")
@@ -632,7 +647,8 @@ def assess(c, p, a, context):
     data = dict(project=p["id"], area=area, question=name, state=state, why=_text(a["why"], 600),
                 importance=importance, evidence=evidence, respondent_kind=a.get("respondent_kind", "unknown"),
                 pins=pins, risks=sorted(risks),
-                signals=_signals(_leads(starter or corrections.subject(name, prior), _tools(records))))
+                signals=_signals(_leads(starter or corrections.subject(name, prior), _tools(records),
+                                        host_settings.leads(host_settings.current(c, p) if shown is None else shown))))
     if starting:
         data["starting"] = True
     for field, value in (("ask", ask), ("replaces", starter), ("ask_client", a.get("ask_client"))):
