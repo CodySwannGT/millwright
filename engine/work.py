@@ -14,6 +14,7 @@ import economy
 import faults
 import intent
 import knowledge
+import project_extend
 import reach
 import scopes
 import standing
@@ -389,7 +390,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
                 economy_learn.authorize_change(c, t)
             except Error as error:
                 reasons.append(error.code)
-    if p["gaps"]:
+    if project_extend.unread(p):
         reasons.append("incomplete_inventory")
     # An examination changes nothing in the project. What limits or judges a change does not apply to it.
     # Like the markers below, it cannot be set through ticket submission.
@@ -1175,6 +1176,7 @@ def follow(c, t):
     if delivery_stack.waits(c, candidate):
         return
     heads = delivery.heads(c.need("project", t["project"]))
+    require(heads.keys() == candidate["bases"].keys(), "stale_base", "the project has another repository since")
     for name, base in candidate["bases"].items():
         require(heads[name] in (base, candidate["pins"][name]), "stale_base", name)
 

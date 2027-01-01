@@ -15,6 +15,7 @@ import credential_text
 import index_rows
 import intent
 import known
+import project_extend
 import prose
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
@@ -742,6 +743,35 @@ def decision(c, op, a):
     return curate(c, "decision", obj)
 
 
+def ruled(c, project, policy):
+    """The project with this policy, once everything in it holds."""
+    import delivery_readiness
+    import delivery_rollout
+    import quality
+
+    require(c.role == "owner" and isinstance(policy, dict), "denied")
+    if delivery_rollout.enabled(project["policy"]):
+        deployment = c.get("deployment", project["id"], {})
+        require(not deployment.get("pending"), "pending_release")
+        if active := deployment.get("active"):
+            require(not c.need("release", active).get("restoring"), "pending_release")
+    policy = delivery_readiness.enroll(policy, project["policy"])
+    quality.validate(policy)
+    intent.validate(c, project["id"], policy)
+    if "execution" in policy:
+        import execution
+        execution.require_configured(c)
+    require("quality_retired" not in policy, "use_quality_retire")
+    return dict(project, policy=policy, quality_revision=project.get("quality_revision", 1) + 1)
+
+
+def index_links(c, project):
+    if project["policy"].get("review", {}).get("signals"):
+        # A newly installed mapping may apply to links that predate this controller.
+        import ticket_investigation
+        ticket_investigation.index_links(c)
+
+
 def handle(c, op, a):
     if op == "discover":
         out = {}
@@ -754,6 +784,10 @@ def handle(c, op, a):
     if op in ("project.create", "project.adopt"):
         return adopt(c, op, a)
     if op == "project.refresh":
+        # Somebody who passes repos here means to add one. Saying yes to it and doing nothing would mislead them.
+        unknown = sorted(set(a) - {"project", "expected", "branch_rules"})
+        require(not unknown, "unexpected_arguments", ", ".join(unknown) + ". This only fetches the repositories that "
+                "the project already has. Use project.extend to add one.")
         p = c.need("project", a["project"])
         require(p["rev"] == a["expected"], "stale_revision")
         reviewed = {}
@@ -766,13 +800,10 @@ def handle(c, op, a):
                 quality_assets.verify(meta["path"], meta["head"], files, git)
                 reviewed[name] = meta
         # Validate all missing roots before writing any persistent mirrors.
-        available = {name: inspect(p["repos"][name], p["branch"]) for name in p["gaps"]}
+        available = {name: inspect(p["repos"][name], p["branch"]) for name in project_extend.unread(p)}
         for name, meta in available.items():
-            dest = c.home / "repos" / p["id"] / (name + ".git")
-            require(not dest.exists(), "existing_mirror")
-            git(dest.parent, "clone", "--no-local", "--bare", "--", meta["path"], str(dest))
+            p["mirrors"][name] = project_extend.mirror(c, p, name, meta["path"])
             p["inventory"][name] = meta
-            p["mirrors"][name] = str(dest)
             p["gaps"].pop(name)
         for name, path in sorted(p["mirrors"].items()):
             if not p["managed"]:
@@ -787,34 +818,11 @@ def handle(c, op, a):
         intent.reconcile(c, p)
         return index(c, p)
     if op == "project.policy":
-        project = c.need("project", a["project"])
-        require(c.role == "owner" and isinstance(a["policy"], dict), "denied")
         import quality
-        import delivery_readiness
-        import delivery_rollout
 
-        if delivery_rollout.enabled(project["policy"]):
-            deployment = c.get("deployment", project["id"], {})
-            require(not deployment.get("pending"), "pending_release")
-            if active := deployment.get("active"):
-                require(not c.need("release", active).get("restoring"), "pending_release")
-        a = dict(a, policy=delivery_readiness.enroll(a["policy"], project["policy"]))
-        quality.validate(a["policy"])
-        intent.validate(c, project["id"], a["policy"])
-        if "execution" in a["policy"]:
-            import execution
-            execution.require_configured(c)
-        require("quality_retired" not in a["policy"], "use_quality_retire")
-        new = c.put(
-            "project",
-            project["id"],
-            dict(project, policy=a["policy"], quality_revision=project.get("quality_revision", 1) + 1),
-            a["expected"],
-        )
-        if new["policy"].get("review", {}).get("signals"):
-            # A newly installed mapping may apply to links that predate this controller.
-            import ticket_investigation
-            ticket_investigation.index_links(c)
+        project = c.need("project", a["project"])
+        new = c.put("project", project["id"], ruled(c, project, a["policy"]), a["expected"])
+        index_links(c, new)
         quality.ingest(c, new)
         intent.reconcile(c, new, set(project["policy"].get("intent", {})) | set(new["policy"].get("intent", {})))
         return curate(c, "project", new)
@@ -855,7 +863,7 @@ def handle(c, op, a):
         rows = json.loads(c.read(idx["inventory"]))[a["repo"]].get(a["kind"], [])
         return dict(project=a["project"], repo=a["repo"], kind=a["kind"], revision=idx["sources"][a["repo"]],
                     entries=rows[start:start+100], next=start+100 if len(rows) > start+100 else None,
-                    gaps=c.need("project", a["project"])["gaps"], coverage="static declarations only")
+                    gaps=project_extend.unread(c.need("project", a["project"])), coverage="static declarations only")
     if op == "ontology.index":
         return index(c, c.need("project", a["project"]))
     if op == "ontology.ask":

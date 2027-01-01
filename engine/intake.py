@@ -350,10 +350,13 @@ def _lost(c, p, record, pins, places):
 
 # Where intake stands
 
-def _streak(rows):
+def _streak(rows, joined=()):
+    """Clean rounds in a row, as far back as each of them had every repository that the project has now."""
     count = 0
     for row in reversed(rows):
         if row.get("grade", {}).get("clean"):
+            if set(joined) - row["pins"].keys():
+                break
             count += 1
         # Work nobody graded could hide a wrong guess. Only a round still under way gets to wait.
         elif row.get("grade") or row.get("attempts") and row["state"] not in OPEN:
@@ -361,9 +364,9 @@ def _streak(rows):
     return count
 
 
-def _verdict(rows, asked):
+def _verdict(rows, asked, joined=()):
     """Evidence only. What a session says about its own readiness never enters here."""
-    streak = _streak(rows)
+    streak = _streak(rows, joined)
     blocking = [q["key"] for q in asked if q["state"] == "open" and q["importance"] == "high"]
     last = next((r for r in reversed(rows) if r.get("grade")), None)
     # An important answer nobody has written down yet has not been tested by anyone.
@@ -377,7 +380,7 @@ def ready(c, p):
     rows = rounds(c, p["id"])
     if not rows:
         return None
-    *_, last, done = _verdict(rows, questions(c, p["id"]))
+    *_, last, done = _verdict(rows, questions(c, p["id"]), p.get("joined", ()))
     if not done or now() - last["began"] > AGE:
         return None
     record, pins = _record(c, p["id"]), evidence._pins(p)
@@ -420,7 +423,13 @@ def _places(rows):
                 not_read=[x for x in found.values() if "why" in x])
 
 
-def _steps(record, live, asked, verdict, unseen, lost, places, unchecked, old, allowed):
+def _untried(p, record, rows):
+    """Repositories that joined the project, as long as no session was graded on work in them."""
+    graded = {task for r in rows if r.get("grade") for task in r["tasks"]}
+    return sorted(p.get("joined", {}).keys() - {t["repo"] for t in record["tasks"] if t["id"] in graded}) if rows else []
+
+
+def _steps(record, live, asked, verdict, unseen, lost, places, unchecked, old, allowed, untried=()):
     streak, blocking, unheard, _, done = verdict
     if live:
         do = dict(trying="next" if _tried(live) else "attempt", tried="grade", graded="repair")[live["state"]]
@@ -437,7 +446,8 @@ def _steps(record, live, asked, verdict, unseen, lost, places, unchecked, old, a
         yield dict(do="arrange", owner="agent", questions=allowed, why=words.STEPS["arrange"])
     short = max(1, NEEDED - streak) * PER_ROUND - len(unseen)
     if due and short > 0:
-        yield dict(do="tasks", owner="agent", count=short, why=words.STEPS["tasks"])
+        new = dict(repositories=untried, why=words.NEW + " " + words.STEPS["tasks"]) if untried else {}
+        yield dict(dict(do="tasks", owner="agent", count=short, why=words.STEPS["tasks"]), **new)
     if due and len(unseen) >= PER_ROUND and not live:
         yield dict(do="round", owner="agent", why=words.STEPS["ingest" if unheard else "old" if done else "round"])
     drafts = sorted(name for name, state in places.items() if state == "draft")
@@ -457,21 +467,26 @@ def status(c, p):
     pins = evidence._pins(p)
     places = _placed(c, p, record, pins)
     lost = _lost(c, p, record, pins, places)
-    verdict = _verdict(rows, asked)
+    joined, untried = p.get("joined", ()), _untried(p, record, rows)
+    verdict = _verdict(rows, asked, joined)
     streak, _, _, last, done = verdict
     unseen, live = _unseen(record, rows), _live(rows)
     old = bool(done and now() - last["began"] > AGE)
     started = min([r["began"] for r in rows], default=None)
     unchecked = _unchecked(c, p, last["began"] if last else started) if started else []
     stale = old or lost or "conflict" in places.values()
-    state = "not_started" if not rows else "in_progress" if not done else "recheck" if stale else "ready"
+    # It was ready with the repositories it had then.
+    grown = not done and bool(joined) and _verdict(rows, asked)[-1]
+    state = ("not_started" if not rows else "recheck" if grown else "in_progress" if not done else
+             "recheck" if stale else "ready")
     counts = {name: sum(q["state"] == name for q in asked)
               for name in ("open", "answered", "nobody_knows", "withdrawn")}
     return dict(
         schema=1, project=p["id"], state=state, clean_rounds=min(streak, NEEDED), needed=NEEDED,
-        next=list(_steps(record, live, asked, verdict, unseen, lost, places, unchecked, old, _allowed(rows, asked))),
+        next=list(_steps(record, live, asked, verdict, unseen, lost, places, unchecked, old, _allowed(rows, asked), untried)),
         rounds=[_summary(r) for r in rows],
         tasks=dict(rev=record["rev"], chosen=len(record["tasks"]), untried=len(unseen)),
+        untested_repositories=untried,
         questions=dict(counts, list=[_public_question(q) for q in asked if q["state"] != "answered"]),
         past=_places(rows),
         # Written by the last session or settled since it began, so no other session has worked from these yet.
@@ -773,13 +788,14 @@ def _fresh_work(p, rows, tasks):
         return {t["id"] for t in tasks}
     later = {}
     for repo in {t["repo"] for t in tasks}:
-        since = ["^" + last["read"][repo]] if repo in last["read"] else []
+        read = repo in last["read"]
+        since = ["^" + last["read"][repo]] if read else []
         try:
             found = _git(p["mirrors"][repo], "log", "--format=%H %ct", "refs/heads/" + p["branch"], *since)
         except Error:
             found = ""  # Rewritten history cannot show what came later.
         # Work that waited on another branch was there to read, even if it was merged later.
-        later[repo] = {row.split()[0] for row in found.splitlines() if int(row.split()[1]) >= last["ended"]}
+        later[repo] = {row.split()[0] for row in found.splitlines() if not read or int(row.split()[1]) >= last["ended"]}
     return {t["id"] for t in tasks if set(t.get("holds", [t["done"]])) <= later[t["repo"]]}
 
 

@@ -45,13 +45,21 @@ def paths(root, pin, git):
     return path_text(raw).split("\0")[:-1]
 
 
+def spoken(project, pins):
+    """The repositories that these revisions speak of. One that joined the project later is not among them."""
+    later = project["mirrors"].keys() - pins.keys()
+    require(later <= project.get("joined", {}).keys(), "missing_revision", ", ".join(sorted(later)))
+    return {name: root for name, root in project["mirrors"].items() if name in pins}
+
+
 def entries(project, pins, git):
     limit = limits(project.get("policy", {}))[0]
-    omitted = exclusions(project)
+    there = spoken(project, pins)
+    omitted = {path: oid for path, oid in exclusions(project).items() if path.partition("/")[0] in there}
     missing = set(omitted)
     assets = project.get("preserved_assets", {})
     total = count = 0
-    for key, root in project["mirrors"].items():
+    for key, root in there.items():
         preserved = dict(assets.get(key, {}))
         for row in git(root, "ls-tree", "-rzl", pins[key], binary=True).split(b"\0")[:-1]:
             meta, path = row.split(b"\t", 1)
