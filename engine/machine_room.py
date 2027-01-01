@@ -15,7 +15,7 @@ DAY, WEEK = 86400, 7
 GAP = 900  # Seconds between two looks. After more than that the machine slept or the factory stood still.
 WORKED = 900  # Seconds of work that make a day count.
 LOST = 0.2  # The part of its working time a day has to lose before it counts as short.
-ENOUGH = 3  # Days that an answer needs, and bad days that make it `short`. Fewer say nothing about what keeps coming back.
+ENOUGH = 3  # Days that an answer needs: as many bad ones make it `short`, as many with room make it `ready`.
 WHAT = ("processor", "memory", "disk")
 
 
@@ -89,7 +89,7 @@ def report(c):
     today = now() // DAY
     days = [v for k, v in c.get("telemetry", "machine", {}).get("days", {}).items()
             if 0 <= today - int(k) < WEEK and v["worked"] >= WORKED]
-    short, hidden = [], []
+    short, hidden, mixed = [], [], []
     for what in WHAT:
         known = [v for v in days if what in v]
         bad = [v for v in known if v[what] >= LOST * v["worked"]]
@@ -103,12 +103,16 @@ def report(c):
                 what=what, days=len(bad), of=len(known), minutes_a_day=minutes(what), **({"taken_by_host": host} if host else {}),
                 say=say + (f" The host of this virtual machine took about {host} of them." if host else ""),
                 options=options(c, what, host)))
-    told = len(days) >= ENOUGH and len(hidden) < len(WHAT)
+        elif len(days) >= ENOUGH > len(known) - len(bad):
+            mixed.append(f"Work waited for the {what} on {len(bad)} of {len(known)} days.")
+    told = len(days) >= ENOUGH and len(hidden) < len(WHAT) and (short or not mixed)
     return dict(
         state="short" if short else "ready" if told else "unknown", days=len(days), **({"short": short} if short else {}),
         # Never guessed. Whoever reads `ready` has to see what it does not cover.
         **({"not_shown": hidden} if hidden else {}),
-        **({} if told else dict(next=f"An answer needs {ENOUGH} days of a week on which the factory works on this machine.")))
+        **({} if told else dict(next=(
+            " ".join(mixed) + f" That is between the two: `ready` needs {ENOUGH} days with room, and `short` needs {ENOUGH} without."
+            if mixed else f"An answer needs {ENOUGH} days of a week on which the factory works on this machine."))))
 
 
 def options(c, what, host=0):

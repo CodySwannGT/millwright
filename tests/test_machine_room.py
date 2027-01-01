@@ -143,7 +143,7 @@ class Room(shared.Case):
         self.assertEqual(self.short(), [("processor", 3, 3, 30), ("disk", 3, 3, 48)])
 
     def test_other_work_for_a_day_or_two_changes_nothing_and_what_comes_back_does(self):
-        for days, bad in ((7, (3,)), (7, (0, 6)), (3, (1,)), (3, (0, 2)), (4, (2, 3))):
+        for days, bad in ((7, (3,)), (7, (0, 6)), (5, (0, 2)), (4, (1,))):
             with self.subTest(days=days, bad=bad):
                 self.c.delete("telemetry", "machine")
                 for n in range(days):
@@ -153,6 +153,32 @@ class Room(shared.Case):
         for n in range(7):
             self.day(processor=.5 if n in (0, 3, 6) else 0)
         self.assertEqual(self.short(), [("processor", 3, 7, 60)])
+
+    def test_days_with_and_without_room_give_no_answer_until_there_are_three_of_one_kind(self):
+        for days, bad in ((3, (1,)), (3, (0, 2)), (4, (2, 3))):
+            with self.subTest(days=days, bad=bad):
+                self.c.delete("telemetry", "machine")
+                for n in range(days):
+                    self.day(disk=.5 if n in bad else 0)
+                found = self.report()
+                self.assertEqual((found["state"], found["days"], "short" in found, "not_shown" in found), ("unknown", days, False, False))
+                self.assertIn(f"Work waited for the disk on {len(bad)} of {days} days. That is between the two", found["next"])
+        # One thing that is short is an answer, whatever the others do.
+        self.c.delete("telemetry", "machine")
+        for n in range(3):
+            self.day(memory=.5, disk=.5 if n else 0)
+        found = self.report()
+        self.assertEqual((found["state"], self.short(), "next" in found), ("short", [("memory", 3, 3, 60)], False))
+
+    def test_a_factory_that_works_on_three_days_a_week_and_loses_two_is_never_called_ready(self):
+        self.c.delete("telemetry", "machine")
+        for _ in range(4):
+            for n in range(7):
+                if n in (0, 2, 4):
+                    self.day(disk=.5 if n != 2 else 0)
+                else:
+                    self.at += DAY
+            self.assertEqual(self.report()["state"], "unknown")
 
     def test_a_burst_within_a_day_does_not_make_it_a_bad_one(self):
         for _ in range(4):
@@ -168,7 +194,8 @@ class Room(shared.Case):
         self.day(disk=.9)
         self.day(disk=.9)
         found = self.report()
-        self.assertEqual((found["state"], found["days"], "short" in found, "3 days" in found["next"]), ("unknown", 2, False, True))
+        self.assertEqual((found["state"], found["days"], "short" in found), ("unknown", 2, False))
+        self.assertEqual(found["next"], "An answer needs 3 days of a week on which the factory works on this machine.")
         self.assertNotIn("not_shown", found)  # The system shows all of it. Only the days are missing.
         self.day(disk=.9)
         self.assertEqual(self.report()["state"], "short")

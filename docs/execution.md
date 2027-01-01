@@ -81,11 +81,11 @@ The number is the most the factory may run, not what it always runs. One ticket 
 
 `health` answers this under `machine`, once for the whole factory. If something is short, `mission status` and the guardrail report of each project point to it. The factory measures it by itself while it works, and looks at the last seven days:
 
-- **`ready`:** there was enough room.
+- **`ready`:** there was enough room on at least three days, and not too little on three.
 - **`short`:** work lost at least a fifth of its time waiting for a processor, for memory or for the disk, and that on three days. `short` says which of the three it was, on how many days, about how many minutes a day, and what can help.
-- **`unknown`:** the factory has not worked here on three days yet, or the system shows none of this.
+- **`unknown`:** the factory has not worked here on three days yet, or the system shows none of this. It is also the answer when days with and without room are mixed, for example two bad ones of three. `next` says which it is.
 
-One or two busy days change nothing, and neither does other work on the machine while the factory has none. Whether the machine is shared does not matter as long as there is room. On a machine with a new name or another number of processors it starts anew.
+In a week with more work, one or two busy days change nothing, and neither does other work on the machine while the factory has none. Whether the machine is shared does not matter as long as there is room. On a machine with a new name or another number of processors it starts anew.
 
 It is no alert and blocks nothing. A busy machine is a reason to wait or to send work elsewhere, never to skip a check. The console shows the sentence, because someone may want to do something about it. `options` names what can help, the cheapest first: keep temporary files in memory, work on fewer tickets at once, [use another machine as well](other-machines.md), limit the other programs, or [give the factory a machine of its own](operator.md#where-to-put-it). Whatever costs money is the owner's decision.
 
