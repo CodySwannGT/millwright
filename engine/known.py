@@ -35,7 +35,8 @@ def facts(c, project, scope=None, at=None):
         for f in c.all(kind):
             if f.get("project") != project:
                 continue
-            if kind == "intake_question" and not intake.told(f):
+            # What a session may read or use is no fact about the project.
+            if kind == "intake_question" and (not intake.told(f) or f.get("kind", "fact") != "fact"):
                 continue
             if kind == "decision":
                 f = knowledge.governing(c, f["id"], project, at)

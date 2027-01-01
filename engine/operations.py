@@ -317,8 +317,9 @@ GUARDRAILS = {
 
 INTAKE = {
     "intake.status": "Read whether a newcomer could run this project, what is missing and what to do next {project}",
+    "intake.past": "List where the project's tickets and pull requests are, and the finished changes that name one {project}",
     "intake.tasks": "Choose finished work for new sessions to try "
-                    "{project,session,tasks:[{id,repo,done,ask}],drop?:[id],expected?}",
+                    "{project,session,tasks:[{id,repo,done,ask} or {id,repo,at,did,ask}],drop?:[id],expected?}",
     "intake.begin": "Give a session new to this project its next task in a folder {project,session,output}",
     "intake.attempt": "Record an attempt before anyone shows the session more "
                       "{round,expected,report} or {round,expected,task,summary,guesses:[text],patch?}",
@@ -327,8 +328,8 @@ INTAKE = {
                     "[{task,result:done|failed|blocked,wrong:[{guess,truth}],note?}]}",
     "intake.repair": "Write a folder for the session that tried: its grade, the pages and the answers {round,output}",
     "intake.finish": "Record drafts and questions {round,expected,report} or {round,expected,ready,"
-                     "files?:[{repo,path,text|null,why,sources}],questions?:[{id,ask,matters,importance,guess?,"
-                     "looked?,reopen?} or {id,withdraw,sources?}]}. Close a lost round with {round,expected,abandoned}",
+                     "files?:[{repo,path,text|null,why,sources}],questions?:[{id,ask,matters,importance,kind?:"
+                     "fact|access|tool,guess?,looked?,reopen?} or {id,withdraw,sources?}],read?:[text],not_read?:[{place,why}]}. Close a lost round with {round,expected,abandoned}",
     "intake.sheet": "Write open questions as a spreadsheet {project,output?}",
     "intake.answer": "Record what people said {project,file} or {project,answers:[{id,version,by,answer?,importance?,replace?}]}",
     "intake.propose": "Write drafts for an ordinary reviewed change {project,output}. Edits no repository",
