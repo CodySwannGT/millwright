@@ -153,6 +153,59 @@ class Settings(Host):
         self.answer(GATE, "missing", importance="high")
         self.assertEqual(self.gate(), ("missing", "recorded", "offer"))
 
+    def send(self, given, *rows):
+        path = self.root / "report.json"
+        path.write_text(json.dumps(dict(look=given["look"], answers=list(rows))))
+        return self.c.call("guardrail.record", dict(project="p", report=str(path)))
+
+    def test_what_changes_while_somebody_looks_is_no_part_of_their_answer(self):
+        """A look by hand can take a day, and the daily reading comes in between."""
+        given = self.look()
+        self.branch = OPEN
+        self.read()
+        self.assertEqual([r["code"] for r in self.send(given, self.row(GATE, "covered", evidence=[CHECKS]))["refused"]], ["stale_source"])
+        self.assertEqual(self.question(GATE)["state"], "unknown")
+        given = self.look("second")
+        self.branch = classic("build")
+        self.read()
+        self.assertEqual(self.send(given, self.row(GATE, "missing", importance="high"))["refused"], [])
+        self.assertEqual(self.gate(), ("missing", "new_signal", "recheck"))
+        # A reading that says the same again changes nothing.
+        given = self.look("third")
+        self.read()
+        self.assertEqual(self.send(given, self.row(GATE, "covered", evidence=[CHECKS]))["refused"], [])
+        self.assertEqual(self.gate(), ("covered", "recorded", None))
+
+    def test_what_nobody_was_shown_cannot_be_cited(self):
+        self.problem = "http_403"
+        given = self.look()
+        self.problem = None
+        self.read()
+        self.assertEqual([r["code"] for r in self.send(given, self.row(GATE, "covered", evidence=[CHECKS]))["refused"]], ["stale_source"])
+
+    def test_a_look_that_an_older_version_began_is_read_as_before(self):
+        given = self.look()
+        held = self.c.need(guardrail_look.KIND, "p")
+        del held["host"]
+        self.c.put(guardrail_look.KIND, "p", held)
+        self.assertEqual(self.send(given, self.row(GATE, "covered", evidence=[CHECKS]))["refused"], [])
+
+    def test_everything_that_must_pass_before_a_merge_counts(self):
+        unseen = "unreadable"
+        for rules, checks, skip in (
+                ([dict(type="workflows", parameters=dict(workflows=[dict(path=".github/workflows/ci.yml", repository_id=1)]))], ["workflow .github/workflows/ci.yml"], unseen),
+                ([dict(type="code_scanning", parameters=dict(code_scanning_tools=[dict(tool="CodeQL", alerts_threshold="errors")]))], ["code scanning by CodeQL"], unseen),
+                ([dict(type="required_deployments", parameters=dict(required_deployment_environments=["staging"]))], ["deployment to staging"], unseen),
+                ([dict(type="code_quality", parameters=dict(severity="errors")), rule("build")], ["build", "code quality"], unseen),
+                ([dict(type="deletion"), dict(type="non_fast_forward"), dict(type="merge_queue", parameters=dict(merge_method="SQUASH"))], [], "everybody"),
+                # A kind of rule from after this version may be a check. Nobody is told that there is none.
+                ([dict(type="something_new")], unseen, unseen), ([dict(type="something_new"), rule("build")], ["build"], unseen)):
+            self.branch, self.rules = dict(OPEN, protected=True), rules
+            found = self.read()
+            self.assertEqual((found["merge.checks"], found["merge.skip"]), (checks, skip), rules)
+        self.branch, self.rules = classic("build"), [dict(type="something_new")]
+        self.assertEqual({k: v for k, v in self.read().items() if k != "merge.approvals" and k.startswith("merge")}, {"merge.checks": ["build"], "merge.skip": unseen})
+
     def test_each_way_to_protect_a_branch(self):
         cases = (
             (OPEN, [], [], "everybody", 0),

@@ -61,6 +61,15 @@ class AppBinding(unittest.TestCase):
         self.provider.assert_called_once_with("api.github.com", timeout=20)
         return self.c.need("github_app", "source")
 
+    def test_asking_too_often_is_not_a_lost_right(self):
+        app, c = self.authorize(), self.c
+        for status, headers, code in ((403, {}, "http_403"), (403, {"retry-after": "60"}, "http_429"), (403, {"x-ratelimit-remaining": "0"}, "http_429"),
+                                      (403, {"x-ratelimit-remaining": "12"}, "http_403"), (404, {"x-ratelimit-remaining": "0"}, "http_404"), (429, {}, "http_429")):
+            self.response.status, self.response.getheader = status, headers.get
+            with self.assertRaises(Error) as caught:
+                github_app.api(c, app, "GET", "/branches/main", {"checks": "read"})
+            self.assertEqual(caught.exception.code, code, (status, headers))
+
     def test_positive_results_are_an_explicit_binding_change(self):
         self.cfg["required_success"] = {"✅ Reviewed": 32}
         saved = self.authorize()

@@ -42,6 +42,28 @@ def _name(text):
     return f"[redacted check {digest(text)[:12]}]" if delivery_checks.SECRET.search(text.encode()) else github_actions.reported_name(text)
 
 
+# Rules that are no check, so they say nothing about what must pass before a merge.
+_NO_CHECK = frozenset("""branch_name_pattern commit_author_email_pattern commit_message_pattern committer_email_pattern copilot_code_review creation
+deletion file_extension_restriction file_path_restriction max_file_path_length max_file_size merge_queue non_fast_forward pull_request
+required_linear_history required_signatures tag_name_pattern update""".split())
+
+
+def _needed(rule):
+    """What must pass before a merge because of this rule. None when this kind of rule is not known here."""
+    kind, more = rule["type"], rule.get("parameters") or {}
+    if kind == "required_status_checks":
+        return {x["context"] for x in more["required_status_checks"]}
+    if kind == "workflows":
+        return {"workflow " + x["path"] for x in more["workflows"]}
+    if kind == "code_scanning":
+        return {"code scanning by " + x["tool"] for x in more["code_scanning_tools"]}
+    if kind == "required_deployments":
+        return {"deployment to " + name for name in more["required_deployment_environments"]}
+    if kind == "code_quality":
+        return {"code quality"}
+    return set() if kind in _NO_CHECK else None
+
+
 def _github(c, app):
     branch = quote(app["branch"], safe="")
     target = github_actions.get(c, app, "/branches/" + branch, "contents")
@@ -52,12 +74,14 @@ def _github(c, app):
     needed = classic.get("required_status_checks") or {}
     enforced = needed.get("enforcement_level", "off") != "off"
     old = {*(needed.get("contexts") or []), *(x["context"] for x in needed.get("checks") or [])} if enforced else set()
-    new = {x["context"] for r in rules if r["type"] == "required_status_checks"
-           for x in r["parameters"]["required_status_checks"]}
+    asked = [_needed(rule) for rule in rules]
+    new, unknown = set().union(*filter(None, asked)), None in asked
     result = {"merge.checks": _is(sorted({_name(name) for name in old | new})[:50])}
-    if new or not old:
+    if unknown and not old | new:
+        result = {name: _may_not("The host has a kind of rule here that the factory does not know") for name in ("merge.checks", "merge.skip")}
+    elif new or unknown or not old:
         # The list of those who may go around a rule is shown only to people who can change the rule.
-        result["merge.skip"] = _may_not("The host does not show this connection who can skip its rules") if new else _is("everybody")
+        result["merge.skip"] = _may_not("The host does not show this connection who can skip its rules") if new or unknown else _is("everybody")
     else:
         result["merge.skip"] = _is("administrators" if needed["enforcement_level"] == "non_admins" else "nobody")
     approvals = [r["parameters"].get("required_approving_review_count", 0) for r in rules if r["type"] == "pull_request"]
@@ -163,11 +187,23 @@ def leads(settings):
     return found
 
 
-def cite(settings, item):
+def kept(settings):
+    """What an agent was shown, to compare with when its report comes."""
+    return [dict(repo=repo, setting=name, value=row["value"]) for (repo, name), row in settings.items() if row["readable"]]
+
+
+def was(rows):
+    return {(row["repo"], row["setting"]): dict(readable=True, value=row["value"]) for row in rows}
+
+
+def cite(settings, item, shown=None):
     """Accept a setting as evidence. An older version reads the same record as a dated result."""
     row = settings.get((item["repo"], item["setting"])) if isinstance(item["repo"], str) and isinstance(item["setting"], str) else None
     require(row, "invalid_evidence", "repo and setting are those listed under host in questions.json.")
     require(row["readable"] and now() < row["until"], "setting_unreadable", row.get("why") or "It was read too long ago.")
+    before = (shown or {}).get((item["repo"], item["setting"]))
+    require(shown is None or before and digest(before["value"]) == digest(row["value"]), "stale_source",
+            "This setting changed since the look began. Look at it again.")
     return dict(item, mark=digest(row["value"]), at=row["at"], until=row["until"], caught="nothing")
 
 

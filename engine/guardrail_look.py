@@ -204,21 +204,21 @@ def look(c, p, a, state, view, alone=False):
     tried = before.get("open", before.get("tried", {})) if before.get("pins") == pins else {}
     with intake._folder(c, a["output"]) as root:
         left_out, unread = export(p, pins, root)
-        look = uid()
+        look, settings = uid(), host_settings.current(c, p)
         questions = dict(
             look=look, project=p["id"], areas={area: row["ask"] for area, row in areas.items()},
             questions=[{k: q[k] for k in SHOWN if q.get(k)} for q in asked],
             answered=[q["id"] for q in every if q not in asked], checks=sorted(answers._registered(p)),
             # An agent that cannot see a file must not report it as absent.
             left_out=left_out, unread_repositories=unread,
-            host=host_settings.shown(host_settings.current(c, p)))
+            host=host_settings.shown(settings))
         intake._place(root, "questions.json",
                       (json.dumps(questions, indent=1, ensure_ascii=False) + "\n").encode(errors="replace"))
         intake._place(root, "README.md", _guide(p, alone).encode())
         held = c.put(KIND, p["id"], dict(project=p["id"], look=look, pins=pins, done={}, at=now(),
                                          last=before.get("last"), seen=_seen(before, pins),
                                          tried=tried,
-                                         asked=[q["id"] for q in asked],
+                                         asked=[q["id"] for q in asked], host=host_settings.kept(settings),
                                          shown={q["id"]: _mark(q) for q in asked},
                                          expected={q["id"]: q["revision"] for q in every}))
     return dict(look=held["look"], output=str(root), questions=len(asked), left_out=left_out,
@@ -339,6 +339,7 @@ def record(c, p, a, context, alone=False):
     count, done = Counter(names), dict(held["done"])
     current = _follow(p, rows, held["pins"], answers._pins(p))
     recorded, refused, already = [], [], []
+    saw = host_settings.was(held["host"]) if "host" in held else None
     for name, row in zip(names, rows):
         if name in held["done"]:
             already.append(name)
@@ -355,7 +356,7 @@ def record(c, p, a, context, alone=False):
                         "The question it replaces was answered since the look began.")
             given = _row(row, current, alone, known)
             saved = answers.assess(c, p, dict(given, project=p["id"], respondent_kind="agent",
-                                              expected=held["expected"].get(name, 0)), context)
+                                              expected=held["expected"].get(name, 0)), context, saw)
             recorded.append(dict(question=name, state=saved["state"]))
             done[name] = saved["rev"]
         except Error as e:
