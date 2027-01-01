@@ -244,6 +244,10 @@ class Keys(Case):
             self.assertLess(time.monotonic() - began, 20)
             other.rollback()
         self.assertLess(self.owner("outside.list")[0]["used"], core.now() - 3600)
+        # The same goes when another controller has taken over in the meantime.
+        with patch.object(core.Context, "lock", side_effect=core.Error("writer_fenced")):
+            self.assertIsInstance(self.says(key, LIST), dict)
+        self.assertLess(self.owner("outside.list")[0]["used"], core.now() - 3600)
         self.says(key, LIST)
         self.assertGreater(self.owner("outside.list")[0]["used"], core.now() - 60)
 

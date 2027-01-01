@@ -67,7 +67,7 @@ A question can ask for more than a fact. Its `kind` says so:
 - `access`: the session could not read or try something. It names the work that failed and the least access that would do.
 - `tool`: the work needs something that nobody has set up.
 
-A person answers these on the same sheet, which says what a yes leads to. Then `next` says `arrange`: read the answers and set up what they allowed and nothing more, before the next round. Once `state` is `ready`, this waits until another round is due. An answer grants nothing by itself, and it stays what the person was asked for: asking again cannot turn it from a fact into a permission. A question that now asks for something else needs its own `id`, and `set_aside` says so with `needs_its_own_id`.
+A person answers these on the same sheet, which says what a yes leads to. Then `next` says `arrange`: read the answers and set up what they allowed and nothing more, before the next round. Once `state` is `ready`, this waits until another round is due. An answer grants nothing by itself. `by` says who gave it. An agent never acts on an answer of this kind that it entered itself. The answer stays what the person was asked for: asking again cannot turn it from a fact into a permission. A question that now asks for something else needs its own `id`, and `set_aside` says so with `needs_its_own_id`.
 
 Reports are read as they are. Extra fields are dropped and listed in `ignored`. Questions the session may not ask or close are listed in `set_aside` with the reason, and the rest of the report is kept.
 
