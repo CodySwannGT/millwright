@@ -16,6 +16,7 @@ import delivery_checks as checks
 import delivery_inputs
 import economy
 import guidance_delivery
+import known
 import worker_io
 import response_edits
 import scopes
@@ -420,6 +421,8 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
             limit = route["limits"]["storage"]
             if p.get("response_edits"):
                 spec["response"] = response_edits.offer(t["scope"], paths, prior)
+            elif beside := known.put(c, t["project"], tmp):
+                spec["known"] = beside
             cmd, name = native(c, p, spec, tmp, limit)
             env["DOCKER_HOST"] = checks.private_docker()
             if p.get("metered"):
