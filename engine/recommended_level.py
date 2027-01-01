@@ -55,7 +55,7 @@ def _handles(c, p):
     lines = {name: answers._places(rows) for name, rows in found.items()}, unreadable
     result = {}
     for what, row in record.items():
-        items = [answers._observe(i, pins, lines, {}, {}, {}) for i in row["evidence"]]
+        items = [answers._observe(i, pins, lines, {}, {}, {}, {}) for i in row["evidence"]]
         if not items or any(i["status"] != "gone" for i in items):
             result[what] = dict(row, evidence=items)
     return result
