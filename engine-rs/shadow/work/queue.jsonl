@@ -1,0 +1,11 @@
+{"op": "status", "schema": 1, "args": {}}
+{"op": "foreman", "schema": 1, "args": {}}
+{"op": "explain", "schema": 1, "args": {}}
+{"op": "status", "schema": 1, "args": {"ticket": ""}}
+{"op": "claim", "schema": 1, "args": {}}
+{"op": "claim", "schema": 1, "args": {"worker": "spare"}}
+{"op": "run", "schema": 1, "args": {}}
+{"op": "recover", "schema": 1, "args": {}}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": "r1", "commit": "abc", "number": 1, "check": "unit", "result": "success"}}
+{"op": "pause", "schema": 1, "args": {"reason": "storage"}}
+{"op": "status", "schema": 1, "args": {}}

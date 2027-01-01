@@ -1,0 +1,38 @@
+{"op": "start.show", "schema": 1, "args": {"project": "demo"}}
+{"op": "start.show", "schema": 1, "args": {"project": "demo", "extra": 1}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 0, "tickets": "sometimes"}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 1, "tickets": "everything"}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 0, "tickets": "chosen"}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 0, "tickets": "everything", "limits": {"day_cash": true}}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 0, "tickets": "everything", "limits": {"ticket_cash": 2.5}}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 0, "tickets": "everything", "limits": {"ticket_cash": 2.5, "day_cash": 10.5, "chain": 7}}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 0, "tickets": "everything", "limits": {"nap": 1}}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 0, "tickets": "everything", "ready": ["Go", " go "], "hold": ["GO"]}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 0, "tickets": "everything", "ready": [""]}}
+{"op": "start.set", "schema": 1, "args": {"project": "lane", "expected": 0, "tickets": "everything"}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 0, "tickets": "everything", "waiting": "include", "limits": {"ticket_cash": 1, "day_cash": 10.5}, "ready": ["Go"], "hold": ["Blocked", "wait"], "authors": ["Friend"]}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 0, "tickets": "everything", "waiting": "include", "limits": {"ticket_cash": 1, "day_cash": 10.5}, "ready": ["Go"], "hold": ["Blocked", "wait"], "authors": ["Friend"], "approve": "wrong"}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 0, "tickets": "everything", "waiting": "include", "limits": {"ticket_cash": 1, "day_cash": 10.5}, "ready": ["Go"], "hold": ["Blocked", "wait"], "authors": ["Friend"], "approve": "<<12:result.approve>>"}, "request": "set-1"}
+{"op": "start.show", "schema": 1, "args": {"project": "demo"}}
+{"op": "status", "schema": 1, "args": {}}
+{"op": "explain", "schema": 1, "args": {"ticket": "T-A"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "T-B"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "T-C"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "T-D"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "T-G"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "T-H"}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Asked", "authorized": false, "scope": ["docs/q"], "acceptance": ["works"], "value": "v", "risk": "routine", "recovery": "r", "budget": {"cash": 0, "seconds": 600}, "dedup": "asked"}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Fresh", "scope": ["docs/f"], "acceptance": ["works"], "value": "v", "risk": "routine", "recovery": "r", "budget": {"cash": 0, "seconds": 600}, "dedup": "fresh"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "<<24:result.id>>"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "<<23:result.id>>"}}
+{"op": "ticket.hold", "schema": 1, "args": {"ticket": "T-A", "expected": "<<17:result.revision>>", "hold": false}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-E", "expected": 2, "changes": {"authorized": false}}}
+{"op": "explain", "schema": 1, "args": {"ticket": "T-E"}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 1, "tickets": "chosen", "ready": ["go"]}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 1, "tickets": "chosen", "ready": ["go"], "approve": "<<30:result.approve>>"}}
+{"op": "start.show", "schema": 1, "args": {"project": "demo"}}
+{"op": "status", "schema": 1, "args": {}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 2, "tickets": "ask", "hold": []}}
+{"op": "start.set", "schema": 1, "args": {"project": "demo", "expected": 2, "tickets": "ask", "hold": [], "approve": "<<34:result.approve>>"}}
+{"op": "start.show", "schema": 1, "args": {"project": "demo"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "T-A"}}

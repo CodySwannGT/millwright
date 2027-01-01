@@ -1,0 +1,5 @@
+{"op": "record", "schema": 1, "args": {"kind": "fixture", "id": "ids"}}
+{"op": "git.prepare", "schema": 1, "args": {"ticket": "<<0:result.ticket>>", "attempt": "<<0:result.attempt>>"}}
+{"op": "project.refresh", "schema": 1, "args": {"project": "site", "expected": "<<0:result.project>>"}}
+{"op": "git.prepare", "schema": 1, "args": {"ticket": "<<0:result.ticket>>", "attempt": "<<0:result.attempt>>"}}
+{"op": "list", "schema": 1, "args": {"kind": "workspace"}}

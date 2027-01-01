@@ -1,0 +1,137 @@
+# Porting the engine to Rust
+
+Issue #234. The Python engine (`engine/*.py`) is the reference. Each Python module becomes one Rust
+module in `mw-engine/src/ops/`, translated faithfully: the same functions, the same order of checks,
+the same error codes and messages, the same records, events and receipts, byte for byte. Do not
+redesign while porting; improvements come after the switch, as ordinary reviewed changes.
+
+## Layout
+
+All crates are members of the root workspace and share its one `Cargo.lock`; the shipped binary
+links `mw-engine`, and `cargo test -p mw-engine` resolves the same versions the release builds.
+
+- `crates/mw-core`: pure canonical JSON, SHA-256, Python float repr, chain checks.
+- `engine-rs/mw-store`: `Store`, the port of `core.Context`: `get`, `need`, `all`, `put`, `delete`,
+  `event`, `blob`, `read_artifact`, `lock`, `unlock`, `checkpoint` (Python's `c.commit()`),
+  `wake_by`, `db()` for direct SQL, `home`, `root`, `instance`, `actor`, `role`, `request`,
+  `snapshot`, `poll`, `recheck`, `observe_storage`. Also `now`, `uid`, `safe`, `require`, `Error`.
+- `engine-rs/mw-engine`: `invoke` (the port of `controller.invoke`; `dispatch` is the same and says
+  why Rust declined), `call` (the port of
+  `Context.call`), `py` (Python semantics), `ops/` (one file per Python module).
+- `engine-rs/mw-shadow`: runs a request file against twin copies of a home, Python on one and Rust
+  on the other, and compares every response and every stored row.
+
+## Rules for a faithful port
+
+1. **One owner, one file.** `engine/work.py` becomes `ops/work.rs`. Helpers private to a module stay
+   in its file. Shared helpers used by many modules go where Python has them (`delivery_checks.py`
+   becomes `ops/delivery_checks.rs` even though it owns no operations).
+2. **Register the owner** in `ops/mod.rs` with `OPS` (its table in `engine/operations.py`), `CALLS`
+   (every operation it reaches with `c.call(...)`, directly or through helpers it calls) and
+   `handle`. Rust serves an operation only when its whole call closure is in Rust.
+3. **Errors.** `require(cond, code, message)` is `mw_store::require`. A Python built-in exception
+   that escapes (KeyError for a missing argument, TypeError, ValueError, OSError...) is
+   `Error::raised("KeyError")`: the controller reports its type name exactly as Python does.
+4. **Fallback, only before effects.** `Error::new(FALLBACK, ...)` makes the whole request roll back
+   and go to Python. Use it only before any effect outside the database (files, processes,
+   network), for inputs Rust cannot represent exactly. Never after an external effect.
+5. **Python semantics** (`crate::py`):
+   - dicts keep insertion order (`preserve_order`); remove keys with `shift_remove`, never
+     `remove` or `swap_remove`;
+   - truthiness `py::truthy`, equality `py::eq` (1 == 1.0 == True), ordering `py::cmp`, stable
+     `py::sort_by_key`;
+   - `str()`/`repr()` and f-strings of values: `py::str`, `py::repr`, `py::number`;
+   - `json.dumps` with its defaults or options: `py::dumps`; stored and hashed JSON:
+     `mw_core::canonical` / `mw_core::digest`;
+   - `round`: `py::round`, `py::round_int`; `//` and `%`: `py::floordiv`, `py::modulo`;
+   - string slicing and `len` count code points: `py::slice`, `py::len`;
+   - integers and floats stay distinct: `1` is not `1.0`; `/` always gives a float.
+6. **Clock and randomness.** Use `mw_store::now()` and `mw_store::uid()`. Where Python calls
+   `time.time()` or `secrets` directly, keep that behavior, and note it in a comment so the
+   comparison fixtures can avoid depending on it.
+7. **Processes, files and network** behave the same: same commands and arguments, same
+   environment, same file modes (0600 files, 0700 directories), same atomic writes
+   (`mw_store::write_private`), same timeouts.
+8. **No new dependencies** without a note in the module header saying why. Prefer the standard
+   library. `regex` is acceptable for Python `re` with the same patterns (check anchors: Python
+   `re.match` anchors at the start only, `re.fullmatch` at both ends).
+9. **Lints.** `cargo fmt --all`, `cargo clippy -p mw-store -p mw-engine -p mw-shadow --all-targets
+   -- -D warnings` and `cargo test -p mw-store -p mw-engine -p mw-shadow` must pass.
+
+## Calls into modules that are not ported yet
+
+Python modules import each other inside functions, so a module often calls code that is not in
+Rust yet. Call `crate::pending("module.function")` there (it returns an error that sends the whole
+request to Python) and keep porting. Replace each `pending` when its module lands. A `pending`
+must be reached before any effect outside the database (files, Git, the network, a credential
+use): the binary then hands the request to Python, which repeats it from the start. Where that
+cannot hold, port the call instead; the same rule applies to `FALLBACK` errors.
+
+## How the binary serves requests
+
+`millwright` (src/engine.rs) calls `mw_engine::dispatch` in its own process for every controller
+request: per-request CLI calls, the `serve` socket controller and its 5-second poll. When Rust
+declines, the unchanged `engine/controller.py` serves the request. `millwright embed ...` calls
+`ops::embedded::serve` and falls back to `engine/embedded.py` the same way.
+
+- `MW_ENGINE=python` sends everything to Python, as before the switch.
+- Before the first in-process request the binary sets what `controller.py` sets: umask 077 (Git and
+  other children inherit it), `MW_HOME` in the environment and standard input at end of file.
+- Each fallback of an owner request appends `{"at", "op", "reason", "release"}` to
+  `NAME.engine-fallbacks.jsonl` (0600) beside the home, e.g. `~/.millwright.engine-fallbacks.jsonl`.
+  Never inside the home: retirement refuses files it does not own (`UNOWNED_MATERIAL`). Reasons are `Decline::code()`: `unported`, `timer`,
+  `restricted`, `python_only`, `store_...`, `pending`, `inexact`, `malformed`, and `panic` for an
+  engine panic (reported to the caller as an interrupted operation). Worker and token requests are
+  not recorded. Count them with
+  `jq -r '"\(.op) \(.reason)"' ~/.millwright.engine-fallbacks.jsonl | sort | uniq -c`.
+- `tests/engine_switch.rs` compares the built binary with `MW_ENGINE=python` on twin homes.
+- A new operation stays with Python (reason `unported`) until its owner lists it. After a merge
+  from main, `tools/pin-sources.py` names each port whose Python changed: port the change or keep
+  the affected operations out of `OWNER.ops` before the binary ships. Since 1.40.49,
+  `guardrail.look` and `guardrail.record` (engine/guardrail_look.py) are served by Python this way;
+  `guardrail.correct` and the kept-corrections logic (engine/guardrail_corrections.py) are ported.
+- `dispatch` resolves the home first, as `engine/controller.py` does with `Path(MW_HOME).resolve()`,
+  so paths stored through a linked home name the real folder in both engines.
+
+## What stays Python
+
+Programs that run inside a client project's own Python environment, such as the protected test
+drivers that `delivery_unittest.py` and `delivery_inline.py` provide to candidate containers, are
+payloads for Python projects, as a JavaScript driver would be for a JavaScript project. They stay
+Python and ship as files. Millwright's own decisions, state, scheduling and orchestration move to
+Rust. When Millwright analyzes a client's Python source (Python `ast`), run the analysis as such a
+payload with the project's `python3 -I`, returning JSON, unless a direct Rust equivalent gives
+identical results.
+
+## Proving a port
+
+- Write request files in `engine-rs/shadow/<module>/*.jsonl` that build the state the module needs
+  (through Python where the setup operations are not ported yet) and then exercise every operation
+  of the module: success paths, each `require` failure, missing and wrongly typed arguments,
+  replays with the same request ID, conflicting replays and stale revisions.
+- Run `engine-rs/shadow/run.sh <module>`: it creates a fresh home, then compares Python and Rust
+  request by request with a fixed clock and seeded IDs (Python through `shadow/python_entry.py`, Rust through the `shadow` feature of `mw-store`; shipped builds have neither). Every response and stored row must be
+  identical, and every request the module owns must have been served by Rust.
+- Then run the module's Python tests against the Rust path once the binary dispatches to Rust.
+
+## Decisions recorded while porting
+- **HTTPS client:** where Python uses `urllib`/`http.client` with the system trust store, Rust uses
+  `ureq` with rustls and the platform's native certificates (`rustls-native-certs`), so no OpenSSL
+  linking and the same roots as Python on each host. Keep request construction (method, path,
+  headers, body bytes, timeouts) identical to Python's.
+- **Regular expressions:** `pylib::re` (fancy-regex) reproduces Python patterns, including
+  look-around. Prefer it over ad hoc matching.
+- **Laptop helpers run by the CLI** move into the `millwright` binary, not into `mw-engine`.
+  `engine/ops_tunnel.py` is ported to `src/tunnel.rs` (the service runs as the internal
+  `millwright __preview-serve ALIAS`); the CLI no longer runs the Python file, which stays pinned
+  in `ported.json` until the Python engine is removed. `tests/preview_tunnel.rs` replays its
+  scenarios against both while the Python file exists.
+- **Separate engine processes** (`engine/delivery_gateway.py`, started by `delivery.gateway`): the
+  per-request decisions live in `mw-engine` (`delivery_gateway::serve`, one request in, status,
+  headers and body out); the HTTP listener and process entry move into the `millwright` binary with
+  `delivery.gateway`.
+- **Reference interpreter:** Python 3.14. Record vectors and check standard-library behaviour
+  against it (for example, `sum()` compensates ints after a float in 3.14, not in 3.12).
+- **Following Python changes:** `ported.json` pins the SHA-256 of the Python file behind each port
+  (`tools/pin-sources.py`), and `cargo test` fails when one changes. After merging main, port each
+  listed change, prove it with the module's vectors and shadow fixtures, then re-pin that file.

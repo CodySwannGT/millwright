@@ -1,0 +1,34 @@
+{"op":"release.list","schema":1,"args":{"project":"signed"}}
+{"op":"release.list","schema":1,"args":{"project":"signed2"}}
+{"op":"release.list","schema":1,"args":{"project":"signed3"}}
+{"op":"release.correct","schema":1,"args":{"release":"<<0:result.0.id>>","change":"T-1","note":{"title":"Archived search","body":"Search now covers archived orders."},"expected":0},"request":"fix-1"}
+{"op":"release.correct","schema":1,"args":{"release":"<<0:result.0.id>>","change":"T-1","note":{"title":"Archived search","body":"Search now covers archived orders."},"expected":0},"request":"fix-1"}
+{"op":"release.correct","schema":1,"args":{"release":"<<0:result.0.id>>","change":"T-1","note":{"title":"Search update","body":"Search covers archived orders."},"expected":0},"request":"fix-1"}
+{"op":"release.correct","schema":1,"args":{"release":"<<0:result.0.id>>","change":"T-1","note":{"title":"Search update","body":"Search covers archived orders."},"expected":0}}
+{"op":"release.correct","schema":1,"args":{"release":"<<0:result.0.id>>","change":"T-1","note":{"title":"Search update","body":"Search covers archived orders."},"expected":1}}
+{"op":"release.correct","schema":1,"args":{"release":"<<0:result.0.id>>","change":"T-1","note":{"title":"Unapproved","body":"Text nobody approved."},"expected":2}}
+{"op":"release.correct","schema":1,"args":{"release":"<<0:result.0.id>>","change":"T-1","note":{"title":"Archived <b>search</b>","body":"Search."},"expected":2}}
+{"op":"release.correct","schema":1,"args":{"release":"<<0:result.0.id>>","change":"T-1","note":"plain text","expected":2}}
+{"op":"release.correct","schema":1,"args":{"release":"<<0:result.0.id>>","change":"T-1","note":{"title":"Archived search","body":"Search now covers archived orders.","audience":"beta"},"expected":2}}
+{"op":"release.correct","schema":1,"args":{"release":"<<0:result.0.id>>","change":"T-2","note":{"title":"Export","body":"Exports include order totals."},"expected":2}}
+{"op":"release.correct","schema":1,"args":{"release":"<<0:result.0.id>>","note":{"title":"Export","body":"Exports include order totals."},"expected":2}}
+{"op":"release.correct","schema":1,"args":{"release":"<<0:result.0.id>>","change":"T-9","note":{"title":"Export","body":"Exports."},"expected":2}}
+{"op":"release.correct","schema":1,"args":{"release":"<<1:result.0.id>>","change":"T-3","note":{"title":"Receipts","body":"Receipts list each tax."},"expected":0}}
+{"op":"release.correct","schema":1,"args":{"release":"<<2:result.0.id>>","change":"T-1","note":{"title":"Archived search","body":"Search now covers archived orders."},"expected":0}}
+{"op":"release.correct","schema":1,"args":{"release":"rel-none","change":"T-1","note":{},"expected":0}}
+{"op":"notes.feed","schema":1,"args":{"project":"signed"}}
+{"op":"notes.draft","schema":1,"args":{"project":"signed","format":"blog"}}
+{"op":"release.entitle","schema":1,"args":{"release":"<<0:result.0.id>>","subject":"pilot-1","audience":"public","expected":0},"request":"ent-1"}
+{"op":"release.entitle","schema":1,"args":{"release":"<<0:result.0.id>>","subject":"pilot-1","audience":"public","expected":0},"request":"ent-1"}
+{"op":"release.entitle","schema":1,"args":{"release":"<<0:result.0.id>>","subject":"pilot-1","audience":"public","expected":0}}
+{"op":"release.entitle","schema":1,"args":{"release":"<<0:result.0.id>>","subject":"pilot-1","audience":"public","expected":5}}
+{"op":"release.entitle","schema":1,"args":{"release":"<<0:result.0.id>>","subject":"pilot-2","audience":"beta","expected":0}}
+{"op":"release.entitle","schema":1,"args":{"release":"<<0:result.0.id>>","subject":"pilot 2","audience":"public","expected":0}}
+{"op":"release.entitle","schema":1,"args":{"release":"<<0:result.0.id>>","subject":"pilot-2","audience":"public","expected":"0"}}
+{"op":"release.entitle","schema":1,"args":{"release":"<<0:result.0.id>>","subject":"pilot-2","audience":"public"}}
+{"op":"release.entitle","schema":1,"args":{"release":"<<1:result.0.id>>","subject":"pilot-1","audience":"public","expected":0}}
+{"op":"release.entitle","schema":1,"args":{"release":"rel-2","subject":"pilot-1","audience":"public","expected":0}}
+{"op":"release.readback","schema":1,"args":{"release":"<<0:result.0.id>>"}}
+{"op":"release.readback","schema":1,"args":{"release":"<<1:result.0.id>>"}}
+{"op":"release.reconcile","schema":1,"args":{"release":"<<0:result.0.id>>"}}
+{"op":"release.preview","schema":1,"args":{"release":"<<0:result.0.id>>"}}

@@ -1,0 +1,8 @@
+{"op": "git.publish", "schema": 1, "args": {"id": "rem", "expected": 1, "candidate": "ccfbfcb81715bf1c43f4ff0435ae547d", "previous": "zz"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "fetch-only", "expected": 1, "candidate": "ccfbfcb81715bf1c43f4ff0435ae547d"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rem", "expected": 1, "candidate": "ccfbfcb81715bf1c43f4ff0435ae547d"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rem", "expected": 1, "candidate": "ccfbfcb81715bf1c43f4ff0435ae547d"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rem", "expected": 1, "candidate": "ccfbfcb81715bf1c43f4ff0435ae547d", "previous": "0000000000000000000000000000000000000000"}}
+{"op": "git.fetch", "schema": 1, "args": {"id": "fetch-only", "expected": 2}}
+{"op": "git.fetch", "schema": 1, "args": {"id": "fetch-only", "expected": 1}}
+{"op": "git.fetch", "schema": 1, "args": {"id": "rem", "expected": 1}}

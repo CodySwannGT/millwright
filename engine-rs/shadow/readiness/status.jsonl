@@ -1,0 +1,13 @@
+{"op": "mission.status", "schema": 1, "args": {"project": "demo", "extra": 1}}
+{"op": "mission.status", "schema": 1, "args": {"project": "demo", "guardrails": 1}}
+{"op": "mission.status", "schema": 1, "args": {"project": "demo", "guardrails": "yes"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "demo", "id": "../x"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "demo", "id": 3}}
+{"op": "mission.status", "schema": 1, "args": {"project": "nope"}}
+{"op": "mission.status", "schema": 1, "args": {}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "demo", "id": "x"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "nope"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "a/b"}}
+{"op": "mission.portfolio", "schema": 1, "args": {"owner": "robot"}}
+{"op": "mission.portfolio", "schema": 1, "args": {"owner": "human", "project": "demo"}}
+{"op": "mission.portfolio", "schema": 1, "args": {"owner": null}}

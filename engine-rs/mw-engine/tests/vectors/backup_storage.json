@@ -1,0 +1,1818 @@
+{
+"clock": 1767000000,
+"cases": [
+{
+"name": "expansion one",
+"fn": "expansion",
+"args": [
+[
+[
+"a/b",
+10,
+true
+]
+],
+[],
+4096,
+1000000
+],
+"expect": {
+"ok": 12288
+}
+},
+{
+"name": "expansion parents",
+"fn": "expansion",
+"args": [
+[
+[
+"a/b/c",
+1,
+true
+],
+[
+"a/d",
+4097,
+true
+],
+[
+"e",
+0,
+true
+]
+],
+[],
+4096,
+1000000
+],
+"expect": {
+"ok": 24576
+}
+},
+{
+"name": "expansion root names",
+"fn": "expansion",
+"args": [
+[
+[
+"/x",
+1,
+true
+],
+[
+"/y/z",
+1,
+true
+]
+],
+[],
+512,
+1000000
+],
+"expect": {
+"ok": 2048
+}
+},
+{
+"name": "expansion dot names",
+"fn": "expansion",
+"args": [
+[
+[
+"./a",
+1,
+true
+],
+[
+"a//b",
+1,
+true
+],
+[
+"a/",
+1,
+true
+],
+[
+"",
+1,
+true
+]
+],
+[],
+512,
+1000000
+],
+"expect": {
+"ok": 3072
+}
+},
+{
+"name": "expansion copies",
+"fn": "expansion",
+"args": [
+[
+[
+"w/a/b/src",
+100,
+true
+]
+],
+[
+[
+"w/a/b/dst",
+"w/a/b/src"
+],
+[
+"w/c/d",
+"w/a/b/src"
+]
+],
+512,
+1000000
+],
+"expect": {
+"ok": 4096
+}
+},
+{
+"name": "expansion copy missing",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+1,
+true
+]
+],
+[
+[
+"b",
+"z"
+]
+],
+512,
+1000000
+],
+"expect": {
+"error": [
+"INCOMPLETE_SNAPSHOT",
+""
+]
+}
+},
+{
+"name": "expansion copy is member",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+1,
+true
+],
+[
+"b",
+1,
+true
+]
+],
+[
+[
+"b",
+"a"
+]
+],
+512,
+1000000
+],
+"expect": {
+"error": [
+"INCOMPLETE_SNAPSHOT",
+""
+]
+}
+},
+{
+"name": "expansion source twice",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+1,
+true
+],
+[
+"a",
+2,
+true
+]
+],
+[
+[
+"b",
+"a"
+]
+],
+512,
+1000000
+],
+"expect": {
+"error": [
+"INCOMPLETE_SNAPSHOT",
+""
+]
+}
+},
+{
+"name": "expansion not file",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+1,
+false
+]
+],
+[],
+512,
+1000000
+],
+"expect": {
+"error": [
+"INCOMPLETE_SNAPSHOT",
+""
+]
+}
+},
+{
+"name": "expansion limit exact",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+1,
+true
+]
+],
+[],
+512,
+1536
+],
+"expect": {
+"ok": 1024
+}
+},
+{
+"name": "expansion limit over",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+1,
+true
+]
+],
+[],
+512,
+1535
+],
+"expect": {
+"ok": 1024
+}
+},
+{
+"name": "expansion limit bool",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+1,
+true
+]
+],
+[],
+512,
+true
+],
+"expect": {
+"error": [
+"INVALID_EXPANSION",
+""
+]
+}
+},
+{
+"name": "expansion limit float",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+1,
+true
+]
+],
+[],
+512,
+1000000.0
+],
+"expect": {
+"error": [
+"INVALID_EXPANSION",
+""
+]
+}
+},
+{
+"name": "expansion limit zero",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+1,
+true
+]
+],
+[],
+512,
+0
+],
+"expect": {
+"error": [
+"INVALID_EXPANSION",
+""
+]
+}
+},
+{
+"name": "expansion limit max",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+1,
+true
+]
+],
+[],
+512,
+9223372036854775807
+],
+"expect": {
+"ok": 1024
+}
+},
+{
+"name": "expansion limit too big",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+1,
+true
+]
+],
+[],
+512,
+9223372036854775808
+],
+"expect": {
+"error": [
+"INVALID_EXPANSION",
+""
+]
+}
+},
+{
+"name": "expansion block zero",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+1,
+true
+]
+],
+[],
+0,
+10
+],
+"expect": {
+"error": [
+"INVALID_EXPANSION",
+""
+]
+}
+},
+{
+"name": "expansion empty",
+"fn": "expansion",
+"args": [
+[],
+[],
+512,
+10
+],
+"expect": {
+"error": [
+"INCOMPLETE_SNAPSHOT",
+""
+]
+}
+},
+{
+"name": "expansion zero size",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+0,
+true
+]
+],
+[],
+512,
+1000000
+],
+"expect": {
+"ok": 512
+}
+},
+{
+"name": "expansion huge sizes",
+"fn": "expansion",
+"args": [
+[
+[
+"a",
+4611686018427387904,
+true
+],
+[
+"b",
+4611686018427387904,
+true
+]
+],
+[],
+512,
+9223372036854775807
+],
+"expect": {
+"error": [
+"EXPANSION_LIMIT",
+""
+]
+}
+},
+{
+"name": "material ok",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+{
+"limit": 1000000,
+"reserve": 1
+},
+[
+[
+"$tmp/scratch/a",
+1
+],
+[
+"$tmp/scratch/b/c/d",
+9000
+],
+[
+"$tmp/scratch/b/e",
+0
+]
+],
+0
+],
+"expect": {
+"ok": [
+1,
+2,
+7,
+7
+]
+}
+},
+{
+"name": "material outside",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+{
+"limit": 1000000,
+"reserve": 1
+},
+[
+[
+"$tmp/other/a",
+1
+]
+],
+0
+],
+"expect": {
+"error": [
+"INVALID_MATERIAL",
+""
+]
+}
+},
+{
+"name": "material root file",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+{
+"limit": 1000000,
+"reserve": 1
+},
+[
+[
+"$tmp/scratch",
+1
+]
+],
+0
+],
+"expect": {
+"error": [
+"INVALID_MATERIAL",
+""
+]
+}
+},
+{
+"name": "material limit",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+{
+"limit": 20000,
+"reserve": 1
+},
+[
+[
+"$tmp/scratch/a",
+4096
+],
+[
+"$tmp/scratch/b",
+20000
+]
+],
+0
+],
+"expect": {
+"error": [
+"MATERIAL_LIMIT",
+""
+]
+}
+},
+{
+"name": "material capacity",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+{
+"limit": 1,
+"reserve": 4611686018427387904
+},
+[],
+0
+],
+"expect": {
+"error": [
+"MATERIAL_CAPACITY",
+""
+]
+}
+},
+{
+"name": "material check extra",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+{
+"limit": 1000000,
+"reserve": 1
+},
+[],
+4611686018427387904
+],
+"expect": {
+"error": [
+"MATERIAL_CAPACITY",
+""
+]
+}
+},
+{
+"name": "material not dict",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+[],
+[],
+0
+],
+"expect": {
+"error": [
+"INVALID_MATERIAL",
+""
+]
+}
+},
+{
+"name": "material extra key",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+{
+"limit": 1000000,
+"reserve": 1,
+"x": 1
+},
+[],
+0
+],
+"expect": {
+"error": [
+"INVALID_MATERIAL",
+""
+]
+}
+},
+{
+"name": "material missing key",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+{
+"limit": 1
+},
+[],
+0
+],
+"expect": {
+"error": [
+"INVALID_MATERIAL",
+""
+]
+}
+},
+{
+"name": "material bool",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+{
+"limit": true,
+"reserve": 1
+},
+[],
+0
+],
+"expect": {
+"error": [
+"INVALID_MATERIAL",
+""
+]
+}
+},
+{
+"name": "material float",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+{
+"limit": 1.0,
+"reserve": 1
+},
+[],
+0
+],
+"expect": {
+"error": [
+"INVALID_MATERIAL",
+""
+]
+}
+},
+{
+"name": "material zero",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+{
+"limit": 0,
+"reserve": 1
+},
+[],
+0
+],
+"expect": {
+"error": [
+"INVALID_MATERIAL",
+""
+]
+}
+},
+{
+"name": "material too big",
+"fn": "material",
+"args": [
+"$tmp/scratch",
+{
+"limit": 9223372036854775808,
+"reserve": 1
+},
+[],
+0
+],
+"expect": {
+"error": [
+"INVALID_MATERIAL",
+""
+]
+}
+},
+{
+"name": "material missing root",
+"fn": "material",
+"args": [
+"$tmp/none",
+{
+"limit": 1000000,
+"reserve": 1
+},
+[],
+0
+],
+"expect": {
+"raise": "FileNotFoundError"
+}
+},
+{
+"name": "check_plan ok",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/scratch",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"ok": "$tmp/scratch"
+}
+},
+{
+"name": "check_plan same device",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan relative",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "scratch",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan root",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "/",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan dotdot",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/home/../scratch",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan double slash",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp//scratch",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan trailing slash",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/scratch/",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan dot part",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/./scratch",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan inside home",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/home/x",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan is home",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/home",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan home inside",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan nul",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/a\u0000b",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan not str",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": 5,
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan bool device",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/scratch",
+"device": true,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan zero inode",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/scratch",
+"device": 1,
+"inode": 0,
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan big limit",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/scratch",
+"device": 1,
+"inode": "$ino",
+"limit": 9223372036854775808,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan extra key",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/scratch",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1,
+"x": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan missing key",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+{
+"directory": "$tmp/scratch",
+"device": 1,
+"inode": "$ino",
+"limit": 4096
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan not dict",
+"fn": "check_plan",
+"args": [
+"$tmp/home",
+[]
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "check_plan missing home",
+"fn": "check_plan",
+"args": [
+"$tmp/none",
+{
+"directory": "$tmp/scratch",
+"device": 1,
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"raise": "FileNotFoundError"
+}
+},
+{
+"name": "stage unavailable here",
+"fn": "stage",
+"args": [
+"/dev",
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"SCRATCH_UNAVAILABLE",
+""
+]
+},
+"expect_linux": {
+"ok": null
+}
+},
+{
+"name": "stage capacity",
+"fn": "stage",
+"args": [
+"/dev",
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 4096,
+"reserve": 4611686018427387904
+}
+],
+"expect": {
+"error": [
+"SCRATCH_CAPACITY",
+""
+]
+}
+},
+{
+"name": "stage changed inode",
+"fn": "stage",
+"args": [
+"/dev",
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$open_ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"SCRATCH_CHANGED",
+""
+]
+}
+},
+{
+"name": "stage open mode",
+"fn": "stage",
+"args": [
+"/dev",
+{
+"directory": "$tmp/open",
+"device": "$dev",
+"inode": "$open_ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"SCRATCH_CHANGED",
+""
+]
+}
+},
+{
+"name": "stage through link",
+"fn": "stage",
+"args": [
+"/dev",
+{
+"directory": "$tmp/link",
+"device": "$dev",
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"SCRATCH_UNAVAILABLE",
+""
+]
+}
+},
+{
+"name": "stage missing",
+"fn": "stage",
+"args": [
+"/dev",
+{
+"directory": "$tmp/none",
+"device": "$dev",
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"SCRATCH_UNAVAILABLE",
+""
+]
+}
+},
+{
+"name": "stage not dir",
+"fn": "stage",
+"args": [
+"/dev",
+{
+"directory": "/dev/null",
+"device": "$dev",
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "stage plan refused",
+"fn": "stage",
+"args": [
+"/dev",
+{
+"directory": "x",
+"device": "$dev",
+"inode": "$ino",
+"limit": 4096,
+"reserve": 1
+}
+],
+"expect": {
+"error": [
+"INVALID_SCRATCH",
+""
+]
+}
+},
+{
+"name": "snapshot write finish",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 10,
+"reserve": 1
+},
+"600",
+[
+[
+"write",
+"616263"
+],
+[
+"tell",
+null
+],
+[
+"write",
+""
+],
+[
+"write",
+"6465"
+],
+[
+"finish",
+null
+],
+[
+"tell",
+null
+]
+]
+],
+"expect": [
+{
+"ok": null
+},
+{
+"ok": 3
+},
+{
+"ok": 3
+},
+{
+"ok": 0
+},
+{
+"ok": 2
+},
+{
+"ok": null
+},
+{
+"ok": 5
+}
+]
+},
+{
+"name": "snapshot drain",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 10,
+"reserve": 1
+},
+"600",
+[
+[
+"write",
+"616263"
+],
+[
+"drain",
+null
+]
+]
+],
+"expect": [
+{
+"ok": null
+},
+{
+"ok": 3
+},
+{
+"ok": null
+},
+"616263"
+]
+},
+{
+"name": "snapshot drain twice",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 10,
+"reserve": 1
+},
+"600",
+[
+[
+"write",
+"616263"
+],
+[
+"drain",
+null
+],
+[
+"write",
+"78"
+],
+[
+"drain",
+null
+]
+]
+],
+"expect": [
+{
+"ok": null
+},
+{
+"ok": 3
+},
+{
+"ok": null
+},
+"616263",
+{
+"ok": 1
+},
+{
+"ok": null
+},
+"61626378"
+]
+},
+{
+"name": "snapshot limit",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 10,
+"reserve": 1
+},
+"600",
+[
+[
+"write",
+"00000000000000000000"
+],
+[
+"write",
+"00"
+],
+[
+"tell",
+null
+]
+]
+],
+"expect": [
+{
+"ok": null
+},
+{
+"ok": 10
+},
+{
+"error": [
+"SCRATCH_LIMIT",
+""
+]
+},
+{
+"ok": 10
+}
+]
+},
+{
+"name": "snapshot over limit",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 10,
+"reserve": 1
+},
+"600",
+[
+[
+"write",
+"0000000000000000000000"
+],
+[
+"tell",
+null
+]
+]
+],
+"expect": [
+{
+"ok": null
+},
+{
+"error": [
+"SCRATCH_LIMIT",
+""
+]
+},
+{
+"ok": 0
+}
+]
+},
+{
+"name": "snapshot empty finish",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 10,
+"reserve": 1
+},
+"600",
+[
+[
+"finish",
+null
+]
+]
+],
+"expect": [
+{
+"ok": null
+},
+{
+"error": [
+"SCRATCH_EMPTY",
+""
+]
+}
+]
+},
+{
+"name": "snapshot dir changed",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 10,
+"reserve": 1
+},
+"600",
+[
+[
+"write",
+"61"
+],
+[
+"chmod",
+"755"
+],
+[
+"finish",
+null
+]
+]
+],
+"expect": [
+{
+"ok": null
+},
+{
+"ok": 1
+},
+{
+"error": [
+"SCRATCH_CHANGED",
+""
+]
+}
+]
+},
+{
+"name": "snapshot dir moved",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 10,
+"reserve": 1
+},
+"600",
+[
+[
+"write",
+"61"
+],
+[
+"rename",
+null
+],
+[
+"finish",
+null
+]
+]
+],
+"expect": [
+{
+"ok": null
+},
+{
+"ok": 1
+},
+{
+"error": [
+"SCRATCH_CHANGED",
+""
+]
+}
+]
+},
+{
+"name": "snapshot capacity",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 10,
+"reserve": 4611686018427387904
+},
+"600",
+[
+[
+"write",
+"61"
+],
+[
+"finish",
+null
+]
+]
+],
+"expect": [
+{
+"ok": null
+},
+{
+"ok": 1
+},
+{
+"error": [
+"SCRATCH_CAPACITY",
+""
+]
+}
+]
+},
+{
+"name": "snapshot reserve",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 10,
+"reserve": 1
+},
+"600",
+[
+[
+"reserve",
+null
+]
+]
+],
+"expect": [
+{
+"ok": null
+},
+{
+"raise": "AttributeError"
+}
+],
+"expect_linux": [
+{
+"ok": null
+},
+{
+"ok": null
+}
+]
+},
+{
+"name": "snapshot group readable",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 10,
+"reserve": 1
+},
+"640",
+[]
+],
+"expect": [
+{
+"error": [
+"SCRATCH_CHANGED",
+""
+]
+}
+]
+},
+{
+"name": "snapshot linked",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": "$dev",
+"inode": "$ino",
+"limit": 10,
+"reserve": 1,
+"linked": true
+},
+"600",
+[]
+],
+"expect": [
+{
+"error": [
+"SCRATCH_CHANGED",
+""
+]
+}
+]
+},
+{
+"name": "snapshot wrong device",
+"fn": "snapshot",
+"args": [
+{
+"directory": "$tmp/scratch",
+"device": 1,
+"inode": "$ino",
+"limit": 10,
+"reserve": 1
+},
+"600",
+[]
+],
+"expect": [
+{
+"error": [
+"SCRATCH_CHANGED",
+""
+]
+}
+]
+}
+]
+}

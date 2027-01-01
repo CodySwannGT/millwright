@@ -1,0 +1,7 @@
+{"op": "list", "schema": 1, "args": {"kind": "project", "workloads": true}}
+{"op": "list", "schema": 1, "args": {"kind": "project"}}
+{"op": "mission.portfolio", "schema": 1, "args": {}}
+{"op": "mission.portfolio", "schema": 1, "args": {"owner": "agent"}, "request": "pf-1"}
+{"op": "mission.portfolio", "schema": 1, "args": {"owner": "agent"}, "request": "pf-1"}
+{"op": "mission.portfolio", "schema": 1, "args": {"owner": "human"}, "request": "pf-1"}
+{"op": "mission.portfolio", "schema": 1, "args": {"owner": "robot"}}

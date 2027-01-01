@@ -1,0 +1,43 @@
+{"op": "claim", "schema": 1, "args": {"worker": "nope"}}
+{"op": "claim", "schema": 1, "args": {"ticket": "T-none"}}
+{"op": "claim", "schema": 1, "args": {"ticket": "T-A", "expected": 9}}
+{"op": "claim", "schema": 1, "args": {"ticket": "T-A", "expected": "1"}}
+{"op": "run", "schema": 1, "args": {"ticket": "T-A", "expected": 9}}
+{"op": "run", "schema": 1, "args": {"worker": "nope", "ticket": "T-A"}}
+{"op": "foreman", "schema": 1, "args": {"assign": "T-A", "advice": "adv-none", "expected": 1}}
+{"op": "foreman", "schema": 1, "args": {"assign": "T-A", "expected": 4}}
+{"op": "foreman", "schema": 1, "args": {"assign": "T-A"}}
+{"op": "suspend", "schema": 1, "args": {"attempt": "att-none", "fence": "f"}}
+{"op": "suspend", "schema": 1, "args": {}}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": 7, "commit": "abc123", "number": 3, "check": "unit", "result": "maybe"}}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": 0, "commit": "abc123", "number": 3, "check": "unit", "result": "success"}}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": "  ", "commit": "abc123", "number": 3, "check": "unit", "result": "success"}}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": 7, "commit": "abc123", "number": true, "check": "unit", "result": "success"}}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": 7, "commit": "", "number": 3, "check": "unit", "result": "success"}}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": 8, "commit": "abc123", "number": 3, "check": "unit", "result": "success"}}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": 7, "commit": "abc123", "number": 3, "check": "unit"}}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": 7, "commit": "abc123", "number": 3, "check": "unit", "result": "success"}, "request": "cb-1"}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": 7, "commit": "abc123", "number": 3, "check": "unit", "result": "success"}, "request": "cb-1"}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": 7, "commit": "abc123", "number": 3, "check": "unit", "result": "success", "extra": 1}}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": 7, "commit": "abc123", "number": 3, "check": "unit", "result": "failure"}}
+{"op": "status", "schema": 1, "args": {"ticket": "T-W"}}
+{"op": "recover", "schema": 1, "args": {}}
+{"op": "pause", "schema": 1, "args": {"reason": "lunch"}}
+{"op": "pause", "schema": 1, "args": {"reason": "review", "expected": 9}}
+{"op": "pause", "schema": 1, "args": {"reason": "review"}, "request": "pause-1"}
+{"op": "pause", "schema": 1, "args": {"reason": "review"}, "request": "pause-1"}
+{"op": "pause", "schema": 1, "args": {"reason": "lunch"}}
+{"op": "resume", "schema": 1, "args": {"expected": "<<27:result.rev>>"}}
+{"op": "pause", "schema": 1, "args": {}}
+{"op": "resume", "schema": 1, "args": {}}
+{"op": "configure", "schema": 1, "args": {"slots": 0}}
+{"op": "configure", "schema": 1, "args": {"slots": 129}}
+{"op": "configure", "schema": 1, "args": {"slots": 4, "incident_reserve": 4}}
+{"op": "configure", "schema": 1, "args": {"paused": true}}
+{"op": "configure", "schema": 1, "args": {"slots": 4, "expected": 1}}
+{"op": "configure", "schema": 1, "args": {"slots": 4, "incident_reserve": 1}, "request": "cfg-1"}
+{"op": "configure", "schema": 1, "args": {"slots": 4, "incident_reserve": 1}, "request": "cfg-1"}
+{"op": "configure", "schema": 1, "args": {"slots": "4"}}
+{"op": "configure", "schema": 1, "args": {"routing": "fast"}}
+{"op": "configure", "schema": 1, "args": {"autonomous": false, "routing": {}}}
+{"op": "status", "schema": 1, "args": {"ticket": "T-A"}}

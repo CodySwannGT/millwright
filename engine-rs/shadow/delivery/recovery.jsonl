@@ -1,0 +1,11 @@
+{"op": "release.rollback", "schema": 1, "args": {"release": "06f1295edd5adf7d44de608473d7e85364cb94ca34963a4815f8ca0fe22870a4"}}
+{"op": "release.rollback", "schema": 1, "args": {"release": "06f1295edd5adf7d44de608473d7e85364cb94ca34963a4815f8ca0fe22870a4"}}
+{"op": "release.rollback", "schema": 1, "args": {"release": "763c0df13b51f98df263f63857ec62587d659a09103b246fdac7d5958507b28d", "reason": "latency regression"}}
+{"op": "release.rollback", "schema": 1, "args": {"release": "4e135c63857ae0bfb9843a0eb9e0cee73105b3600b7c509d9278acb79e9ef97a"}}
+{"op": "release.rollback", "schema": 1, "args": {"release": "93f6460e289dcd42fdf7ba05a82e0bc921965f65995553ae6f432cbd06eae458"}}
+{"op": "release.rollback", "schema": 1, "args": {"release": "d77510d86324e85a07f68f6f7fbe41a6b857e240ecc67b90b7ae96e4025ae553"}}
+{"op": "release.cancel_unsent", "schema": 1, "args": {"release": "249dadaaf846d8a8944c730085b4dc74e31fe2131117ea49f418cdeefc333544", "expected": 2}}
+{"op": "release.cancel_unsent", "schema": 1, "args": {"release": "249dadaaf846d8a8944c730085b4dc74e31fe2131117ea49f418cdeefc333544", "expected": 1}}
+{"op": "release.cancel_unsent", "schema": 1, "args": {"release": "249dadaaf846d8a8944c730085b4dc74e31fe2131117ea49f418cdeefc333544"}}
+{"op": "release.cancel_unsent", "schema": 1, "args": {"release": "249dadaaf846d8a8944c730085b4dc74e31fe2131117ea49f418cdeefc333544", "expected": true}}
+{"op": "release.cancel_unsent", "schema": 1, "args": {"release": "nope", "expected": 1}}

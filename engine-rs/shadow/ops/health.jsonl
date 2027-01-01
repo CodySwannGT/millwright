@@ -1,0 +1,28 @@
+{"op": "health.configure", "schema": 1, "args": {"disk_floor": 0, "max_idle": 30, "expected": 1}, "request": "cfg-1"}
+{"op": "health.configure", "schema": 1, "args": {"disk_floor": 0, "max_idle": 30, "expected": 1}, "request": "cfg-1"}
+{"op": "health.configure", "schema": 1, "args": {"disk_floor": 0, "max_idle": 31, "expected": 1}, "request": "cfg-1"}
+{"op": "health.configure", "schema": 1, "args": {"max_idle": 45, "expected": 1}, "request": "cfg-2"}
+{"op": "health.configure", "schema": 1, "args": {"bogus": 1}, "request": "cfg-3"}
+{"op": "health.configure", "schema": 1, "args": {"max_idle": 0}, "request": "cfg-4"}
+{"op": "health.configure", "schema": 1, "args": {"log_bytes": 100}, "request": "cfg-5"}
+{"op": "health.configure", "schema": 1, "args": {"controller": 1}, "request": "cfg-6"}
+{"op": "health.configure", "schema": 1, "args": {"max_idle": 45, "expected": "2"}, "request": "cfg-7"}
+{"op": "health.configure", "schema": 1, "args": {"log_bytes": 300, "disk_floor": 0}, "request": "cfg-8"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1"}, "request": "s-1"}
+{"op": "schedule.record", "schema": 1, "args": {"id": 5, "stage": "expected", "due": 1767000000}, "request": "s-2"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": ["expected"], "due": 1767000000}, "request": "s-3"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": "bogus", "due": 1767000000}, "request": "s-4"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": "started", "due": 1767000000}, "request": "s-5"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": "expected", "due": "soon"}, "request": "s-6"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": "expected", "due": 1767000000, "time": 1767000500}, "request": "s-7"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": "expected", "due": 1767000100}, "request": "s-8"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": "expected", "due": 1767000100}, "request": "s-8"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": "started"}, "request": "s-9"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": "progress", "time": 1767000000}, "request": "s-10"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": "progress"}, "request": "s-11"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": "empty", "blocked": "../x"}, "request": "s-12"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": "empty", "blocked": "held_by_operator"}, "request": "s-13"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "job-1", "stage": "success"}, "request": "s-14"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "scheduler-2", "stage": "expected", "due": 1767000050}, "request": "s-15"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "scheduler-2", "stage": "started"}, "request": "s-16"}
+{"op": "schedule.record", "schema": 1, "args": {"id": "scheduler-2", "stage": "failed"}, "request": "s-17"}

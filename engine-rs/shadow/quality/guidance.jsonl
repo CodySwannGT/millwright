@@ -1,0 +1,27 @@
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1"}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1", "offset": 1}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1", "offset": 3}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1", "offset": 50}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a2"}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1", "offset": -1}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1", "offset": "1"}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1", "offset": true}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1", "offset": 1.0}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1", "offset": null}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo"}}
+{"op": "guidance.selection", "schema": 1, "args": {"attempt": "a1"}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "nope"}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": ["a1"]}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gmoved", "attempt": "a1"}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a-tampered"}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a-none"}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a-v2"}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gbig", "attempt": "a-big"}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gbig", "attempt": "a-big", "offset": 100}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gbig", "attempt": "a-big", "offset": 129}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gbig", "attempt": "a-big", "offset": 130}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gbig", "attempt": "a-big", "offset": 1000}}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1"}, "request": "req-g"}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1"}, "request": "req-g"}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1", "offset": 1}, "request": "req-g"}
+{"op": "guidance.selection", "schema": 1, "args": {"project": "gdemo", "attempt": "a1", "extra": 1}}

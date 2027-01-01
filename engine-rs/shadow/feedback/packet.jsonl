@@ -1,0 +1,9 @@
+{"op": "handoff.packet", "schema": 1, "args": {"ticket": "t-full"}}
+{"op": "handoff.packet", "schema": 1, "args": {"ticket": "t-plain"}}
+{"op": "handoff.packet", "schema": 1, "args": {"ticket": "t-badprd"}}
+{"op": "handoff.packet", "schema": 1, "args": {"ticket": "t-notitle"}}
+{"op": "handoff.packet", "schema": 1, "args": {"ticket": "t-norules"}}
+{"op": "handoff.packet", "schema": 1, "args": {"ticket": "t-full"}}
+{"op": "handoff.packet", "schema": 1, "args": {"ticket": "t-full"}, "request": "hp-1"}
+{"op": "handoff.packet", "schema": 1, "args": {"ticket": "t-full"}, "request": "hp-1"}
+{"op": "handoff.packet", "schema": 1, "args": {"ticket": "t-plain"}, "request": "hp-1"}

@@ -1,0 +1,15 @@
+[
+{"fn":"validate","args":[{"kind":"bws","organization":"0123abcd-0000-1111-2222-333344445555","project":"0123abcd-0000-1111-2222-333344445555"},"0123abcd-0000-1111-2222-333344445555"],"expect":{"ok":null}},
+{"fn":"validate","args":[{"kind":"bws","organization":"0123abcd-0000-1111-2222-333344445555","project":"0123abcd-0000-1111-2222-333344445555","server":"s"},"0123abcd-0000-1111-2222-333344445555"],"expect":{"ok":null}},
+{"fn":"validate","args":[{"kind":"bws","organization":"0123abcd-0000-1111-2222-333344445555","project":"0123abcd-0000-1111-2222-333344445555","extra":1},"0123abcd-0000-1111-2222-333344445555"],"expect":{"error":"invalid_provider","message":"invalid_provider"}},
+{"fn":"validate","args":[{},"0123abcd-0000-1111-2222-333344445555"],"expect":{"error":"invalid_provider","message":"invalid_provider"}},
+{"fn":"validate","args":[{"kind":"bws","organization":"0123abcd-0000-1111-2222-333344445555","project":"0123abcd-0000-1111-2222-333344445555"},"x"],"expect":{"error":"invalid_bitwarden_id","message":"invalid_bitwarden_id"}},
+{"fn":"validate","args":[{"kind":"bws","organization":"0123abcd-0000-1111-2222-333344445555","project":"0123abcd-0000-1111-2222-333344445555"},5],"expect":{"error":"invalid_bitwarden_id","message":"invalid_bitwarden_id"}},
+{"fn":"validate","args":[{"kind":"bws","organization":"0123ABCD-0000-1111-2222-333344445555","project":"0123abcd-0000-1111-2222-333344445555"},"0123abcd-0000-1111-2222-333344445555"],"expect":{"error":"invalid_bitwarden_id","message":"invalid_bitwarden_id"}},
+{"fn":"validate","args":[{"kind":"bws","organization":"0123abcd-0000-1111-2222-333344445555","project":"0123abcd-0000-1111-2222-3333444455550"},"0123abcd-0000-1111-2222-333344445555"],"expect":{"error":"invalid_bitwarden_id","message":"invalid_bitwarden_id"}},
+{"fn":"validate","args":[["kind","organization","project"],"0123abcd-0000-1111-2222-333344445555"],"expect":{"raised":"TypeError"}},
+{"fn":"validate","args":["kind","0123abcd-0000-1111-2222-333344445555"],"expect":{"error":"invalid_provider","message":"invalid_provider"}},
+{"fn":"validate","args":[5,"0123abcd-0000-1111-2222-333344445555"],"expect":{"raised":"TypeError"}},
+{"fn":"validate","args":[[["x"]],"0123abcd-0000-1111-2222-333344445555"],"expect":{"raised":"TypeError"}},
+{"fn":"validate","args":[{"kind":1,"organization":"0123abcd-0000-1111-2222-333344445555"},"0123abcd-0000-1111-2222-333344445555"],"expect":{"error":"invalid_provider","message":"invalid_provider"}}
+]

@@ -1,0 +1,15 @@
+{"op": "git.connect", "schema": 1, "args": {"id": "rp", "project": "demo", "repo": "app", "url": "/usr", "actions": ["publish"], "zero_charge": true}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c1", "route": "rt", "approve": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c1", "route": "rt", "approve": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "previous": ""}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c1", "route": "rt", "approve": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "request": "req-h"}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c1", "route": "rt", "approve": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "request": "req-h"}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c1", "route": "rt", "approve": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}, "request": "req-h"}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c1", "route": "rt", "approve": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c1", "route": "other", "approve": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c1", "approve": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c1", "route": "rt", "approve": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "previous": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c1", "route": "rt"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c3", "route": "rt", "approve": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+{"op": "git.connect", "schema": 1, "args": {"id": "rp", "project": "demo", "repo": "app", "url": "/usr", "actions": ["publish"], "zero_charge": true, "expected": 1}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 2, "candidate": "c1", "route": "rt", "approve": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c1", "route": "rt", "approve": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}

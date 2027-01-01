@@ -1,0 +1,13 @@
+{"op": "preflight", "schema": 1, "args": {}}
+{"op": "preflight", "schema": 1, "args": {}, "request": "pf-1"}
+{"op": "preflight", "schema": 1, "args": {}, "request": "pf-1"}
+{"op": "preflight", "schema": 1, "args": {"ram": 1}, "request": "pf-1"}
+{"op": "preflight", "schema": 1, "args": {"profiles": ["p-idle", "p-unknown", "p-claude"]}}
+{"op": "preflight", "schema": 1, "args": {"profiles": "p-"}}
+{"op": "preflight", "schema": 1, "args": {"profiles": {"p-idle": 1}}}
+{"op": "preflight", "schema": 1, "args": {"hostname": "another-host"}}
+{"op": "preflight", "schema": 1, "args": {"ram": 1, "disk": 1}}
+{"op": "preflight", "schema": 1, "args": {"ram": 4611686018427387904, "disk": 4611686018427387904}}
+{"op": "preflight", "schema": 1, "args": {"ram": "8G"}}
+{"op": "preflight", "schema": 1, "args": {"disk": [1]}}
+{"op": "preflight", "schema": 1, "args": {"ram": 1.5, "disk": true}}

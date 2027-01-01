@@ -1,0 +1,11 @@
+{"op": "mission.status", "schema": 1, "args": {"project": "demo"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "demo"}, "request": "st-1"}
+{"op": "mission.status", "schema": 1, "args": {"project": "demo"}, "request": "st-1"}
+{"op": "mission.status", "schema": 1, "args": {"project": "demo", "id": "discover", "guardrails": true}}
+{"op": "mission.status", "schema": 1, "args": {"project": "demo", "id": "missing"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "tracked"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "quiet"}}
+{"op": "mission.portfolio", "schema": 1, "args": {"owner": "human"}}
+{"op": "mission.portfolio", "schema": 1, "args": {"owner": "agent"}}
+{"op": "mission.set", "schema": 1, "args": {"project": "tracked", "id": "t", "title": "Track", "needs": [{"kind": "path", "id": "intake", "environment": "prod"}, {"kind": "delivery"}, {"kind": "guardrail", "id": "secrets"}]}}
+{"op": "mission.status", "schema": 1, "args": {"project": "tracked", "guardrails": true}}

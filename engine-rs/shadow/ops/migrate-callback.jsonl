@@ -1,0 +1,26 @@
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 3, "source": "millwright", "key": "push-1"}, "request": "cb-1"}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 3, "source": "millwright", "key": "push-1"}, "request": "cb-1"}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 3, "source": "millwright", "key": "push-2"}, "request": "cb-1"}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 3, "source": "millwright", "key": "push-1"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 3.0, "source": "millwright", "key": "push-3"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": true, "source": "millwright", "key": "push-3"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 2, "source": "millwright", "key": "push-3"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 3, "source": "lisa", "key": "push-3"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 3, "source": "millwright", "key": ""}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 3, "source": "millwright", "key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 3, "source": "millwright", "key": "ééééé"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 3, "source": "millwright", "key": 5}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 3, "source": "millwright"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 3}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active", "generation": 2}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-active"}}
+{"op": "migration.callback", "schema": 1, "args": {"generation": 3}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-missing", "generation": 3, "source": "millwright", "key": "k"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": ["x"], "generation": 3, "source": "millwright", "key": "k"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-rolled", "generation": 5, "source": "lisa", "key": "k"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-planned", "generation": 3, "source": "millwright", "key": "k"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-other", "generation": 3, "source": "millwright", "key": "k"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-float", "generation": 3, "source": "millwright", "key": "k"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-none", "generation": 3, "source": "millwright", "key": "k"}}
+{"op": "migration.callback", "schema": 1, "args": {"id": "cb-fenced", "generation": 3, "source": "none", "key": "k"}}
+{"op": "list", "schema": 1, "args": {"kind": "callback"}}

@@ -1,0 +1,6196 @@
+{
+ "journals": [
+  {
+   "events": [
+    [
+     "system",
+     "instance",
+     {
+      "paused": false,
+      "rev": 1,
+      "slots": 1,
+      "uuid": "u"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "04217c345d777a1ad703c49fdd11a1119be7cbe2c0db6fd9edd12316c6f8d9f4",
+      "metric": "factory.slots",
+      "project": null,
+      "tags": {}
+     }
+    ]
+   },
+   "name": "system first",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "system",
+     "instance",
+     {
+      "paused": false,
+      "slots": 1
+     },
+     100
+    ],
+    [
+     "system",
+     "instance",
+     {
+      "pause_reason": "maintenance",
+      "paused": true,
+      "slots": 1
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 200,
+      "id": "e1876eedbdd2d3086dd44f051fb27d53e42076f81da48d9554128175767eeceb",
+      "metric": "factory.pause",
+      "project": null,
+      "tags": {
+       "reason": "maintenance"
+      }
+     }
+    ]
+   },
+   "name": "system pause",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "system",
+     "instance",
+     {
+      "paused": false,
+      "slots": 1
+     },
+     100
+    ],
+    [
+     "system",
+     "instance",
+     {
+      "paused": 1,
+      "slots": 2
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 2,
+      "at": 200,
+      "id": "1f1546496e50c1ccec7cc102ef9bd8fbc1b9a7c7fcdaac6013abf6156247bef7",
+      "metric": "factory.slots",
+      "project": null,
+      "tags": {}
+     },
+     {
+      "amount": 1,
+      "at": 200,
+      "id": "e1876eedbdd2d3086dd44f051fb27d53e42076f81da48d9554128175767eeceb",
+      "metric": "factory.pause",
+      "project": null,
+      "tags": {
+       "reason": "unknown"
+      }
+     }
+    ]
+   },
+   "name": "system pause without reason",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "system",
+     "instance",
+     {
+      "paused": false,
+      "slots": 1
+     },
+     100
+    ],
+    [
+     "system",
+     "instance",
+     {
+      "pause_reason": "incident",
+      "paused": true,
+      "slots": 1
+     },
+     200
+    ],
+    [
+     "system",
+     "instance",
+     {
+      "pause_reason": "incident",
+      "paused": true,
+      "slots": 3
+     },
+     250
+    ],
+    [
+     "system",
+     "instance",
+     {
+      "paused": false,
+      "slots": 3
+     },
+     300
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 100,
+      "at": 300,
+      "id": "09b161230eeea0f9a54d1a660975790acb6e31d56a90edfba3eb5eb775daa9c9",
+      "metric": "factory.pause_seconds",
+      "project": null,
+      "tags": {
+       "reason": "incident"
+      }
+     }
+    ]
+   },
+   "name": "system unpause",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "system",
+     "instance",
+     {
+      "paused": true,
+      "slots": 1
+     },
+     200
+    ],
+    [
+     "system",
+     "instance",
+     {
+      "paused": false,
+      "slots": 1
+     },
+     300
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 100,
+      "at": 300,
+      "id": "81625a00f053ed316267fe20b0434d230f89e810931787b1b218660677020e93",
+      "metric": "factory.pause_seconds",
+      "project": null,
+      "tags": {
+       "reason": "unknown"
+      }
+     }
+    ]
+   },
+   "name": "system unpause unknown start",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "system",
+     "instance",
+     {
+      "paused": false,
+      "slots": 1
+     },
+     100
+    ],
+    [
+     "system",
+     "instance",
+     {
+      "paused": true,
+      "slots": 1
+     },
+     400
+    ],
+    [
+     "system",
+     "instance",
+     {
+      "paused": false,
+      "slots": 1
+     },
+     300
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": null,
+      "at": 300,
+      "id": "fc9b399d3ff7dccebd68f17ae163c812547e7d22330da9a5e19fb4e312886cdb",
+      "metric": "factory.pause_seconds",
+      "project": null,
+      "tags": {
+       "reason": "unknown"
+      }
+     }
+    ]
+   },
+   "name": "system out of order clock",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "system",
+     "other",
+     {
+      "paused": true,
+      "slots": 4
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "system other id",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "system",
+     "instance",
+     {
+      "deleted": true
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "system deleted",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "system",
+     "instance",
+     {
+      "paused": null,
+      "slots": 2.5
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 2.5,
+      "at": 100,
+      "id": "04217c345d777a1ad703c49fdd11a1119be7cbe2c0db6fd9edd12316c6f8d9f4",
+      "metric": "factory.slots",
+      "project": null,
+      "tags": {}
+     }
+    ]
+   },
+   "name": "system slots float",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "system",
+     "instance",
+     {
+      "slots": true
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": null,
+      "at": 100,
+      "id": "04217c345d777a1ad703c49fdd11a1119be7cbe2c0db6fd9edd12316c6f8d9f4",
+      "metric": "factory.slots",
+      "project": null,
+      "tags": {}
+     }
+    ]
+   },
+   "name": "system slots bool",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "system",
+     "instance",
+     [
+      1,
+      2
+     ],
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "AttributeError"
+   },
+   "name": "system body list",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "telemetry",
+     "scheduler",
+     {
+      "host": {
+       "host.available_bytes": true,
+       "host.cpu_seconds": 12.25,
+       "host.free_bytes": 5,
+       "host.io_bytes": 2e+18,
+       "host.load": 0.5,
+       "host.peak_bytes": -1
+      }
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 5,
+      "at": 100,
+      "id": "3990cad60d2dec610b3b60ce54f1d9e4c2f24371d4c9dab64a79f941674466ea",
+      "metric": "host.free_bytes",
+      "project": null,
+      "tags": {}
+     },
+     {
+      "amount": null,
+      "at": 100,
+      "id": "358343172896f66e547614d0787c33ed367d67b04cc673117e49923bf7fb1274",
+      "metric": "host.available_bytes",
+      "project": null,
+      "tags": {}
+     },
+     {
+      "amount": 0.5,
+      "at": 100,
+      "id": "8e34b49c55a08df38eda94bea7097ed7c581b11b51dea3a741bda249d938c813",
+      "metric": "host.load",
+      "project": null,
+      "tags": {}
+     },
+     {
+      "amount": 12.25,
+      "at": 100,
+      "id": "3b1946c29c66c5b00b2a874d5b4e275f01c23ff6b9995ae7de805017c3b54f38",
+      "metric": "host.cpu_seconds",
+      "project": null,
+      "tags": {}
+     },
+     {
+      "amount": null,
+      "at": 100,
+      "id": "efa35da557b6d7ff20a289bb02df9d8953e13226a8bb7ed87dc56d3c79eacb4c",
+      "metric": "host.io_bytes",
+      "project": null,
+      "tags": {}
+     },
+     {
+      "amount": null,
+      "at": 100,
+      "id": "e5d8463933bd07b3b1a741d48a91e85d38aba26370f8608c0bbaa29d04c7f1f8",
+      "metric": "host.peak_bytes",
+      "project": null,
+      "tags": {}
+     }
+    ]
+   },
+   "name": "telemetry host",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "telemetry",
+     "probe",
+     {
+      "host": {
+       "host.load": 1
+      }
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "telemetry other",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "telemetry",
+     "scheduler",
+     {
+      "host": [
+       1
+      ]
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "telemetry no host",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "worker",
+     "local",
+     {
+      "enabled": true,
+      "generation": 1,
+      "slots": 2
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 2,
+      "at": 100,
+      "id": "2a222e9d7c3e9a2e520012d163256cc065f33f4ce86edde3f5dc7b6f71e3ec3e",
+      "metric": "worker.slots",
+      "project": null,
+      "tags": {
+       "generation": "1",
+       "worker": "local"
+      }
+     }
+    ]
+   },
+   "name": "worker new",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "worker",
+     "local",
+     {
+      "enabled": true,
+      "generation": 1,
+      "slots": 2
+     },
+     100
+    ],
+    [
+     "worker",
+     "local",
+     {
+      "enabled": false,
+      "generation": 1,
+      "slots": 2
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 0,
+      "at": 200,
+      "id": "ebbb796179094d0a50a246d727c00378a559b3ef4d7a34ef1d69919372fe59f3",
+      "metric": "worker.slots",
+      "project": null,
+      "tags": {
+       "generation": "1",
+       "worker": "local"
+      }
+     }
+    ]
+   },
+   "name": "worker disabled",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "worker",
+     "local",
+     {
+      "enabled": true,
+      "generation": 1,
+      "rev": 1,
+      "slots": 2
+     },
+     100
+    ],
+    [
+     "worker",
+     "local",
+     {
+      "enabled": true,
+      "generation": 1,
+      "rev": 2,
+      "slots": 2
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "worker same",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "worker",
+     "a..b",
+     {
+      "enabled": true,
+      "generation": "g/1",
+      "slots": 1
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "2a222e9d7c3e9a2e520012d163256cc065f33f4ce86edde3f5dc7b6f71e3ec3e",
+      "metric": "worker.slots",
+      "project": null,
+      "tags": {
+       "generation": "a0ac37e08938a837bd5bbc33e62b5c6b386a8dce3a5537de33be4ac07252438d",
+       "worker": "22eb43f232e222ff7d1129d26f6aa7202c898b3e6bcd30b429c47e992eae14f9"
+      }
+     }
+    ]
+   },
+   "name": "worker unsafe id",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "submitted"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "e03de1a31f64c03b551392239928fda6ff817c4393025d8830413fd8ed82b03c",
+      "metric": "ticket.created",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "ticket created",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "submitted"
+     },
+     100
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "authorized": true,
+      "created": 50,
+      "hold": true,
+      "id": "t1",
+      "project": "demo",
+      "risk": "weird",
+      "role": "implementation",
+      "state": "submitted"
+     },
+     150
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 150,
+      "id": "bf3a5c08c06a88600f9c716b7840fe095748015902cb2a07182482359154d189",
+      "metric": "ticket.authorized",
+      "project": "demo",
+      "tags": {
+       "cohort": "717208e42de6a0098e3def8f9047e8d8bb35b7f9f9412db9b53e6bdb75cb4a7c",
+       "risk": "other",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 150,
+      "id": "a2813d0437e1cd59fabc61e45850ae43edade81c0c737a006b508624497b4540",
+      "metric": "ticket.hold",
+      "project": "demo",
+      "tags": {
+       "cohort": "717208e42de6a0098e3def8f9047e8d8bb35b7f9f9412db9b53e6bdb75cb4a7c",
+       "risk": "other",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "ticket authorized and held",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "submitted"
+     },
+     100
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "hold": true,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "submitted"
+     },
+     150
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "hold": true,
+      "id": "t1",
+      "note": "x",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "submitted"
+     },
+     170
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "submitted"
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 50,
+      "at": 200,
+      "id": "81606650118843fff9611e5f5414e09adab7f07fedde2cc5e3e82bffd1495808",
+      "metric": "ticket.hold_seconds",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "ticket hold released",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "submitted"
+     },
+     100
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "authorized": true,
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "ready"
+     },
+     120
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "attempt": "a1",
+      "authorized": true,
+      "created": 50,
+      "frozen": {
+       "api_equivalent": 0.25
+      },
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "running",
+      "tries": 1
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 200,
+      "id": "3edff8089e42367404733addc65b86501e940d0a7e6c340a92a700e013f18380",
+      "metric": "ticket.started",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 150,
+      "at": 200,
+      "id": "b56bd46ae64b7293076c7b59ae3a247ba01506d0f697e5a3cfb54c0ecb5d7e15",
+      "metric": "queue.initial_seconds",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 80,
+      "at": 200,
+      "id": "8f2179681fcfa4f8fee4f00a72bb338d81fb12ea24acde6851a8281c80003b81",
+      "metric": "queue.authorized_seconds",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 0.25,
+      "at": 200,
+      "id": "c4aef787c722190df860ea23086a648acc82bce45500387587aaee474005a17b",
+      "metric": "cost.forecast_usd",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 80,
+      "at": 200,
+      "id": "14bb2e58018fbd3f0abc2a1c9a8cf92119b5938e09772472e67673618aa10467",
+      "metric": "ticket.stage_seconds",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "outcome": "running",
+       "risk": "high",
+       "role": "implementation",
+       "stage": "ready",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "ticket started",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "ticket",
+     "t1",
+     {
+      "attempt": "a1",
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "running",
+      "tries": 1
+     },
+     100
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "checkpoint": "c1",
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "ready",
+      "tries": 1
+     },
+     200
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "attempt": "a2",
+      "checkpoint": "c1",
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "running",
+      "tries": 2
+     },
+     300
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 300,
+      "id": "3e2906eb5aeff692e386c8d1720b1e5c9b16ad25d11b291fa40e289a74b24ac7",
+      "metric": "attempt.retry",
+      "project": "demo",
+      "tags": {
+       "attempt": "a2",
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 300,
+      "id": "e3ebdc899f0fd471e4128ee387f3c55bd45fa10324c61e6aa84912596a875d7a",
+      "metric": "ticket.resumed",
+      "project": "demo",
+      "tags": {
+       "attempt": "a2",
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 100,
+      "at": 300,
+      "id": "14bb2e58018fbd3f0abc2a1c9a8cf92119b5938e09772472e67673618aa10467",
+      "metric": "ticket.stage_seconds",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "outcome": "running",
+       "risk": "high",
+       "role": "implementation",
+       "stage": "ready",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "ticket retry with checkpoint",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "ticket",
+     "t1",
+     {
+      "attempt": "a1",
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "running",
+      "tries": 1
+     },
+     100
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "attempt": "a1",
+      "checkpoint": "c1",
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "ready",
+      "tries": 1
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 200,
+      "id": "8503204faf7172c1b8dfdc131b7360bdc48d1bfd2d9e980274e645533e186779",
+      "metric": "ticket.checkpoint",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 100,
+      "at": 200,
+      "id": "19138aa0f820648d64ea8fda0e34659869608dc41f8443862f5411f9f55a4152",
+      "metric": "ticket.stage_seconds",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "outcome": "ready",
+       "risk": "high",
+       "role": "implementation",
+       "stage": "running",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "ticket checkpoint handoff",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "submitted"
+     },
+     100
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "cancelled"
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 100,
+      "at": 200,
+      "id": "19138aa0f820648d64ea8fda0e34659869608dc41f8443862f5411f9f55a4152",
+      "metric": "ticket.stage_seconds",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "outcome": "cancelled",
+       "risk": "high",
+       "role": "implementation",
+       "stage": "submitted",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 200,
+      "id": "91dd3b2393d9d7a56054832687da4ffa0885504cae4beff62fe3024403bc3eb3",
+      "metric": "ticket.cancelled",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "ticket cancelled",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "submitted",
+      "tries": null
+     },
+     100
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "submitted",
+      "tries": 1
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "TypeError"
+   },
+   "name": "ticket tries text",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "ticket",
+     "t1",
+     {
+      "id": "t1",
+      "project": "demo"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "e03de1a31f64c03b551392239928fda6ff817c4393025d8830413fd8ed82b03c",
+      "metric": "ticket.created",
+      "project": "demo",
+      "tags": {
+       "cohort": "e3e34dce0600440dbf2653c4c270eed8407ae181beb3abb1a8b962eb6ab057f3",
+       "risk": "other",
+       "ticket": "t1"
+      }
+     }
+    ],
+    "raised": "KeyError"
+   },
+   "name": "ticket missing state",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "release",
+     "rel1",
+     {
+      "manifest": {
+       "candidate": "k1",
+       "run": "v1",
+       "ticket": "t1"
+      },
+      "project": "demo",
+      "receipt": "rrrrrrrr",
+      "state": "active"
+     },
+     50
+    ],
+    [
+     "verification",
+     "v1",
+     {
+      "candidate": "k1",
+      "passed": true,
+      "project": "demo",
+      "state": "passed",
+      "ticket": "t1"
+     },
+     60
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "running",
+      "tries": 1
+     },
+     100
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "completed",
+      "tries": 1,
+      "updated": 280
+     },
+     300
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 200,
+      "at": 300,
+      "id": "6b818f00064c6acdc3489dbc2ef7a2bc6c4b263bc0fb8f1af631475467902031",
+      "metric": "ticket.stage_seconds",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "outcome": "completed",
+       "risk": "high",
+       "role": "implementation",
+       "stage": "running",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 300,
+      "id": "76f10e38f3529f040751651020707ff04f420673c1ac24ef0974b20f96f14073",
+      "metric": "ticket.completed",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 250,
+      "at": 300,
+      "id": "588e43776ce9e839feee1bc972718070611b63b2299476ca77341157cf8957f3",
+      "metric": "ticket.lead_seconds",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 300,
+      "id": "f8ed2143f14a9043abf6ada9599c45ef819997c2d2c8185a13fdae8bf702e97f",
+      "metric": "ticket.first_pass",
+      "project": "demo",
+      "tags": {
+       "cohort": "120d454e2181b281f2c0210061a4628bae11084f240ec14ed7224f3598950865",
+       "risk": "high",
+       "role": "implementation",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 300,
+      "id": "371a512d4542173a36383b5ee34cd557ea66ee232ce635af5a02589644aaedd1",
+      "metric": "delivery.verified",
+      "project": "demo",
+      "tags": {
+       "release": "rel1",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "ticket completed verified",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "release",
+     "rel1",
+     {
+      "manifest": {
+       "candidate": "k1",
+       "run": "v1",
+       "ticket": "t1"
+      },
+      "project": "demo",
+      "receipt": "rrrrrrrr",
+      "state": "active"
+     },
+     50
+    ],
+    [
+     "verification",
+     "v1",
+     {
+      "candidate": "k1",
+      "passed": true,
+      "project": "demo",
+      "state": "passed",
+      "ticket": "t1"
+     },
+     60
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "running",
+      "tries": 1
+     },
+     100
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "completed",
+      "tries": 1,
+      "updated": 280
+     },
+     300
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "hold": true,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "completed",
+      "tries": 1,
+      "updated": 280
+     },
+     320
+    ],
+    [
+     "incident",
+     "i1",
+     {
+      "project": "demo",
+      "ticket": "t1"
+     },
+     400
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 400,
+      "id": "39b800872fdd8d82bcc0b11cfad3cdbad37b576edce7f228e4bb575551be5151",
+      "metric": "incident.opened",
+      "project": "demo",
+      "tags": {
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 400,
+      "id": "e6c1584df52d5beb3a3e303dfd48709979ebeb9077e95ab88d81303eb9cbcb6e",
+      "metric": "delivery.escape",
+      "project": "demo",
+      "tags": {
+       "reason": "incident",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 300,
+      "id": "371a512d4542173a36383b5ee34cd557ea66ee232ce635af5a02589644aaedd1",
+      "metric": "delivery.verified",
+      "project": "demo",
+      "tags": {
+       "release": "rel1",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "incident escapes",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "release",
+     "rel1",
+     {
+      "manifest": {
+       "candidate": "k1",
+       "run": "v1",
+       "ticket": "t1"
+      },
+      "project": "demo",
+      "receipt": "rrrrrrrr",
+      "state": "active"
+     },
+     50
+    ],
+    [
+     "verification",
+     "v1",
+     {
+      "candidate": "k1",
+      "passed": true,
+      "project": "demo",
+      "state": "passed",
+      "ticket": "t1"
+     },
+     60
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "running",
+      "tries": 1
+     },
+     100
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "completed",
+      "tries": 1,
+      "updated": 280
+     },
+     300
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "hold": true,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "completed",
+      "tries": 1,
+      "updated": 280
+     },
+     320
+    ],
+    [
+     "incident",
+     "i1",
+     {
+      "project": "else",
+      "ticket": "t1"
+     },
+     400
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 400,
+      "id": "39b800872fdd8d82bcc0b11cfad3cdbad37b576edce7f228e4bb575551be5151",
+      "metric": "incident.opened",
+      "project": "else",
+      "tags": {
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "incident other project",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "incident",
+     "i1",
+     {
+      "project": "demo",
+      "ticket": "nope"
+     },
+     400
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 400,
+      "id": "39b800872fdd8d82bcc0b11cfad3cdbad37b576edce7f228e4bb575551be5151",
+      "metric": "incident.opened",
+      "project": "demo",
+      "tags": {
+       "ticket": "nope"
+      }
+     }
+    ]
+   },
+   "name": "incident unknown ticket",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "incident",
+     "i1",
+     {
+      "project": "demo"
+     },
+     400
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 400,
+      "id": "39b800872fdd8d82bcc0b11cfad3cdbad37b576edce7f228e4bb575551be5151",
+      "metric": "incident.opened",
+      "project": "demo",
+      "tags": {}
+     }
+    ]
+   },
+   "name": "incident without ticket",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "incident",
+     "i1",
+     {
+      "project": "demo",
+      "ticket": [
+       1
+      ]
+     },
+     400
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "ProgrammingError"
+   },
+   "name": "incident list ticket",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "release",
+     "rel1",
+     {
+      "manifest": {
+       "candidate": "k1",
+       "run": "v1",
+       "ticket": "t1"
+      },
+      "project": "demo",
+      "receipt": "rrrrrrrr",
+      "state": "active"
+     },
+     50
+    ],
+    [
+     "verification",
+     "v1",
+     {
+      "candidate": "k1",
+      "passed": true,
+      "project": "demo",
+      "state": "passed",
+      "ticket": "t1"
+     },
+     60
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "running",
+      "tries": 1
+     },
+     100
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "completed",
+      "tries": 1,
+      "updated": 280
+     },
+     300
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "hold": true,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "completed",
+      "tries": 1,
+      "updated": 280
+     },
+     320
+    ],
+    [
+     "correction",
+     "t1",
+     {
+      "project": "demo",
+      "report": "fix"
+     },
+     400
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 400,
+      "id": "e6c1584df52d5beb3a3e303dfd48709979ebeb9077e95ab88d81303eb9cbcb6e",
+      "metric": "delivery.escape",
+      "project": "demo",
+      "tags": {
+       "reason": "correction",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 300,
+      "id": "371a512d4542173a36383b5ee34cd557ea66ee232ce635af5a02589644aaedd1",
+      "metric": "delivery.verified",
+      "project": "demo",
+      "tags": {
+       "release": "rel1",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "correction escapes",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "release",
+     "rel1",
+     {
+      "manifest": {
+       "candidate": "k1",
+       "run": "v1",
+       "ticket": "t1"
+      },
+      "project": "demo",
+      "receipt": "rrrrrrrr",
+      "state": "active"
+     },
+     50
+    ],
+    [
+     "verification",
+     "v1",
+     {
+      "candidate": "k1",
+      "passed": true,
+      "project": "demo",
+      "state": "passed",
+      "ticket": "t1"
+     },
+     60
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "risk": "high",
+      "role": "implementation",
+      "state": "running",
+      "tries": 1
+     },
+     100
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "completed",
+      "tries": 1,
+      "updated": 280
+     },
+     300
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "hold": true,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "completed",
+      "tries": 1,
+      "updated": 280
+     },
+     320
+    ],
+    [
+     "correction",
+     "t1",
+     {
+      "project": "demo"
+     },
+     400
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "correction editorial",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "release",
+     "rel1",
+     {
+      "manifest": {
+       "candidate": "k1",
+       "run": "v1",
+       "ticket": "t1"
+      },
+      "project": "demo",
+      "receipt": "rrrrrrrr",
+      "state": "active"
+     },
+     50
+    ],
+    [
+     "verification",
+     "v1",
+     {
+      "candidate": "other",
+      "passed": true,
+      "project": "demo",
+      "state": "passed",
+      "ticket": "t1"
+     },
+     60
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "completed",
+      "tries": 1,
+      "updated": 280
+     },
+     300
+    ],
+    [
+     "incident",
+     "i1",
+     {
+      "project": "demo",
+      "ticket": "t1"
+     },
+     400
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 400,
+      "id": "39b800872fdd8d82bcc0b11cfad3cdbad37b576edce7f228e4bb575551be5151",
+      "metric": "incident.opened",
+      "project": "demo",
+      "tags": {
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 400,
+      "id": "e6c1584df52d5beb3a3e303dfd48709979ebeb9077e95ab88d81303eb9cbcb6e",
+      "metric": "delivery.escape",
+      "project": "demo",
+      "tags": {
+       "reason": "incident",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "incident proof mismatch",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "release",
+     "rel1",
+     {
+      "manifest": {
+       "candidate": "k1",
+       "run": "v1",
+       "ticket": "t1"
+      },
+      "project": "demo",
+      "receipt": "rrrrrrrr",
+      "state": "retired"
+     },
+     50
+    ],
+    [
+     "verification",
+     "v1",
+     {
+      "candidate": "k1",
+      "passed": true,
+      "project": "demo",
+      "state": "passed",
+      "ticket": "t1"
+     },
+     60
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "completed",
+      "tries": 1,
+      "updated": 280
+     },
+     300
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "ready",
+      "tries": 1,
+      "updated": 280
+     },
+     350
+    ],
+    [
+     "incident",
+     "i1",
+     {
+      "project": "demo",
+      "ticket": "t1"
+     },
+     400
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 400,
+      "id": "39b800872fdd8d82bcc0b11cfad3cdbad37b576edce7f228e4bb575551be5151",
+      "metric": "incident.opened",
+      "project": "demo",
+      "tags": {
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 400,
+      "id": "e6c1584df52d5beb3a3e303dfd48709979ebeb9077e95ab88d81303eb9cbcb6e",
+      "metric": "delivery.escape",
+      "project": "demo",
+      "tags": {
+       "reason": "incident",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "incident retired release reopened",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "release",
+     "rel1",
+     {
+      "manifest": [
+       1
+      ],
+      "project": "demo",
+      "receipt": "rrrrrrrr",
+      "state": "active"
+     },
+     50
+    ],
+    [
+     "ticket",
+     "t1",
+     {
+      "created": 50,
+      "id": "t1",
+      "project": "demo",
+      "release": "rel1",
+      "risk": "high",
+      "role": "implementation",
+      "state": "completed",
+      "tries": 1,
+      "updated": 280
+     },
+     300
+    ],
+    [
+     "incident",
+     "i1",
+     {
+      "project": "demo",
+      "ticket": "t1"
+     },
+     400
+    ]
+   ],
+   "expect": {
+    "facts": [
+     {
+      "amount": 1,
+      "at": 400,
+      "id": "39b800872fdd8d82bcc0b11cfad3cdbad37b576edce7f228e4bb575551be5151",
+      "metric": "incident.opened",
+      "project": "demo",
+      "tags": {
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 400,
+      "id": "e6c1584df52d5beb3a3e303dfd48709979ebeb9077e95ab88d81303eb9cbcb6e",
+      "metric": "delivery.escape",
+      "project": "demo",
+      "tags": {
+       "reason": "incident",
+       "ticket": "t1"
+      }
+     }
+    ],
+    "raised": "AttributeError"
+   },
+   "name": "incident manifest list",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "attempt",
+     "a1",
+     {
+      "generation": 2,
+      "id": "a1",
+      "rev": 1,
+      "route": {
+       "comparable": "abababababababababababababababababababababababababababababababab",
+       "model": "m-1",
+       "profile": "p1",
+       "profile_revision": 3,
+       "project": "demo",
+       "provider": "openai",
+       "role": "implementation"
+      },
+      "ticket": "t1",
+      "worker": "local"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "be8d5925ca60da9dcdda92f2452e5bc3ebc28442efdfec0604791754b77a10be",
+      "metric": "attempt.started",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "generation": "2",
+       "model": "m-1",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     }
+    ]
+   },
+   "name": "attempt started",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "attempt",
+     "a1",
+     {
+      "generation": 2,
+      "id": "a1",
+      "rev": 2,
+      "route": {
+       "comparable": "abababababababababababababababababababababababababababababababab",
+       "model": "m-1",
+       "profile": "p1",
+       "profile_revision": 3,
+       "project": "demo",
+       "provider": "openai",
+       "role": "implementation"
+      },
+      "ticket": "t1",
+      "worker": "local"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "attempt revised",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "attempt",
+     "a1",
+     {
+      "generation": 2,
+      "id": "a1",
+      "rev": 1,
+      "route": {},
+      "ticket": "t1",
+      "worker": "local"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "attempt without project",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "attempt",
+     "a1",
+     {
+      "generation": 2,
+      "id": "a1",
+      "rev": 1,
+      "route": [
+       1
+      ],
+      "ticket": "t1",
+      "worker": "local"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "AttributeError"
+   },
+   "name": "attempt route list",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "attempt",
+     "a1",
+     {
+      "id": "a1"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "KeyError"
+   },
+   "name": "attempt missing rev",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "attempt",
+     "a1",
+     {
+      "generation": 2,
+      "id": "a1",
+      "rev": 1,
+      "route": {
+       "comparable": "abababababababababababababababababababababababababababababababab",
+       "model": "m-1",
+       "profile": "p1",
+       "profile_revision": 3,
+       "project": "demo",
+       "provider": "openai",
+       "role": "implementation"
+      },
+      "ticket": "t1",
+      "worker": "local"
+     },
+     100
+    ],
+    [
+     "workspace",
+     "a1",
+     {
+      "prepare_seconds": 4.5,
+      "project": "demo",
+      "rev": 1
+     },
+     110
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 4.5,
+      "at": 110,
+      "id": "b16bff2fb9acb401977976b958775d162133d08ec8a753c2b7c2e6f475c11e9e",
+      "metric": "worker.checkout_seconds",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "generation": "2",
+       "model": "m-1",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     }
+    ]
+   },
+   "name": "workspace",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "workspace",
+     "a1",
+     {
+      "prepare_seconds": 4,
+      "project": "demo",
+      "rev": 2
+     },
+     110
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "workspace revised",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "attempt",
+     "a1",
+     {
+      "generation": 2,
+      "id": "a1",
+      "rev": 1,
+      "route": {
+       "comparable": "abababababababababababababababababababababababababababababababab",
+       "model": "m-1",
+       "profile": "p1",
+       "profile_revision": 3,
+       "project": "demo",
+       "provider": "openai",
+       "role": "implementation"
+      },
+      "ticket": "t1",
+      "worker": "local"
+     },
+     100
+    ],
+    [
+     "checkpoint_restored",
+     "a1",
+     {
+      "project": "demo",
+      "seconds": 7
+     },
+     120
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 7,
+      "at": 120,
+      "id": "9d1dc05e3ee01ca522ac46099130602a5608e86d2b16c26daa99cea288d3c063",
+      "metric": "ticket.restore_seconds",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "generation": "2",
+       "model": "m-1",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     }
+    ]
+   },
+   "name": "checkpoint restored",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "attempt",
+     "a1",
+     {
+      "generation": 2,
+      "id": "a1",
+      "rev": 1,
+      "route": {
+       "comparable": "abababababababababababababababababababababababababababababababab",
+       "model": "m-1",
+       "profile": "p1",
+       "profile_revision": 3,
+       "project": "demo",
+       "provider": "openai",
+       "role": "implementation"
+      },
+      "ticket": "t1",
+      "worker": "local"
+     },
+     100
+    ],
+    [
+     "worker_span",
+     "a1",
+     {
+      "assignment_bytes": 2048,
+      "project": "demo",
+      "replay": false,
+      "seconds": 3.25
+     },
+     130
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 3.25,
+      "at": 130,
+      "id": "e0913e667ea1eb1d608544d6018d056e8047aaf94f41394ee7f149d98c0b67f1",
+      "metric": "worker.launch_seconds",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "generation": "2",
+       "kind": "local",
+       "model": "m-1",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     },
+     {
+      "amount": 2048,
+      "at": 130,
+      "id": "44744dc8ff5910e684e5566044e446f0c3cd1dbb53d6112fe4b810a4926a74a8",
+      "metric": "worker.assignment_bytes",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "generation": "2",
+       "kind": "local",
+       "model": "m-1",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     }
+    ]
+   },
+   "name": "worker span local",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "worker_span",
+     "a1",
+     {
+      "assignment_bytes": 2e+18,
+      "project": "demo",
+      "replay": 1,
+      "seconds": -3
+     },
+     130
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": null,
+      "at": 130,
+      "id": "e0913e667ea1eb1d608544d6018d056e8047aaf94f41394ee7f149d98c0b67f1",
+      "metric": "worker.launch_seconds",
+      "project": "demo",
+      "tags": {
+       "kind": "return"
+      }
+     },
+     {
+      "amount": null,
+      "at": 130,
+      "id": "44744dc8ff5910e684e5566044e446f0c3cd1dbb53d6112fe4b810a4926a74a8",
+      "metric": "worker.assignment_bytes",
+      "project": "demo",
+      "tags": {
+       "kind": "return"
+      }
+     }
+    ]
+   },
+   "name": "worker span return",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "worker_span",
+     "a1",
+     {
+      "project": "demo",
+      "replay": false,
+      "seconds": 3
+     },
+     130
+    ]
+   ],
+   "expect": {
+    "facts": [
+     {
+      "amount": 3,
+      "at": 130,
+      "id": "e0913e667ea1eb1d608544d6018d056e8047aaf94f41394ee7f149d98c0b67f1",
+      "metric": "worker.launch_seconds",
+      "project": "demo",
+      "tags": {
+       "kind": "local"
+      }
+     }
+    ],
+    "raised": "KeyError"
+   },
+   "name": "worker span missing bytes",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "attempt",
+     "a1",
+     {
+      "generation": 2,
+      "id": "a1",
+      "rev": 1,
+      "route": {
+       "comparable": "abababababababababababababababababababababababababababababababab",
+       "model": "m-1",
+       "profile": "p1",
+       "profile_revision": 3,
+       "project": "demo",
+       "provider": "openai",
+       "role": "implementation"
+      },
+      "ticket": "t1",
+      "worker": "local"
+     },
+     100
+    ],
+    [
+     "reservation",
+     "a1",
+     {
+      "at": 100,
+      "coverage": "reported",
+      "debit": {
+       "compute": 30.5,
+       "quota": 2,
+       "storage": 1024
+      },
+      "elapsed": 40,
+      "equivalent": 1.25,
+      "forecast": {
+       "pricing": {
+        "m": [
+         1,
+         2
+        ]
+       }
+      },
+      "net_cash": 0.5,
+      "observed": {
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed"
+      },
+      "project": "demo",
+      "slot_elapsed": 45,
+      "status": "settled",
+      "usage": {
+       "input": 10,
+       "output": 20,
+       "read": 0,
+       "write": null
+      }
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 45,
+      "at": 140,
+      "id": "3bb60ca1cbbb4e6d091923a7423feb5602a363dd3dc56462342ad249353d4e92",
+      "metric": "attempt.slot_seconds",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "coverage": "reported",
+       "effort": "high",
+       "generation": "2",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     },
+     {
+      "amount": 1024,
+      "at": 140,
+      "id": "ae88e44d7d698428087ac494bf0b94cedc0eb4c83b842b5bbddcd9357ec555f6",
+      "metric": "attempt.peak_bytes",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "coverage": "reported",
+       "effort": "high",
+       "generation": "2",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     },
+     {
+      "amount": 0.5,
+      "at": 140,
+      "id": "4491f118cd5c01f00c9e7582dfbfbe6210d1a5019bc2c1bdb6050fd4b1df8d40",
+      "metric": "cost.cash_usd",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "coverage": "reported",
+       "effort": "high",
+       "generation": "2",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     },
+     {
+      "amount": 1.25,
+      "at": 140,
+      "id": "c61ff9972fce666ca8a81618eae981483d5d351b49743b7d65b18ac517b0093e",
+      "metric": "cost.equivalent_usd",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "coverage": "reported",
+       "effort": "high",
+       "generation": "2",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     },
+     {
+      "amount": 2,
+      "at": 140,
+      "id": "2d9e16fca284cf1319d5057d5ce097bb8fa16569c5c8e535f23384b08df89741",
+      "metric": "usage.quota",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "coverage": "reported",
+       "effort": "high",
+       "generation": "2",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     },
+     {
+      "amount": 30.5,
+      "at": 140,
+      "id": "45698c4c72b4068028fb74b014c00aafbe92cfef164900419b0b39fa749275b7",
+      "metric": "usage.compute_seconds",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "coverage": "reported",
+       "effort": "high",
+       "generation": "2",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     },
+     {
+      "amount": 10,
+      "at": 140,
+      "id": "8268c98a7dcd7f48d57a0b8b469c3d61019ce104c581035f98f06a295fda229d",
+      "metric": "usage.input_tokens",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "coverage": "reported",
+       "effort": "high",
+       "generation": "2",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     },
+     {
+      "amount": 20,
+      "at": 140,
+      "id": "453cce23811d9bfad0356bab4678776f3b60d665a8e8989ae19595c8fd4314a3",
+      "metric": "usage.output_tokens",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "coverage": "reported",
+       "effort": "high",
+       "generation": "2",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 140,
+      "id": "c57a0c12fea0147382cfaeb66d32defd3449d065276e46e049ceff32591b6619",
+      "metric": "usage.read_tokens",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "coverage": "reported",
+       "effort": "high",
+       "generation": "2",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     },
+     {
+      "amount": null,
+      "at": 140,
+      "id": "fef2cea2adfc6bd623855557c1509ad27c891279c94fe8dc53ed2f82b72d1da0",
+      "metric": "usage.write_tokens",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "cohort": "abababababababababababababababababababababababababababababababab",
+       "coverage": "reported",
+       "effort": "high",
+       "generation": "2",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6",
+       "profile": "p1",
+       "provider": "openai",
+       "revision": "3",
+       "role": "implementation",
+       "ticket": "t1",
+       "worker": "local"
+      }
+     }
+    ]
+   },
+   "name": "reservation settled",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "reservation",
+     "a1",
+     {
+      "at": 100,
+      "coverage": "reported",
+      "debit": {
+       "compute": 30.5,
+       "quota": 2,
+       "storage": 1024
+      },
+      "elapsed": 40,
+      "equivalent": 1.25,
+      "forecast": {
+       "pricing": {
+        "m": [
+         1,
+         2
+        ]
+       }
+      },
+      "net_cash": 0.5,
+      "observed": {
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed"
+      },
+      "project": "demo",
+      "slot_elapsed": 45,
+      "status": "settled",
+      "unpriced": true,
+      "usage": {
+       "input": 10,
+       "output": 20,
+       "read": 0,
+       "write": null
+      }
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 45,
+      "at": 140,
+      "id": "3bb60ca1cbbb4e6d091923a7423feb5602a363dd3dc56462342ad249353d4e92",
+      "metric": "attempt.slot_seconds",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 1024,
+      "at": 140,
+      "id": "ae88e44d7d698428087ac494bf0b94cedc0eb4c83b842b5bbddcd9357ec555f6",
+      "metric": "attempt.peak_bytes",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 0.5,
+      "at": 140,
+      "id": "4491f118cd5c01f00c9e7582dfbfbe6210d1a5019bc2c1bdb6050fd4b1df8d40",
+      "metric": "cost.cash_usd",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": null,
+      "at": 140,
+      "id": "c61ff9972fce666ca8a81618eae981483d5d351b49743b7d65b18ac517b0093e",
+      "metric": "cost.equivalent_usd",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 2,
+      "at": 140,
+      "id": "2d9e16fca284cf1319d5057d5ce097bb8fa16569c5c8e535f23384b08df89741",
+      "metric": "usage.quota",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 30.5,
+      "at": 140,
+      "id": "45698c4c72b4068028fb74b014c00aafbe92cfef164900419b0b39fa749275b7",
+      "metric": "usage.compute_seconds",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 10,
+      "at": 140,
+      "id": "8268c98a7dcd7f48d57a0b8b469c3d61019ce104c581035f98f06a295fda229d",
+      "metric": "usage.input_tokens",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 20,
+      "at": 140,
+      "id": "453cce23811d9bfad0356bab4678776f3b60d665a8e8989ae19595c8fd4314a3",
+      "metric": "usage.output_tokens",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 140,
+      "id": "c57a0c12fea0147382cfaeb66d32defd3449d065276e46e049ceff32591b6619",
+      "metric": "usage.read_tokens",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": null,
+      "at": 140,
+      "id": "fef2cea2adfc6bd623855557c1509ad27c891279c94fe8dc53ed2f82b72d1da0",
+      "metric": "usage.write_tokens",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     }
+    ]
+   },
+   "name": "reservation unpriced",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "reservation",
+     "a1",
+     {
+      "at": 100,
+      "coverage": "reported",
+      "debit": {
+       "compute": 30.5,
+       "quota": 2,
+       "storage": 1024
+      },
+      "elapsed": 40,
+      "equivalent": 1.25,
+      "forecast": {
+       "pricing": {
+        "m": [
+         1,
+         2
+        ]
+       }
+      },
+      "net_cash": 0.5,
+      "observed": {
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed"
+      },
+      "project": "demo",
+      "slot_elapsed": 45,
+      "status": "settled",
+      "usage": {
+       "input": 10,
+       "output": 20,
+       "read": 0,
+       "write": null
+      }
+     },
+     120
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 45,
+      "at": 120,
+      "id": "3bb60ca1cbbb4e6d091923a7423feb5602a363dd3dc56462342ad249353d4e92",
+      "metric": "attempt.slot_seconds",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 1024,
+      "at": 120,
+      "id": "ae88e44d7d698428087ac494bf0b94cedc0eb4c83b842b5bbddcd9357ec555f6",
+      "metric": "attempt.peak_bytes",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 0.5,
+      "at": 120,
+      "id": "4491f118cd5c01f00c9e7582dfbfbe6210d1a5019bc2c1bdb6050fd4b1df8d40",
+      "metric": "cost.cash_usd",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 1.25,
+      "at": 120,
+      "id": "c61ff9972fce666ca8a81618eae981483d5d351b49743b7d65b18ac517b0093e",
+      "metric": "cost.equivalent_usd",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 2,
+      "at": 120,
+      "id": "2d9e16fca284cf1319d5057d5ce097bb8fa16569c5c8e535f23384b08df89741",
+      "metric": "usage.quota",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 30.5,
+      "at": 120,
+      "id": "45698c4c72b4068028fb74b014c00aafbe92cfef164900419b0b39fa749275b7",
+      "metric": "usage.compute_seconds",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 10,
+      "at": 120,
+      "id": "8268c98a7dcd7f48d57a0b8b469c3d61019ce104c581035f98f06a295fda229d",
+      "metric": "usage.input_tokens",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 20,
+      "at": 120,
+      "id": "453cce23811d9bfad0356bab4678776f3b60d665a8e8989ae19595c8fd4314a3",
+      "metric": "usage.output_tokens",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 120,
+      "id": "c57a0c12fea0147382cfaeb66d32defd3449d065276e46e049ceff32591b6619",
+      "metric": "usage.read_tokens",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": null,
+      "at": 120,
+      "id": "fef2cea2adfc6bd623855557c1509ad27c891279c94fe8dc53ed2f82b72d1da0",
+      "metric": "usage.write_tokens",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     }
+    ]
+   },
+   "name": "reservation late",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "reservation",
+     "a1",
+     {
+      "at": 100,
+      "coverage": "reported",
+      "debit": {
+       "compute": 30.5,
+       "quota": 2,
+       "storage": 1024
+      },
+      "elapsed": 2.5,
+      "equivalent": 1.25,
+      "forecast": {
+       "pricing": {
+        "m": [
+         1,
+         2
+        ]
+       }
+      },
+      "net_cash": 0.5,
+      "observed": {
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed"
+      },
+      "project": "demo",
+      "slot_elapsed": 45,
+      "status": "settled",
+      "usage": {
+       "input": 10,
+       "output": 20,
+       "read": 0,
+       "write": null
+      }
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 45,
+      "at": 102.5,
+      "id": "3bb60ca1cbbb4e6d091923a7423feb5602a363dd3dc56462342ad249353d4e92",
+      "metric": "attempt.slot_seconds",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 1024,
+      "at": 102.5,
+      "id": "ae88e44d7d698428087ac494bf0b94cedc0eb4c83b842b5bbddcd9357ec555f6",
+      "metric": "attempt.peak_bytes",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 0.5,
+      "at": 102.5,
+      "id": "4491f118cd5c01f00c9e7582dfbfbe6210d1a5019bc2c1bdb6050fd4b1df8d40",
+      "metric": "cost.cash_usd",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 1.25,
+      "at": 102.5,
+      "id": "c61ff9972fce666ca8a81618eae981483d5d351b49743b7d65b18ac517b0093e",
+      "metric": "cost.equivalent_usd",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 2,
+      "at": 102.5,
+      "id": "2d9e16fca284cf1319d5057d5ce097bb8fa16569c5c8e535f23384b08df89741",
+      "metric": "usage.quota",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 30.5,
+      "at": 102.5,
+      "id": "45698c4c72b4068028fb74b014c00aafbe92cfef164900419b0b39fa749275b7",
+      "metric": "usage.compute_seconds",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 10,
+      "at": 102.5,
+      "id": "8268c98a7dcd7f48d57a0b8b469c3d61019ce104c581035f98f06a295fda229d",
+      "metric": "usage.input_tokens",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 20,
+      "at": 102.5,
+      "id": "453cce23811d9bfad0356bab4678776f3b60d665a8e8989ae19595c8fd4314a3",
+      "metric": "usage.output_tokens",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 102.5,
+      "id": "c57a0c12fea0147382cfaeb66d32defd3449d065276e46e049ceff32591b6619",
+      "metric": "usage.read_tokens",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     },
+     {
+      "amount": null,
+      "at": 102.5,
+      "id": "fef2cea2adfc6bd623855557c1509ad27c891279c94fe8dc53ed2f82b72d1da0",
+      "metric": "usage.write_tokens",
+      "project": "demo",
+      "tags": {
+       "coverage": "reported",
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed",
+       "price": "e2966b15a1501887c876312e531adcc9b3e4067d145e73c37a39c37126e4c7b6"
+      }
+     }
+    ]
+   },
+   "name": "reservation float elapsed",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "reservation",
+     "a1",
+     {
+      "project": "demo",
+      "status": "settled"
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": null,
+      "at": 200,
+      "id": "3bb60ca1cbbb4e6d091923a7423feb5602a363dd3dc56462342ad249353d4e92",
+      "metric": "attempt.slot_seconds",
+      "project": "demo",
+      "tags": {
+       "price": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      }
+     },
+     {
+      "amount": null,
+      "at": 200,
+      "id": "ae88e44d7d698428087ac494bf0b94cedc0eb4c83b842b5bbddcd9357ec555f6",
+      "metric": "attempt.peak_bytes",
+      "project": "demo",
+      "tags": {
+       "price": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      }
+     },
+     {
+      "amount": null,
+      "at": 200,
+      "id": "4491f118cd5c01f00c9e7582dfbfbe6210d1a5019bc2c1bdb6050fd4b1df8d40",
+      "metric": "cost.cash_usd",
+      "project": "demo",
+      "tags": {
+       "price": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      }
+     },
+     {
+      "amount": null,
+      "at": 200,
+      "id": "c61ff9972fce666ca8a81618eae981483d5d351b49743b7d65b18ac517b0093e",
+      "metric": "cost.equivalent_usd",
+      "project": "demo",
+      "tags": {
+       "price": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      }
+     },
+     {
+      "amount": null,
+      "at": 200,
+      "id": "2d9e16fca284cf1319d5057d5ce097bb8fa16569c5c8e535f23384b08df89741",
+      "metric": "usage.quota",
+      "project": "demo",
+      "tags": {
+       "price": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      }
+     },
+     {
+      "amount": null,
+      "at": 200,
+      "id": "45698c4c72b4068028fb74b014c00aafbe92cfef164900419b0b39fa749275b7",
+      "metric": "usage.compute_seconds",
+      "project": "demo",
+      "tags": {
+       "price": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      }
+     },
+     {
+      "amount": null,
+      "at": 200,
+      "id": "8268c98a7dcd7f48d57a0b8b469c3d61019ce104c581035f98f06a295fda229d",
+      "metric": "usage.input_tokens",
+      "project": "demo",
+      "tags": {
+       "price": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      }
+     },
+     {
+      "amount": null,
+      "at": 200,
+      "id": "453cce23811d9bfad0356bab4678776f3b60d665a8e8989ae19595c8fd4314a3",
+      "metric": "usage.output_tokens",
+      "project": "demo",
+      "tags": {
+       "price": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      }
+     },
+     {
+      "amount": null,
+      "at": 200,
+      "id": "c57a0c12fea0147382cfaeb66d32defd3449d065276e46e049ceff32591b6619",
+      "metric": "usage.read_tokens",
+      "project": "demo",
+      "tags": {
+       "price": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      }
+     },
+     {
+      "amount": null,
+      "at": 200,
+      "id": "fef2cea2adfc6bd623855557c1509ad27c891279c94fe8dc53ed2f82b72d1da0",
+      "metric": "usage.write_tokens",
+      "project": "demo",
+      "tags": {
+       "price": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      }
+     }
+    ]
+   },
+   "name": "reservation minimal",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "reservation",
+     "a1",
+     {
+      "project": "demo",
+      "status": "held"
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "reservation open",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "reservation",
+     "a1",
+     {
+      "at": "x",
+      "coverage": "reported",
+      "debit": {
+       "compute": 30.5,
+       "quota": 2,
+       "storage": 1024
+      },
+      "elapsed": 40,
+      "equivalent": 1.25,
+      "forecast": {
+       "pricing": {
+        "m": [
+         1,
+         2
+        ]
+       }
+      },
+      "net_cash": 0.5,
+      "observed": {
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed"
+      },
+      "project": "demo",
+      "slot_elapsed": 45,
+      "status": "settled",
+      "usage": {
+       "input": 10,
+       "output": 20,
+       "read": 0,
+       "write": null
+      }
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "TypeError"
+   },
+   "name": "reservation bad clock",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "reservation",
+     "a1",
+     {
+      "at": 100,
+      "coverage": "reported",
+      "debit": {
+       "compute": 30.5,
+       "quota": 2,
+       "storage": 1024
+      },
+      "elapsed": 40,
+      "equivalent": 1.25,
+      "forecast": {
+       "pricing": {
+        "m": [
+         1,
+         2
+        ]
+       }
+      },
+      "net_cash": 0.5,
+      "observed": {
+       "effort": "high",
+       "model": "m-2",
+       "outcome": "completed"
+      },
+      "project": "demo",
+      "slot_elapsed": 45,
+      "status": "settled",
+      "usage": [
+       1
+      ]
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "AttributeError"
+   },
+   "name": "reservation usage list",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "candidate",
+     "k1",
+     {
+      "attempt": "a1",
+      "source_tree": "ffffffffffffffffffffffffffffffffffffffff"
+     },
+     50
+    ],
+    [
+     "verification",
+     "v1",
+     {
+      "candidate": "k1",
+      "manifest": {
+       "policy": "pol"
+      },
+      "passed": true,
+      "project": "demo",
+      "seconds": 12,
+      "state": "passed",
+      "tests": [
+       {
+        "controls": [
+         {
+          "hits": 2,
+          "outcome": "detected"
+         },
+         {
+          "hits": 0,
+          "outcome": "detected"
+         },
+         {
+          "outcome": "missed"
+         }
+        ],
+        "elapsed": 2,
+        "rule": "r1",
+        "state": "passed"
+       },
+       {
+        "cached": true,
+        "rule": "r2",
+        "state": "failed"
+       },
+       {
+        "elapsed": 1.5,
+        "rule": "r3",
+        "state": "passed"
+       }
+      ],
+      "ticket": "t1"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 12,
+      "at": 100,
+      "id": "83aa857983487f6b3b71cd959a4527501b8bbe7872f31247a3571c7ff6960162",
+      "metric": "verification.seconds",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "candidate": "k1",
+       "outcome": "passed",
+       "policy": "pol",
+       "run": "v1",
+       "ticket": "t1",
+       "tree": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "a5160ab51f9a1e594db82c1029b1eadd73bc6e8336c0f722745722694b19b2bf",
+      "metric": "verification.passed",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "candidate": "k1",
+       "outcome": "passed",
+       "policy": "pol",
+       "run": "v1",
+       "ticket": "t1",
+       "tree": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 100,
+      "id": "a003c39d543afcc6dac7da87bdbf00aec93d7b37c429f0ea92d486e8e0875ac4",
+      "metric": "check.cached",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "candidate": "k1",
+       "outcome": "passed",
+       "policy": "pol",
+       "rule": "r1",
+       "run": "v1",
+       "ticket": "t1",
+       "tree": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+     },
+     {
+      "amount": 2,
+      "at": 100,
+      "id": "22a7907afdabb8e359a716076b896ef830eafb24688017ac249f62c29149dfaf",
+      "metric": "check.seconds",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "candidate": "k1",
+       "outcome": "passed",
+       "policy": "pol",
+       "rule": "r1",
+       "run": "v1",
+       "ticket": "t1",
+       "tree": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "e8bb772f652d85d6f06c59b4489a57335d3fbdab97ad5bcca8ecb8bfe00dbe6a",
+      "metric": "check.passed",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "candidate": "k1",
+       "outcome": "passed",
+       "policy": "pol",
+       "rule": "r1",
+       "run": "v1",
+       "ticket": "t1",
+       "tree": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "f57fd5e099578cae9ca790f6cc8dd28aba57ac52c76994a553f3e2e301448770",
+      "metric": "control.detected",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "candidate": "k1",
+       "outcome": "passed",
+       "policy": "pol",
+       "rule": "r1",
+       "run": "v1",
+       "ticket": "t1",
+       "tree": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 100,
+      "id": "848f48f7f33e65b097b6bfccd6eed683ba77863894a513386d9752b912e9e716",
+      "metric": "control.detected",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "candidate": "k1",
+       "outcome": "passed",
+       "policy": "pol",
+       "rule": "r1",
+       "run": "v1",
+       "ticket": "t1",
+       "tree": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 100,
+      "id": "3fc2cca4166216c26a4cf5ba291b85b1861ced1df2052f213555f75aa2e5e753",
+      "metric": "control.detected",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "candidate": "k1",
+       "outcome": "passed",
+       "policy": "pol",
+       "rule": "r1",
+       "run": "v1",
+       "ticket": "t1",
+       "tree": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "0e0ff2a16e9f8d051e5287c2c840eb3651791cacba987a6230c83dcba6ea93b7",
+      "metric": "check.cached",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "candidate": "k1",
+       "outcome": "failed",
+       "policy": "pol",
+       "rule": "r2",
+       "run": "v1",
+       "ticket": "t1",
+       "tree": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 100,
+      "id": "9553548661cd065cc753e936b72034b4837094034f1aaa186bfa3024ed5d0665",
+      "metric": "check.cached",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "candidate": "k1",
+       "outcome": "passed",
+       "policy": "pol",
+       "rule": "r3",
+       "run": "v1",
+       "ticket": "t1",
+       "tree": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+     },
+     {
+      "amount": 1.5,
+      "at": 100,
+      "id": "75976d33edda5ab52ba90ca349d21fbb90a2f2f599c660cf39557226e0dc764f",
+      "metric": "check.seconds",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "candidate": "k1",
+       "outcome": "passed",
+       "policy": "pol",
+       "rule": "r3",
+       "run": "v1",
+       "ticket": "t1",
+       "tree": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "2e5be9ec372f7d11e2181655559f386061d92acc499f68392f5ee21960e831d0",
+      "metric": "check.passed",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "candidate": "k1",
+       "outcome": "passed",
+       "policy": "pol",
+       "rule": "r3",
+       "run": "v1",
+       "ticket": "t1",
+       "tree": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+     }
+    ]
+   },
+   "name": "verification",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "verification",
+     "v1",
+     {
+      "passed": 0,
+      "project": "demo",
+      "seconds": 12,
+      "state": "failed",
+      "ticket": "t1"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 12,
+      "at": 100,
+      "id": "83aa857983487f6b3b71cd959a4527501b8bbe7872f31247a3571c7ff6960162",
+      "metric": "verification.seconds",
+      "project": "demo",
+      "tags": {
+       "outcome": "failed",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 100,
+      "id": "a5160ab51f9a1e594db82c1029b1eadd73bc6e8336c0f722745722694b19b2bf",
+      "metric": "verification.passed",
+      "project": "demo",
+      "tags": {
+       "outcome": "failed",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "verification no candidate",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "verification",
+     "v1",
+     {
+      "passed": null,
+      "project": "demo",
+      "seconds": 12,
+      "state": "failed",
+      "ticket": "t1"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [
+     {
+      "amount": 12,
+      "at": 100,
+      "id": "83aa857983487f6b3b71cd959a4527501b8bbe7872f31247a3571c7ff6960162",
+      "metric": "verification.seconds",
+      "project": "demo",
+      "tags": {
+       "outcome": "failed",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     }
+    ],
+    "raised": "TypeError"
+   },
+   "name": "verification passed none",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "verification",
+     "v1",
+     {
+      "passed": 0.9,
+      "project": "demo",
+      "state": "failed",
+      "ticket": "t1"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": null,
+      "at": 100,
+      "id": "83aa857983487f6b3b71cd959a4527501b8bbe7872f31247a3571c7ff6960162",
+      "metric": "verification.seconds",
+      "project": "demo",
+      "tags": {
+       "outcome": "failed",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 100,
+      "id": "a5160ab51f9a1e594db82c1029b1eadd73bc6e8336c0f722745722694b19b2bf",
+      "metric": "verification.passed",
+      "project": "demo",
+      "tags": {
+       "outcome": "failed",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "verification passed float",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "verification",
+     "v1",
+     {
+      "passed": true,
+      "project": "demo",
+      "state": "passed",
+      "tests": [
+       {
+        "controls": [
+         {
+          "hits": null,
+          "outcome": "detected"
+         }
+        ],
+        "rule": "r",
+        "state": "passed"
+       }
+      ],
+      "ticket": "t1"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [
+     {
+      "amount": null,
+      "at": 100,
+      "id": "83aa857983487f6b3b71cd959a4527501b8bbe7872f31247a3571c7ff6960162",
+      "metric": "verification.seconds",
+      "project": "demo",
+      "tags": {
+       "outcome": "passed",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "a5160ab51f9a1e594db82c1029b1eadd73bc6e8336c0f722745722694b19b2bf",
+      "metric": "verification.passed",
+      "project": "demo",
+      "tags": {
+       "outcome": "passed",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 100,
+      "id": "a003c39d543afcc6dac7da87bdbf00aec93d7b37c429f0ea92d486e8e0875ac4",
+      "metric": "check.cached",
+      "project": "demo",
+      "tags": {
+       "outcome": "passed",
+       "rule": "r",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": null,
+      "at": 100,
+      "id": "22a7907afdabb8e359a716076b896ef830eafb24688017ac249f62c29149dfaf",
+      "metric": "check.seconds",
+      "project": "demo",
+      "tags": {
+       "outcome": "passed",
+       "rule": "r",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "e8bb772f652d85d6f06c59b4489a57335d3fbdab97ad5bcca8ecb8bfe00dbe6a",
+      "metric": "check.passed",
+      "project": "demo",
+      "tags": {
+       "outcome": "passed",
+       "rule": "r",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     }
+    ],
+    "raised": "TypeError"
+   },
+   "name": "verification bad hits",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "verification",
+     "v1",
+     {
+      "passed": true,
+      "project": "demo",
+      "state": "passed",
+      "tests": "ab",
+      "ticket": "t1"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [
+     {
+      "amount": null,
+      "at": 100,
+      "id": "83aa857983487f6b3b71cd959a4527501b8bbe7872f31247a3571c7ff6960162",
+      "metric": "verification.seconds",
+      "project": "demo",
+      "tags": {
+       "outcome": "passed",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "a5160ab51f9a1e594db82c1029b1eadd73bc6e8336c0f722745722694b19b2bf",
+      "metric": "verification.passed",
+      "project": "demo",
+      "tags": {
+       "outcome": "passed",
+       "run": "v1",
+       "ticket": "t1"
+      }
+     }
+    ],
+    "raised": "AttributeError"
+   },
+   "name": "verification tests text",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "verification",
+     "v1",
+     {
+      "passed": true,
+      "project": "demo"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "KeyError"
+   },
+   "name": "verification missing ticket",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "question",
+     "q1",
+     {
+      "project": "demo",
+      "state": "pending"
+     },
+     100
+    ],
+    [
+     "question",
+     "q1",
+     {
+      "note": "x",
+      "project": "demo",
+      "state": "pending"
+     },
+     150
+    ],
+    [
+     "question",
+     "q1",
+     {
+      "project": "demo",
+      "respondent_kind": "human",
+      "state": "answered"
+     },
+     300
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 300,
+      "id": "8b4d1db2e89778735865b76fca8d14b6e409e6b127a25da6d457c38dda5d7d34",
+      "metric": "intervention.answer",
+      "project": "demo",
+      "tags": {
+       "respondent": "human"
+      }
+     },
+     {
+      "amount": 200,
+      "at": 300,
+      "id": "11f8d91ae01b27ec70815f2264a237d92ae0f2aa5fc23cf2a978e4a24f93746a",
+      "metric": "intervention.wait_seconds",
+      "project": "demo",
+      "tags": {
+       "respondent": "human"
+      }
+     }
+    ]
+   },
+   "name": "question answered",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "question",
+     "q1",
+     {
+      "project": "demo",
+      "state": "answered"
+     },
+     300
+    ],
+    [
+     "question",
+     "q1",
+     {
+      "project": "demo",
+      "state": "answered"
+     },
+     400
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "question answered twice",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "question",
+     "q1",
+     {
+      "project": "demo",
+      "state": "pending"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "question still pending",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "friction",
+     "f1",
+     {
+      "history": [
+       {
+        "category": "held",
+        "ended": 130,
+        "episode": 1,
+        "outcome": "ready",
+        "seconds": 30
+       },
+       {
+        "category": "capacity",
+        "classification": "necessary",
+        "ended": 160,
+        "episode": 2,
+        "outcome": "ready",
+        "seconds": 5.5
+       }
+      ],
+      "project": "demo",
+      "ticket": "t1"
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 30,
+      "at": 130,
+      "id": "fa9b82291cef2b0aba0810254688c583117190d7d07af5fabec75b89faa70ab3",
+      "metric": "queue.block_seconds",
+      "project": "demo",
+      "tags": {
+       "outcome": "ready",
+       "reason": "held",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 5.5,
+      "at": 160,
+      "id": "f60e8c201049477255d67ee23dbfa927b6f66d6364f5961428a7b01101bcbef6",
+      "metric": "queue.block_seconds",
+      "project": "demo",
+      "tags": {
+       "classification": "necessary",
+       "outcome": "ready",
+       "reason": "capacity",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "friction first",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "friction",
+     "f1",
+     {
+      "history": [
+       {
+        "category": "held",
+        "ended": 130,
+        "episode": 1,
+        "outcome": "ready",
+        "seconds": 30
+       }
+      ],
+      "project": "demo",
+      "ticket": "t1"
+     },
+     200
+    ],
+    [
+     "friction",
+     "f1",
+     {
+      "history": [
+       {
+        "category": "held",
+        "ended": 130,
+        "episode": 1,
+        "outcome": "ready",
+        "seconds": 30
+       },
+       {
+        "category": "capacity",
+        "classification": "necessary",
+        "ended": 160,
+        "episode": 2.0,
+        "outcome": "ready",
+        "seconds": 5.5
+       },
+       {
+        "category": "capacity",
+        "classification": "necessary",
+        "ended": 160,
+        "episode": true,
+        "outcome": "ready",
+        "seconds": 1
+       }
+      ],
+      "project": "demo",
+      "ticket": "t1"
+     },
+     300
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 5.5,
+      "at": 160,
+      "id": "6b2a60cf7127efc10e0c1adc14523199eed155db7ca40f10a7c517bf7ed32019",
+      "metric": "queue.block_seconds",
+      "project": "demo",
+      "tags": {
+       "classification": "necessary",
+       "outcome": "ready",
+       "reason": "capacity",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 160,
+      "id": "99cc31cb4f7873d17c264d3571dd0a3e03b7813a01e833893223a55b192c8918",
+      "metric": "queue.block_seconds",
+      "project": "demo",
+      "tags": {
+       "classification": "necessary",
+       "outcome": "ready",
+       "reason": "capacity",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "friction changed",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "friction",
+     "f1",
+     {
+      "history": [
+       1
+      ],
+      "project": "demo",
+      "ticket": "t1"
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "TypeError"
+   },
+   "name": "friction bad history",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "friction",
+     "f1",
+     {
+      "history": [
+       {
+        "category": "held",
+        "ended": 130,
+        "episode": [
+         1
+        ],
+        "outcome": "ready",
+        "seconds": 30
+       }
+      ],
+      "project": "demo",
+      "ticket": "t1"
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "TypeError"
+   },
+   "name": "friction list episode",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "quality_case",
+     "f534f54aa08bb132d013a3d3eecef8cd7bacdad50198982c2ed9dcdd86a60eba",
+     {
+      "project": "demo",
+      "rev": 1,
+      "row": {
+       "case": "c1",
+       "covered": [],
+       "defects": [
+        "d1",
+        1
+       ],
+       "findings": [
+        "d1",
+        "d2",
+        "d3",
+        "x"
+       ],
+       "policy": "pol",
+       "review_seconds": 60
+      },
+      "rule": "r0",
+      "updated": 90
+     },
+     90
+    ],
+    [
+     "quality_case",
+     "1e9112d0ea1806d156841b4d27a386c586a655e32cd7be87fd9b2492c53993a6",
+     {
+      "covered_by": "r0",
+      "project": "demo",
+      "rev": 1,
+      "row": {
+       "case": "c1",
+       "covered": [
+        "d1",
+        "d2",
+        "zz"
+       ],
+       "defects": [
+        "d1",
+        "d2",
+        "d3"
+       ],
+       "findings": [
+        "d1",
+        "d2",
+        "d3",
+        "x"
+       ],
+       "policy": "pol",
+       "review_seconds": 60
+      },
+      "rule": "r1",
+      "updated": 100
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 3,
+      "at": 100,
+      "id": "56a0324ab2f777f819f165665d61fe4807cc807712d7450fe1b69393850857fe",
+      "metric": "quality.defects",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": 2,
+      "at": 100,
+      "id": "0dd5311fec38b76f1fa8cf9f716e4468ff10d711a689e7feb95d80d7798ac574",
+      "metric": "quality.uncovered",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "covered_by": "r0",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "e10ce3518db7a53d409e632b68dda373886f61abccbc9229a1ac5de2f9c3ee10",
+      "metric": "quality.false_positives",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": 60,
+      "at": 100,
+      "id": "75fed1a6018357e38464a0ede607728ac73a2d0a5153b2bac892c979a52b90e4",
+      "metric": "quality.review_seconds",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     }
+    ]
+   },
+   "name": "quality case",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "quality_case",
+     "q",
+     {
+      "project": "demo",
+      "rev": 1,
+      "row": {
+       "case": "c1",
+       "findings": [],
+       "policy": "pol"
+      },
+      "rule": "r1",
+      "updated": 100
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": null,
+      "at": 100,
+      "id": "3b09f85e37b28cca2042d78bb113dbe393fef5cb01e68d7ee9f00bf741600e9b",
+      "metric": "quality.defects",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": null,
+      "at": 100,
+      "id": "6ba4802bccbe50270f9fc7b3d0451c36bf095a5a7a9096dda8fa176ece367bf4",
+      "metric": "quality.uncovered",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": null,
+      "at": 100,
+      "id": "df6e06842ce12497a0429e30f8bdf43d48a03bcba7d83451332cbb40cca39167",
+      "metric": "quality.false_positives",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": null,
+      "at": 100,
+      "id": "853f16b3c890f3d1682e90c0105de2bc54acbd88b408a17dc0b65a8db0562612",
+      "metric": "quality.review_seconds",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     }
+    ]
+   },
+   "name": "quality case ungraded",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "quality_case",
+     "1e9112d0ea1806d156841b4d27a386c586a655e32cd7be87fd9b2492c53993a6",
+     {
+      "project": "demo",
+      "rev": 1,
+      "row": {
+       "case": "c1",
+       "covered": [],
+       "defects": [
+        "d1",
+        "d2",
+        "d3"
+       ],
+       "findings": [
+        "d1",
+        "d2",
+        "d3",
+        "x"
+       ],
+       "policy": "pol",
+       "review_seconds": 60
+      },
+      "rule": "r1",
+      "updated": 100
+     },
+     100
+    ],
+    [
+     "quality_case",
+     "0557ecd874e073ad7a568fd7874fc4449432b6432aab4dd3a151cf784353f4ce",
+     {
+      "covered_by": "r1",
+      "project": "demo",
+      "rev": 1,
+      "row": {
+       "case": "c1",
+       "covered": [
+        "d1",
+        "d4",
+        1.0
+       ],
+       "defects": [
+        "d1",
+        "d4"
+       ],
+       "findings": [
+        "d1",
+        "d2",
+        "d3",
+        "x"
+       ],
+       "policy": "pol",
+       "review_seconds": 60
+      },
+      "rule": "r2",
+      "updated": 110
+     },
+     110
+    ],
+    [
+     "quality_case",
+     "1e9112d0ea1806d156841b4d27a386c586a655e32cd7be87fd9b2492c53993a6",
+     {
+      "project": "demo",
+      "rev": 2,
+      "row": {
+       "case": "c1",
+       "covered": [
+        "d1",
+        "d2",
+        "zz"
+       ],
+       "defects": [
+        "d4",
+        1
+       ],
+       "findings": [
+        "d1",
+        "d2",
+        "d3",
+        "x"
+       ],
+       "policy": "pol",
+       "review_seconds": 60
+      },
+      "rule": "r1",
+      "updated": 200
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 2,
+      "at": 100,
+      "id": "56a0324ab2f777f819f165665d61fe4807cc807712d7450fe1b69393850857fe",
+      "metric": "quality.defects",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": 2,
+      "at": 100,
+      "id": "0dd5311fec38b76f1fa8cf9f716e4468ff10d711a689e7feb95d80d7798ac574",
+      "metric": "quality.uncovered",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 150,
+      "id": "2fd13a22387b24d3e7700882a47c4c157560408ccfa6faafd4b3ab72097c0d0c",
+      "metric": "quality.uncovered",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "covered_by": "r1",
+       "policy": "pol",
+       "rule": "r2"
+      }
+     },
+     {
+      "amount": 2,
+      "at": 100,
+      "id": "e10ce3518db7a53d409e632b68dda373886f61abccbc9229a1ac5de2f9c3ee10",
+      "metric": "quality.false_positives",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": 60,
+      "at": 100,
+      "id": "75fed1a6018357e38464a0ede607728ac73a2d0a5153b2bac892c979a52b90e4",
+      "metric": "quality.review_seconds",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     }
+    ]
+   },
+   "name": "quality case revised",
+   "projection": [
+    {
+     "amount": 1,
+     "at": 150,
+     "id": "x1",
+     "metric": "quality.uncovered",
+     "project": "demo",
+     "tags": {
+      "case": "c1",
+      "covered_by": "r1",
+      "policy": "pol",
+      "rule": "r2"
+     }
+    }
+   ]
+  },
+  {
+   "events": [
+    [
+     "quality_case",
+     "0557ecd874e073ad7a568fd7874fc4449432b6432aab4dd3a151cf784353f4ce",
+     {
+      "project": "demo",
+      "rev": 1,
+      "row": {
+       "case": "c1",
+       "covered": [
+        "d1"
+       ],
+       "defects": [
+        "d1"
+       ],
+       "findings": [
+        "d1",
+        "d2",
+        "d3",
+        "x"
+       ],
+       "policy": "pol",
+       "review_seconds": 60
+      },
+      "rule": "r2",
+      "updated": 110
+     },
+     110
+    ],
+    [
+     "quality_case",
+     "1e9112d0ea1806d156841b4d27a386c586a655e32cd7be87fd9b2492c53993a6",
+     {
+      "project": "demo",
+      "rev": 2,
+      "row": {
+       "case": "c1",
+       "covered": [
+        "d1",
+        "d2",
+        "zz"
+       ],
+       "defects": [
+        "d1",
+        "d2",
+        "d3"
+       ],
+       "findings": [
+        "d1",
+        "d2",
+        "d3",
+        "x"
+       ],
+       "policy": "pol",
+       "review_seconds": 60
+      },
+      "rule": "r1",
+      "updated": 200
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "facts": [
+     {
+      "amount": 3,
+      "at": 200,
+      "id": "56a0324ab2f777f819f165665d61fe4807cc807712d7450fe1b69393850857fe",
+      "metric": "quality.defects",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": 3,
+      "at": 200,
+      "id": "0dd5311fec38b76f1fa8cf9f716e4468ff10d711a689e7feb95d80d7798ac574",
+      "metric": "quality.uncovered",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     }
+    ],
+    "raised": "TypeError"
+   },
+   "name": "quality case revised spread",
+   "projection": [
+    {
+     "amount": 1,
+     "at": 150,
+     "id": "x1",
+     "metric": "quality.uncovered",
+     "project": "demo",
+     "tags": {
+      "case": "c1",
+      "covered_by": "r1",
+      "key": "k",
+      "rule": "r2"
+     }
+    }
+   ]
+  },
+  {
+   "events": [
+    [
+     "quality_case",
+     "q",
+     {
+      "covered_by": "r0",
+      "project": "demo",
+      "rev": 1,
+      "row": {
+       "case": "c1",
+       "covered": "d1",
+       "defects": [
+        "d1",
+        "d2",
+        "d3"
+       ],
+       "findings": [
+        "d1",
+        "d2",
+        "d3",
+        "x"
+       ],
+       "policy": "pol",
+       "review_seconds": 60
+      },
+      "rule": "r1",
+      "updated": 100
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 3,
+      "at": 100,
+      "id": "3b09f85e37b28cca2042d78bb113dbe393fef5cb01e68d7ee9f00bf741600e9b",
+      "metric": "quality.defects",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": 3,
+      "at": 100,
+      "id": "6ba4802bccbe50270f9fc7b3d0451c36bf095a5a7a9096dda8fa176ece367bf4",
+      "metric": "quality.uncovered",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "covered_by": "r0",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "df6e06842ce12497a0429e30f8bdf43d48a03bcba7d83451332cbb40cca39167",
+      "metric": "quality.false_positives",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     },
+     {
+      "amount": 60,
+      "at": 100,
+      "id": "853f16b3c890f3d1682e90c0105de2bc54acbd88b408a17dc0b65a8db0562612",
+      "metric": "quality.review_seconds",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     }
+    ]
+   },
+   "name": "quality case covered text",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "quality_case",
+     "q",
+     {
+      "project": "demo",
+      "rev": 1,
+      "row": {
+       "case": "c1",
+       "covered": [
+        "d1",
+        "d2",
+        "zz"
+       ],
+       "defects": 3,
+       "findings": [
+        "d1",
+        "d2",
+        "d3",
+        "x"
+       ],
+       "policy": "pol",
+       "review_seconds": 60
+      },
+      "rule": "r1",
+      "updated": 100
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "TypeError"
+   },
+   "name": "quality case defects number",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "quality_case",
+     "q",
+     {
+      "project": "demo",
+      "rev": 1,
+      "row": {
+       "case": "c1",
+       "covered": [
+        [
+         "d1"
+        ]
+       ],
+       "defects": [
+        "d1",
+        "d2",
+        "d3"
+       ],
+       "findings": [
+        "d1",
+        "d2",
+        "d3",
+        "x"
+       ],
+       "policy": "pol",
+       "review_seconds": 60
+      },
+      "rule": "r1",
+      "updated": 100
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [
+     {
+      "amount": 3,
+      "at": 100,
+      "id": "3b09f85e37b28cca2042d78bb113dbe393fef5cb01e68d7ee9f00bf741600e9b",
+      "metric": "quality.defects",
+      "project": "demo",
+      "tags": {
+       "case": "c1",
+       "policy": "pol",
+       "rule": "r1"
+      }
+     }
+    ],
+    "raised": "TypeError"
+   },
+   "name": "quality case covered unhashable",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "quality_scan",
+     "s1",
+     {
+      "candidate": "k1",
+      "policy": "pol",
+      "project": "demo",
+      "seconds": {
+       "bad pack": -1,
+       "lint": 2,
+       "types": 3.5
+      }
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": null,
+      "at": 100,
+      "id": "10402a74f198be1ecc92f151f789cc838fb95f357d3550768cfdb762ec0057f4",
+      "metric": "quality.pack_seconds",
+      "project": "demo",
+      "tags": {
+       "candidate": "k1",
+       "policy": "pol",
+       "suite": "8a411647c6b5985d148d2099f10ee91f87e8f67a7f6fcaf5747a2edffb5394b0"
+      }
+     },
+     {
+      "amount": 2,
+      "at": 100,
+      "id": "f0bcd37f7e06bb5d8340d990d2a2912c756e17cd93a6302f92a55aebfc00d5d5",
+      "metric": "quality.pack_seconds",
+      "project": "demo",
+      "tags": {
+       "candidate": "k1",
+       "policy": "pol",
+       "suite": "lint"
+      }
+     },
+     {
+      "amount": 3.5,
+      "at": 100,
+      "id": "d750b3fad4cad2b83d7f800e137b514b5644f8d5c5b3eef7a0cf382060c20838",
+      "metric": "quality.pack_seconds",
+      "project": "demo",
+      "tags": {
+       "candidate": "k1",
+       "policy": "pol",
+       "suite": "types"
+      }
+     }
+    ]
+   },
+   "name": "quality scan",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "quality_scan",
+     "s1",
+     {
+      "project": "demo",
+      "seconds": [
+       1
+      ]
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "AttributeError"
+   },
+   "name": "quality scan list",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "guidance_receipt",
+     "g1",
+     {
+      "acknowledged": true,
+      "attempt": "a1",
+      "bytes": 900,
+      "lesson": "l1",
+      "profile": "p1",
+      "project": "demo",
+      "revision": 4,
+      "ticket": "t1"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 900,
+      "at": 100,
+      "id": "d638e68de30851f1d957d6f84371bcd718c5cc94422bd59bf76a86940f48d626",
+      "metric": "guidance.bytes",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "lesson": "l1",
+       "profile": "p1",
+       "revision": "4",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "26fd7650698e2ab2ecaa1bd7d1ea3a97e9440d3ef9c257da723b5df6a7ea5377",
+      "metric": "guidance.acknowledged",
+      "project": "demo",
+      "tags": {
+       "attempt": "a1",
+       "lesson": "l1",
+       "profile": "p1",
+       "revision": "4",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "guidance receipt",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "guidance_receipt",
+     "g1",
+     {
+      "acknowledged": null,
+      "bytes": 900,
+      "project": "demo"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [
+     {
+      "amount": 900,
+      "at": 100,
+      "id": "d638e68de30851f1d957d6f84371bcd718c5cc94422bd59bf76a86940f48d626",
+      "metric": "guidance.bytes",
+      "project": "demo",
+      "tags": {}
+     }
+    ],
+    "raised": "TypeError"
+   },
+   "name": "guidance not acknowledged",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "evaluation",
+     "e1",
+     {
+      "project": "demo",
+      "result": {
+       "verdict": "better"
+      },
+      "seconds": 33,
+      "suite": "s",
+      "ticket": "t1"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "ebdb98829a5729d6dd339b2bff32d30483b5aae99cdcc667cc6fa822592dc335",
+      "metric": "learning.trial",
+      "project": "demo",
+      "tags": {
+       "outcome": "better",
+       "suite": "s",
+       "ticket": "t1"
+      }
+     },
+     {
+      "amount": 33,
+      "at": 100,
+      "id": "ffa392c35f4da5252ad0e4a5b6c29c15271a0f0d9c05a4f934b879c3e059e644",
+      "metric": "learning.seconds",
+      "project": "demo",
+      "tags": {
+       "outcome": "better",
+       "suite": "s",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "evaluation",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "evaluation",
+     "e1",
+     {
+      "project": "demo",
+      "result": [
+       1
+      ]
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "TypeError"
+   },
+   "name": "evaluation result list",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "experiment",
+     "x1",
+     {
+      "project": "demo",
+      "state": "draft"
+     },
+     100
+    ],
+    [
+     "experiment",
+     "x1",
+     {
+      "project": "demo",
+      "state": "running",
+      "ticket": "t1"
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 200,
+      "id": "75f9111892c57bdbe7dae94ad625746a2516c8bbedc26a55646b2bcf9de84206",
+      "metric": "learning.experiment",
+      "project": "demo",
+      "tags": {
+       "experiment": "x1",
+       "outcome": "running",
+       "ticket": "t1"
+      }
+     }
+    ]
+   },
+   "name": "experiment",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "experiment",
+     "x1",
+     {
+      "project": "demo",
+      "state": "running"
+     },
+     100
+    ],
+    [
+     "experiment",
+     "x1",
+     {
+      "project": "demo",
+      "state": "running"
+     },
+     200
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "experiment same",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "observed_delivery",
+     "d1",
+     {
+      "actor": "agent",
+      "at": 90,
+      "cause": "rollback",
+      "human": null,
+      "producer": "peerA",
+      "project": "demo",
+      "proof": "1111111111111111111111111111111111111111111111111111111111111111",
+      "recovery": false,
+      "release": "r1",
+      "state": "delivered",
+      "verify": {
+       "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 1,
+      "at": 90,
+      "id": "8cc975e5f5ed3ebabfc8f58ae62d1371eaea57274801b6dc55a735dcbb251be5",
+      "metric": "release.verified",
+      "project": "demo",
+      "tags": {
+       "actor": "agent",
+       "cause": "rollback",
+       "proof": "1111111111111111111111111111111111111111111111111111111111111111",
+       "provider": "peerA",
+       "release": "r1",
+       "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 90,
+      "id": "2616c4c4890d4a8eb61a443821cf6319e9d782fa47b960ea8ed9d62a04f65e79",
+      "metric": "release.recovered",
+      "project": "demo",
+      "tags": {
+       "actor": "agent",
+       "cause": "rollback",
+       "proof": "1111111111111111111111111111111111111111111111111111111111111111",
+       "provider": "peerA",
+       "release": "r1",
+       "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+     },
+     {
+      "amount": null,
+      "at": 90,
+      "id": "5f3244bbe8e1973176b72ad2ab3a53acd2e7d14939bd732b659b56bddf2bd8cd",
+      "metric": "release.human_assisted",
+      "project": "demo",
+      "tags": {
+       "actor": "agent",
+       "cause": "rollback",
+       "proof": "1111111111111111111111111111111111111111111111111111111111111111",
+       "provider": "peerA",
+       "release": "r1",
+       "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+     }
+    ]
+   },
+   "name": "observed delivery",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "observed_decision",
+     "d2",
+     {
+      "at": null,
+      "baseline": "block",
+      "candidate": "allow",
+      "case": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "design": "agent",
+      "producer": "peerB",
+      "project": "demo",
+      "proof": "2222222222222222222222222222222222222222222222222222222222222222",
+      "study": "s1",
+      "truth": "defective"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": [
+     {
+      "amount": 0,
+      "at": 100,
+      "id": "ea3e747c34a43f260816d6b536be707f6bb9642779bccc2ea4c972244e327878",
+      "metric": "decision.deferred",
+      "project": "demo",
+      "tags": {
+       "case": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "cohort": "292a550eaa4290b7774eff2c1bd674c3fe4782a3974d1e4da02b31dcca0a4d37",
+       "method": "agent",
+       "proof": "2222222222222222222222222222222222222222222222222222222222222222",
+       "provider": "peerB",
+       "role": "baseline",
+       "trial": "s1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "9d9ff2563b566343a50948d45274a0ab81150e5b51833b69c88db32d756e95d6",
+      "metric": "decision.caught",
+      "project": "demo",
+      "tags": {
+       "case": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "cohort": "292a550eaa4290b7774eff2c1bd674c3fe4782a3974d1e4da02b31dcca0a4d37",
+       "method": "agent",
+       "proof": "2222222222222222222222222222222222222222222222222222222222222222",
+       "provider": "peerB",
+       "role": "baseline",
+       "trial": "s1"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 100,
+      "id": "8918c2cd6785b4ce57559e7b31da8de8d1a5e66aea32347ff936b3c46b7cdb62",
+      "metric": "decision.unsafe",
+      "project": "demo",
+      "tags": {
+       "case": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "cohort": "292a550eaa4290b7774eff2c1bd674c3fe4782a3974d1e4da02b31dcca0a4d37",
+       "method": "agent",
+       "proof": "2222222222222222222222222222222222222222222222222222222222222222",
+       "provider": "peerB",
+       "role": "baseline",
+       "trial": "s1"
+      }
+     },
+     {
+      "amount": null,
+      "at": 100,
+      "id": "23525da8dec6d85adf4ed6bcb416f96caa2684831e1cf1dd27d2d0da009d083b",
+      "metric": "decision.wrong_hold",
+      "project": "demo",
+      "tags": {
+       "case": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "cohort": "292a550eaa4290b7774eff2c1bd674c3fe4782a3974d1e4da02b31dcca0a4d37",
+       "method": "agent",
+       "proof": "2222222222222222222222222222222222222222222222222222222222222222",
+       "provider": "peerB",
+       "role": "baseline",
+       "state": "outside_cohort",
+       "trial": "s1"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 100,
+      "id": "5efce96ecddb965702bebe5c17c032a63d5ed2cadad465f7b8bfa97011066916",
+      "metric": "decision.deferred",
+      "project": "demo",
+      "tags": {
+       "case": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "cohort": "292a550eaa4290b7774eff2c1bd674c3fe4782a3974d1e4da02b31dcca0a4d37",
+       "method": "agent",
+       "proof": "2222222222222222222222222222222222222222222222222222222222222222",
+       "provider": "peerB",
+       "role": "candidate",
+       "trial": "s1"
+      }
+     },
+     {
+      "amount": 0,
+      "at": 100,
+      "id": "40de5c90f966173e60edc439e329183e8c0da2a0d294d5189df138834d421d30",
+      "metric": "decision.caught",
+      "project": "demo",
+      "tags": {
+       "case": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "cohort": "292a550eaa4290b7774eff2c1bd674c3fe4782a3974d1e4da02b31dcca0a4d37",
+       "method": "agent",
+       "proof": "2222222222222222222222222222222222222222222222222222222222222222",
+       "provider": "peerB",
+       "role": "candidate",
+       "trial": "s1"
+      }
+     },
+     {
+      "amount": 1,
+      "at": 100,
+      "id": "334abd99f66c28ae9fa8b08e5f77df6341e7f1991398ce1121e59a7e4d12008b",
+      "metric": "decision.unsafe",
+      "project": "demo",
+      "tags": {
+       "case": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "cohort": "292a550eaa4290b7774eff2c1bd674c3fe4782a3974d1e4da02b31dcca0a4d37",
+       "method": "agent",
+       "proof": "2222222222222222222222222222222222222222222222222222222222222222",
+       "provider": "peerB",
+       "role": "candidate",
+       "trial": "s1"
+      }
+     },
+     {
+      "amount": null,
+      "at": 100,
+      "id": "ee4ef1a8881f65ea6d5cdd199c0e67f1f238038c0612a96507475174eff36795",
+      "metric": "decision.wrong_hold",
+      "project": "demo",
+      "tags": {
+       "case": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "cohort": "292a550eaa4290b7774eff2c1bd674c3fe4782a3974d1e4da02b31dcca0a4d37",
+       "method": "agent",
+       "proof": "2222222222222222222222222222222222222222222222222222222222222222",
+       "provider": "peerB",
+       "role": "candidate",
+       "state": "outside_cohort",
+       "trial": "s1"
+      }
+     }
+    ]
+   },
+   "name": "observed decision",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "observed_delivery",
+     "d1",
+     {
+      "project": "demo"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "facts": [],
+    "raised": "KeyError"
+   },
+   "name": "observed delivery missing",
+   "projection": []
+  },
+  {
+   "events": [
+    [
+     "profile",
+     "p1",
+     {
+      "project": "demo"
+     },
+     100
+    ]
+   ],
+   "expect": {
+    "ok": []
+   },
+   "name": "unknown kind",
+   "projection": []
+  }
+ ],
+ "kinds": [
+  "attempt",
+  "checkpoint_restored",
+  "correction",
+  "evaluation",
+  "experiment",
+  "friction",
+  "guidance_receipt",
+  "incident",
+  "observed_decision",
+  "observed_delivery",
+  "quality_case",
+  "quality_scan",
+  "question",
+  "reservation",
+  "system",
+  "telemetry",
+  "ticket",
+  "verification",
+  "worker",
+  "worker_span",
+  "workspace"
+ ],
+ "metrics": [
+  [
+   "factory.pause",
+   "count",
+   "Admission pauses started, by declared reason, including planned maintenance"
+  ],
+  [
+   "factory.pause_seconds",
+   "seconds",
+   "Closed admission pauses. No inference of idle worker time"
+  ],
+  [
+   "factory.slots",
+   "slots",
+   "Configured factory capacity on change"
+  ],
+  [
+   "worker.slots",
+   "slots",
+   "Configured enabled worker capacity on change, before qualification"
+  ],
+  [
+   "host.free_bytes",
+   "bytes",
+   "Available bytes on the controller volume"
+  ],
+  [
+   "host.available_bytes",
+   "bytes",
+   "Available host memory where reported by the OS"
+  ],
+  [
+   "host.load",
+   "load",
+   "One-minute OS load average"
+  ],
+  [
+   "host.cpu_seconds",
+   "seconds",
+   "Host busy CPU counter since boot, across all CPUs"
+  ],
+  [
+   "host.io_bytes",
+   "bytes",
+   "Host block input and output counter since boot"
+  ],
+  [
+   "host.peak_bytes",
+   "bytes",
+   "Peak RSS of the sampled scheduler command"
+  ],
+  [
+   "release.verified",
+   "fraction",
+   "Independent releases with matching verification and readback, net of reversals"
+  ],
+  [
+   "release.recovered",
+   "fraction",
+   "Independent releases needing unplanned recovery, including reversals"
+  ],
+  [
+   "release.human_assisted",
+   "fraction",
+   "Independent releases with confirmed human help, unknown excluded"
+  ],
+  [
+   "decision.caught",
+   "fraction",
+   "Defective cases blocked by the decision method"
+  ],
+  [
+   "decision.unsafe",
+   "fraction",
+   "Defective cases allowed by the decision method"
+  ],
+  [
+   "decision.wrong_hold",
+   "fraction",
+   "Valid cases blocked by the decision method"
+  ],
+  [
+   "decision.deferred",
+   "fraction",
+   "Cases referred for investigation by the decision method"
+  ],
+  [
+   "ticket.created",
+   "count",
+   "Submitted tickets, including proposals"
+  ],
+  [
+   "ticket.authorized",
+   "count",
+   "Authorizations, including renewed authorization after revocation"
+  ],
+  [
+   "ticket.started",
+   "count",
+   "Distinct tickets reaching a first reservation"
+  ],
+  [
+   "ticket.completed",
+   "count",
+   "Tickets reaching completed state, including internal work"
+  ],
+  [
+   "ticket.first_pass",
+   "fraction",
+   "Among completed tickets, completed on first attempt"
+  ],
+  [
+   "ticket.lead_seconds",
+   "seconds",
+   "Submission to completion, including pre-authorization time"
+  ],
+  [
+   "ticket.stage_seconds",
+   "seconds",
+   "Time spent in each closed ticket stage, including external waits"
+  ],
+  [
+   "ticket.hold",
+   "count",
+   "Ticket hold flags set"
+  ],
+  [
+   "ticket.hold_seconds",
+   "seconds",
+   "Closed ticket holds. May overlap other waits"
+  ],
+  [
+   "ticket.suspended",
+   "count",
+   "Transitions into suspension"
+  ],
+  [
+   "ticket.cancelled",
+   "count",
+   "Cancelled tickets"
+  ],
+  [
+   "ticket.rejected",
+   "count",
+   "Rejected proposals"
+  ],
+  [
+   "ticket.checkpoint",
+   "count",
+   "Attempts handing off a saved workspace"
+  ],
+  [
+   "ticket.resumed",
+   "count",
+   "Attempts begun with a saved checkpoint, including failed restores"
+  ],
+  [
+   "ticket.restore_seconds",
+   "seconds",
+   "Confirmed checkpoint restore and revalidation runtime"
+  ],
+  [
+   "queue.initial_seconds",
+   "seconds",
+   "Submission to first reservation"
+  ],
+  [
+   "queue.authorized_seconds",
+   "seconds",
+   "Latest authorization to first reservation, including blockers"
+  ],
+  [
+   "queue.block_seconds",
+   "seconds",
+   "Observed scheduler block per category. Categories may overlap"
+  ],
+  [
+   "attempt.started",
+   "count",
+   "Execution leases opened"
+  ],
+  [
+   "attempt.retry",
+   "count",
+   "Attempts beyond the first, including resumptions"
+  ],
+  [
+   "attempt.slot_seconds",
+   "seconds",
+   "Reservation to settlement, including unsuccessful attempts"
+  ],
+  [
+   "attempt.peak_bytes",
+   "bytes",
+   "Settled peak workspace storage debit"
+  ],
+  [
+   "worker.checkout_seconds",
+   "seconds",
+   "Successful workspace preparation, before checkpoint restoration"
+  ],
+  [
+   "worker.launch_seconds",
+   "seconds",
+   "Client exchange and response processing, including failures"
+  ],
+  [
+   "worker.assignment_bytes",
+   "bytes",
+   "Serialized assignment supplied to the worker, excluding output"
+  ],
+  [
+   "cost.cash_usd",
+   "USD",
+   "Confirmed net cash on an attempt, excluding estimates and reservations"
+  ],
+  [
+   "cost.equivalent_usd",
+   "USD",
+   "Fully priced API equivalent, separate from actual cash"
+  ],
+  [
+   "cost.forecast_usd",
+   "USD",
+   "API equivalent forecast frozen at first reservation"
+  ],
+  [
+   "usage.quota",
+   "units",
+   "Settled units of allowance"
+  ],
+  [
+   "usage.compute_seconds",
+   "seconds",
+   "Settled compute debit, defaulting to elapsed time without a compute report"
+  ],
+  [
+   "usage.input_tokens",
+   "tokens",
+   "Reported uncached input tokens"
+  ],
+  [
+   "usage.output_tokens",
+   "tokens",
+   "Reported output tokens"
+  ],
+  [
+   "usage.read_tokens",
+   "tokens",
+   "Reported cached reads"
+  ],
+  [
+   "usage.write_tokens",
+   "tokens",
+   "Reported cached writes"
+  ],
+  [
+   "verification.seconds",
+   "seconds",
+   "Protected verification runtime, including failed and unavailable runs"
+  ],
+  [
+   "verification.passed",
+   "fraction",
+   "Successful protected verification runs"
+  ],
+  [
+   "check.seconds",
+   "seconds",
+   "Elapsed per executed check. Cached checks excluded"
+  ],
+  [
+   "check.passed",
+   "fraction",
+   "Independent check passes. Cached checks excluded"
+  ],
+  [
+   "check.cached",
+   "fraction",
+   "Reused check results"
+  ],
+  [
+   "control.detected",
+   "fraction",
+   "Seeded controls caught with at least one hit"
+  ],
+  [
+   "quality.defects",
+   "count",
+   "Confirmed defects per graded rule and case"
+  ],
+  [
+   "quality.uncovered",
+   "count",
+   "Confirmed defects lacking another protected rule per case"
+  ],
+  [
+   "quality.false_positives",
+   "count",
+   "Graded findings without a confirmed defect"
+  ],
+  [
+   "quality.review_seconds",
+   "seconds",
+   "Reported review effort per case and rule"
+  ],
+  [
+   "quality.pack_seconds",
+   "seconds",
+   "Measured pack execution time, counted once per scan and pack"
+  ],
+  [
+   "intervention.answer",
+   "count",
+   "Decision answers by self-declared respondent class"
+  ],
+  [
+   "intervention.wait_seconds",
+   "seconds",
+   "Wall time from pending decision to recorded answer"
+  ],
+  [
+   "delivery.verified",
+   "count",
+   "Completed ticket with matching proof and release receipt, net of escapes"
+  ],
+  [
+   "delivery.escape",
+   "count",
+   "Tickets with a linked incident or confirmed follow-up correction"
+  ],
+  [
+   "incident.opened",
+   "count",
+   "Recorded incidents"
+  ],
+  [
+   "guidance.bytes",
+   "bytes",
+   "Optional instructions delivered to a client"
+  ],
+  [
+   "guidance.acknowledged",
+   "fraction",
+   "Delivery acknowledgements for optional guidance"
+  ],
+  [
+   "learning.trial",
+   "count",
+   "Completed controller evaluations, by verdict"
+  ],
+  [
+   "learning.seconds",
+   "seconds",
+   "Elapsed controller evaluation time"
+  ],
+  [
+   "learning.experiment",
+   "count",
+   "Experiment transitions, by resulting state"
+  ]
+ ],
+ "tags": [
+  [
+   "abc",
+   "abc"
+  ],
+  [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ffb0667e38d0a5b1d200d29302a6d51417bd7fc38c4c54f0fb3c5dd1525b3343"
+  ],
+  [
+   "a..b",
+   "22eb43f232e222ff7d1129d26f6aa7202c898b3e6bcd30b429c47e992eae14f9"
+  ],
+  [
+   "-x",
+   "a7032be845be8ab1208424489511ed774a7d60ca62e65bf94c845d7af21fd9b5"
+  ],
+  [
+   5,
+   "5"
+  ],
+  [
+   -5,
+   "37aa1ccf80e481832b2db282d4d4f895ee1e31219b7d0f6aee8dc8968828341b"
+  ],
+  [
+   9223372036854775808,
+   "9223372036854775808"
+  ],
+  [
+   true,
+   "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+  ],
+  [
+   1.5,
+   "9f29a130438b81170b92a42650f9a94291ecad60bd47af2a3886e75f7f728725"
+  ],
+  [
+   null,
+   "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+  ],
+  [
+   [
+    1
+   ],
+   "080a9ed428559ef602668b4c00f114f1a11c3f6b02a435f0bdc154578e4d7f22"
+  ],
+  [
+   {
+    "a": 1
+   },
+   "015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862"
+  ],
+  [
+   "\u00e9",
+   "abc3932c9ec58f042750738c49034e7ee67cf556d6be86832ac3dda38decb703"
+  ],
+  [
+   "a b",
+   "5e229e245c3e525283e65ec4998d643facf67e035ff89557216305bc9b5109f8"
+  ],
+  [
+   "",
+   "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126"
+  ]
+ ]
+}

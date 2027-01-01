@@ -1,0 +1,6 @@
+{"op":"metrics.scan","schema":1,"args":{}}
+{"op":"metrics.scan","schema":1,"args":{},"request":"s-1"}
+{"op":"metrics.status","schema":1,"args":{"project":"demo"}}
+{"op":"metrics.query","schema":1,"args":{"project":"demo","metric":"attempt.started"}}
+{"op":"metrics.record","schema":1,"args":{"project":"demo","source":"operator","events":[]}}
+{"op":"metrics.catalog","schema":1,"args":{}}

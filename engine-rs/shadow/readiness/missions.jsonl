@@ -1,0 +1,58 @@
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "ship", "title": "  Ship the checkout  ", "needs": [{"kind": "intake"}, {"kind": "delivery"}, {"kind": "capability", "id": "deploy", "environment": "prod", "expect": "required"}]}, "request": "set-1"}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "ship", "title": "  Ship the checkout  ", "needs": [{"kind": "intake"}, {"kind": "delivery"}, {"kind": "capability", "id": "deploy", "environment": "prod", "expect": "required"}]}, "request": "set-1"}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "ship", "title": "Other title", "needs": [{"kind": "intake"}]}, "request": "set-1"}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "ship", "title": "Again", "needs": [{"kind": "intake"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "ship", "title": "Again", "needs": [{"kind": "intake"}], "expected": 0}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "ship", "title": "Again", "needs": [{"kind": "intake"}], "expected": 1}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "ship", "title": "Again", "needs": [{"kind": "intake"}], "expected": 1}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "measure", "title": "Measure", "needs": [{"kind": "measurement", "id": "release.verified"}, {"kind": "effort", "id": "measured", "sample": 3}, {"kind": "feedback", "id": "priced", "sample": 500}, {"kind": "proxy", "id": "clicks", "outcome": "revenue"}, {"kind": "instrumentation", "id": "rate", "route": "web", "metric": "signup"}, {"kind": "guardrail", "id": "secrets"}, {"kind": "integration", "id": "board", "action": "sync"}, {"kind": "path", "id": "p1", "environment": "prod"}, {"kind": "embedded"}, {"kind": "environment"}, {"kind": "decision", "id": "pricing"}, {"kind": "check", "id": "lint"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad1", "title": "x", "needs": [{"kind": "intake"}], "owner": "me"}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "auto-x", "title": "x", "needs": [{"kind": "intake"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad2", "title": "   ", "needs": [{"kind": "intake"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad3", "title": 5, "needs": [{"kind": "intake"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad4", "title": "x", "needs": []}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad5", "title": "x", "needs": {"kind": "intake"}}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad6", "title": "x", "needs": ["intake"]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad7", "title": "x", "needs": [{"kind": "launch"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad8", "title": "x", "needs": [{"kind": "intake", "id": "x"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad9", "title": "x", "needs": [{"kind": "objective"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad10", "title": "x", "needs": [{"kind": "effort", "id": "measured", "sample": 0}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad11", "title": "x", "needs": [{"kind": "effort", "id": "measured", "sample": true}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad12", "title": "x", "needs": [{"kind": "feedback", "id": "guessed", "sample": 3}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad13", "title": "x", "needs": [{"kind": "proxy", "id": "a", "outcome": "a"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad14", "title": "x", "needs": [{"kind": "capability", "id": "a", "environment": "prod", "expect": "maybe"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad15", "title": "x", "needs": [{"kind": "path", "id": "a", "environment": "prod", "expect": "required"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad16", "title": "x", "needs": [{"kind": "guardrail", "id": "nothing"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad17", "title": "x", "needs": [{"kind": "measurement", "id": "no_such_metric"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad18", "title": "x", "needs": [{"kind": "measurement", "id": "release.verified", "scope": "client", "producers": ["a", "a"]}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad19", "title": "x", "needs": [{"kind": "measurement", "id": "release.verified", "producers": ["a"]}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "ok19", "title": "x", "needs": [{"kind": "measurement", "id": "release.verified", "scope": "client", "producers": ["a", "b"], "freshness": 60, "min_sample": 2, "filters": {"plan": "pro"}}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad20", "title": "x", "needs": [{"kind": "measurement", "id": "release.verified", "scope": "client", "producers": ["a b"]}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad21", "title": "x", "needs": [{"kind": "measurement", "id": "release.verified", "freshness": 0}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad22", "title": "x", "needs": [{"kind": "measurement", "id": "release.verified", "unit": "furlongs"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "unit", "title": "x", "needs": [{"kind": "measurement", "id": "release.verified", "unit": "fraction"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "host", "title": "x", "needs": [{"kind": "measurement", "id": "host.load"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad23", "title": "x", "needs": [{"kind": "measurement", "id": "release.verified", "filters": {"a b": "c"}}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad24", "title": "x", "needs": [{"kind": "measurement", "id": "release.verified", "scope": "global"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad25", "title": "x", "needs": [{"kind": "intake"}, {"kind": "intake"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad26", "title": "x", "needs": [{"kind": "intake"}], "expected": -1}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad27", "title": "x", "needs": [{"kind": "intake"}], "expected": "0"}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "bad28", "title": "x", "needs": [{"kind": "integration", "id": "board", "action": "a/b"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "../x", "title": "x", "needs": [{"kind": "intake"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "title": "x", "needs": [{"kind": "intake"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "nope", "id": "x", "title": "x", "needs": [{"kind": "intake"}]}}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "long", "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "needs": [{"kind": "intake"}]}}
+{"op": "mission.retire", "schema": 1, "args": {"project": "demo", "id": "ship", "expected": 1}}
+{"op": "mission.retire", "schema": 1, "args": {"project": "demo", "id": "ship", "expected": 2}, "request": "ret-1"}
+{"op": "mission.retire", "schema": 1, "args": {"project": "demo", "id": "ship", "expected": 2}, "request": "ret-1"}
+{"op": "mission.retire", "schema": 1, "args": {"project": "demo", "id": "ship", "expected": 3}, "request": "ret-1"}
+{"op": "mission.retire", "schema": 1, "args": {"project": "demo", "id": "ship", "expected": 3}}
+{"op": "mission.retire", "schema": 1, "args": {"project": "demo", "id": "ghost", "expected": 1}}
+{"op": "mission.retire", "schema": 1, "args": {"project": "demo", "id": "ship"}}
+{"op": "mission.retire", "schema": 1, "args": {"project": "demo", "id": "ship", "expected": "3"}}
+{"op": "mission.retire", "schema": 1, "args": {"project": "demo", "id": "ship", "expected": 3, "title": "x"}}
+{"op": "mission.retire", "schema": 1, "args": {"project": "demo", "expected": 3}}
+{"op": "mission.retire", "schema": 1, "args": {"project": "quiet", "id": "ship", "expected": 0}}
+{"op": "mission.set", "schema": 1, "args": {"project": "quiet", "id": "watch", "title": "Watch", "needs": [{"kind": "delivery"}]}}
+{"op": "mission.retire", "schema": 1, "args": {"project": "quiet", "id": "watch", "expected": 1}}
+{"op": "record", "schema": 1, "args": {"kind": "mission_watch", "id": "quiet"}}

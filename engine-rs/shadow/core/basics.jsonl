@@ -1,0 +1,15 @@
+{"op":"record","schema":1,"args":{"kind":"system","id":"instance"}}
+{"op":"record","schema":1,"args":{"kind":"worker","id":"local"},"request":"r-1"}
+{"op":"record","schema":1,"args":{"kind":"worker","id":"local"},"request":"r-1"}
+{"op":"record","schema":1,"args":{"kind":"worker","id":"other"},"request":"r-1"}
+{"op":"record","schema":1,"args":{"kind":"nothing","id":"here"}}
+{"op":"list","schema":1,"args":{"kind":"profile"}}
+{"op":"list","schema":1,"args":{"kind":"profile"},"request":"l-1"}
+{"op":"list","schema":1,"args":{"kind":"empty"}}
+{"op":"audit.verify","schema":1,"args":{}}
+{"op":"audit.verify","schema":1,"args":{},"request":"a-1"}
+{"op":"evidence","schema":1,"args":{"hash":"00"}}
+{"op":"evidence","schema":1,"args":{"hash":"0000000000000000000000000000000000000000000000000000000000000000"}}
+{"op":"platform.notes","schema":1,"args":{}}
+{"op":"record","schema":1,"args":{"kind":"system","id":"instance"},"target":"wrong"}
+{"op":"record","schema":1,"args":{"kind":"system","id":"instance"},"request":"bad..id"}

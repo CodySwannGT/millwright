@@ -1,0 +1,40 @@
+{"op": "learning.status", "schema": 1, "args": {"project": "demo"}}
+{"op": "learning.status", "schema": 1, "args": {"project": "demo"}, "request": "st-1"}
+{"op": "learning.status", "schema": 1, "args": {"project": "demo"}, "request": "st-1"}
+{"op": "learning.status", "schema": 1, "args": {"project": "other"}}
+{"op": "learning.status", "schema": 1, "args": {"project": "none"}}
+{"op": "learning.status", "schema": 1, "args": {}}
+{"op": "learning.identity", "schema": 1, "args": {}}
+{"op": "learning.identity", "schema": 1, "args": {}, "request": "id-1"}
+{"op": "learning.trust", "schema": 1, "args": {"public": "<<6:result.public>>"}, "request": "tr-1"}
+{"op": "learning.trust", "schema": 1, "args": {"public": "<<6:result.public>>"}, "request": "tr-1"}
+{"op": "learning.trust", "schema": 1, "args": {"public": "<<6:result.public>>"}}
+{"op": "learning.trust", "schema": 1, "args": {"public": "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"}}
+{"op": "learning.trust", "schema": 1, "args": {"public": "not a key"}}
+{"op": "learning.trust", "schema": 1, "args": {"public": 5}}
+{"op": "learning.trust", "schema": 1, "args": {}}
+{"op": "learning.propose", "schema": 1, "args": {"topic": "routing"}}
+{"op": "learning.sharing", "schema": 1, "args": {"enabled": true}, "request": "sh-1"}
+{"op": "learning.sharing", "schema": 1, "args": {"enabled": true}, "request": "sh-1"}
+{"op": "learning.sharing", "schema": 1, "args": {"enabled": false}, "request": "sh-1"}
+{"op": "learning.sharing", "schema": 1, "args": {"enabled": true}}
+{"op": "learning.sharing", "schema": 1, "args": {"enabled": 1, "expected": 1}}
+{"op": "learning.sharing", "schema": 1, "args": {"enabled": true, "expected": 2}}
+{"op": "learning.propose", "schema": 1, "args": {"topic": "routing"}}
+{"op": "learning.sharing", "schema": 1, "args": {"enabled": true, "expected": 2}}
+{"op": "learning.propose", "schema": 1, "args": {"topic": "routing"}, "request": "pr-1"}
+{"op": "learning.propose", "schema": 1, "args": {"topic": "routing"}, "request": "pr-1"}
+{"op": "learning.propose", "schema": 1, "args": {"topic": "timeout"}}
+{"op": "learning.propose", "schema": 1, "args": {"topic": "unknown"}}
+{"op": "learning.propose", "schema": 1, "args": {"topic": "routing", "x": 1}}
+{"op": "learning.propose", "schema": 1, "args": {}}
+{"op": "learning.register", "schema": 1, "args": {"id": "s-new", "kind": "route", "ticket": "t1", "baseline": "base", "candidate": "cand", "metric": "elapsed", "until": 1767009000, "cases": [{"input": "q0", "expected": 0}, {"input": "q1", "expected": 1}, {"input": "q2", "expected": 2}, {"input": "q3", "expected": 3}]}, "request": "rg-1"}
+{"op": "learning.register", "schema": 1, "args": {"id": "s-new", "kind": "route", "ticket": "t1", "baseline": "base", "candidate": "cand", "metric": "elapsed", "until": 1767009000, "cases": [{"input": "q0", "expected": 0}, {"input": "q1", "expected": 1}, {"input": "q2", "expected": 2}, {"input": "q3", "expected": 3}]}, "request": "rg-1"}
+{"op": "learning.register", "schema": 1, "args": {"id": "s-new", "kind": "route", "ticket": "t1", "baseline": "base", "candidate": "cand", "metric": "elapsed", "until": 1767009000, "cases": [{"input": "q0", "expected": 0}, {"input": "q1", "expected": 1}, {"input": "q2", "expected": 2}, {"input": "q3", "expected": 3}]}}
+{"op": "learning.register", "schema": 1, "args": {"id": "s-new", "kind": "route", "ticket": "t1", "baseline": "base", "candidate": "plain", "metric": "elapsed", "until": 1767009000, "cases": [{"input": "q0", "expected": 0}, {"input": "q1", "expected": 1}, {"input": "q2", "expected": 2}, {"input": "q3", "expected": 3}]}}
+{"op": "learning.register", "schema": 1, "args": {"id": "s-new", "kind": "route", "ticket": "t1", "baseline": "base", "candidate": "cand", "metric": "elapsed", "until": 1767009000, "bogus": 1, "cases": [{"input": "q0", "expected": 0}, {"input": "q1", "expected": 1}, {"input": "q2", "expected": 2}, {"input": "q3", "expected": 3}]}}
+{"op": "learning.register", "schema": 1, "args": {"id": "s-new", "kind": "route", "ticket": "t1", "baseline": "base", "candidate": "cand", "metric": "elapsed", "until": 1767009000, "cases": [{"input": 1, "expected": 1}]}}
+{"op": "learning.run", "schema": 1, "args": {"id": "s-none"}}
+{"op": "learning.run", "schema": 1, "args": {"id": "s-new", "extra": 1}}
+{"op": "learning.run", "schema": 1, "args": {}}
+{"op": "objective.set", "schema": 1, "args": {"id": "o-x"}}

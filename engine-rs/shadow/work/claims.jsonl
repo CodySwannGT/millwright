@@ -1,0 +1,14 @@
+{"op": "configure", "schema": 1, "args": {"expected": 2, "slots": 4}}
+{"op": "status", "schema": 1, "args": {}}
+{"op": "claim", "schema": 1, "args": {"ticket": "MW-f9aa398425"}}
+{"op": "claim", "schema": 1, "args": {"ticket": "MW-edbf4b748e"}}
+{"op": "claim", "schema": 1, "args": {"ticket": "MW-c321e57443"}}
+{"op": "status", "schema": 1, "args": {"ticket": "MW-c321e57443"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "MW-f9aa398425"}}
+{"op": "run", "schema": 1, "args": {"ticket": "MW-f9aa398425", "until": "planning"}}
+{"op": "status", "schema": 1, "args": {"ticket": "MW-f9aa398425"}}
+{"op": "status", "schema": 1, "args": {}}
+{"op": "dispatch", "schema": 1, "args": {}}
+{"op": "dispatch", "schema": 1, "args": {}}
+{"op": "status", "schema": 1, "args": {}}
+{"op": "history", "schema": 1, "args": {"limit": 60}}

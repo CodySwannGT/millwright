@@ -1,0 +1,1492 @@
+[
+{
+"check": {},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": null
+},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": [
+"app"
+]
+},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"app"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": [
+"app",
+"web"
+]
+},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": []
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": "app"
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": [
+"nope"
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": [
+5
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": [
+[
+"app"
+]
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": "app"
+},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"app"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": "web"
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": "."
+},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"app"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": [
+"app"
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": [
+"app",
+5
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": [
+"web",
+"app"
+],
+"cwd": "web"
+},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {
+"components": {
+"app": 1
+}
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {
+"app": "1",
+"web": "2"
+}
+}
+},
+{
+"check": {},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": null
+},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": [
+"app"
+]
+},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"app"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": [
+"app",
+"web"
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": []
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": "app"
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": [
+"nope"
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": [
+5
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": [
+[
+"app"
+]
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": "app"
+},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"app"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": "web"
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": "."
+},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"app"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": [
+"app"
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": [
+"app",
+5
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": [
+"web",
+"app"
+],
+"cwd": "web"
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {
+"components": {
+"app": 1
+}
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": [
+"app"
+]
+}
+},
+{
+"check": {},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": null
+},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": [
+"app"
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": [
+"app",
+"web"
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": []
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": "app"
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": [
+"nope"
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": [
+5
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": [
+[
+"app"
+]
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": "app"
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": "web"
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": "."
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": [
+"app"
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": [
+"app",
+5
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": [
+"web",
+"app"
+],
+"cwd": "web"
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {
+"components": {
+"app": 1
+}
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {
+"pins": {}
+}
+},
+{
+"check": {},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": null
+},
+"expect": {
+"ok": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+]
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": [
+"app"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": [
+"app",
+"web"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": []
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": "app"
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": [
+"nope"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": [
+5
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": [
+[
+"app"
+]
+]
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": "app"
+},
+"expect": {
+"exception": "KeyError"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": "web"
+},
+"expect": {
+"exception": "KeyError"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": "."
+},
+"expect": {
+"exception": "KeyError"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": [
+"app"
+],
+"cwd": [
+"app"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": [
+"app",
+5
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": [
+"web",
+"app"
+],
+"cwd": "web"
+},
+"expect": {
+"exception": "KeyError"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+},
+{
+"check": {
+"components": {
+"app": 1
+}
+},
+"expect": {
+"error": "invalid_components"
+},
+"files": [
+"app/a.py",
+"app/sub/b.py",
+"web/c.js",
+"app",
+"apple/d",
+"readme"
+],
+"plan": {}
+}
+]

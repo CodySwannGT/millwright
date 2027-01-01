@@ -1,0 +1,37 @@
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Add the docs page", "scope": ["docs/page"], "acceptance": ["works"]}, "request": "sub-1"}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Add the docs page", "scope": ["docs/page"], "acceptance": ["works"]}, "request": "sub-1"}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Other", "scope": ["docs/page"], "acceptance": ["works"]}, "request": "sub-1"}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "  add THE docs page ", "scope": ["docs/page"], "acceptance": ["works"]}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "From a connector", "scope": ["docs/page"], "acceptance": ["works"], "dedup": "ext-1"}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "From a connector", "scope": ["docs/page"], "acceptance": ["works"], "dedup": "ext-1"}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Verified", "scope": ["docs/page"], "acceptance": ["works", "fast"], "verification": {"works": {"path": "docs/page", "exists": true}, "fast": ["unit"]}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Must change", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": {"path": "docs/page", "contains": "Hello", "must_change": true}}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Cases", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": {"check": "unit", "cases": ["a", "b"]}}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Hash", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": {"path": "docs/page", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Bad hash", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": {"path": "docs/page", "sha256": "000000000000000000000000000000000000000000000000000000000000000"}}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Bad path", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": {"path": "docs/../x", "exists": true}}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "No slash", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": {"path": "page", "exists": true}}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Unknown claim", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"other": ["unit"]}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Blank check", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": ["unit", " "]}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Repeated", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": ["unit", "unit"]}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Not dict", "scope": ["docs/page"], "acceptance": ["works"], "verification": ["unit"]}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Must be true", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": {"path": "docs/page", "exists": true, "must_change": 1}}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Blank contains", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": {"path": "docs/page", "contains": " "}}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Equals", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": {"path": "docs/page", "equals": ""}}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Exists false", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": {"path": "docs/page", "exists": false}}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Empty cases", "scope": ["docs/page"], "acceptance": ["works"], "verification": {"works": {"check": "unit", "cases": []}}}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Too many", "scope": ["docs/page"], "acceptance": [""]}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Attempts", "scope": ["docs/page"], "acceptance": ["works"], "max_attempts": 13}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Priority", "scope": ["docs/page"], "acceptance": ["works"], "priority": 1.5}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "   ", "scope": ["docs/page"], "acceptance": ["works"]}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "nope", "title": "Add the docs page", "scope": ["docs/page"], "acceptance": ["works"]}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Target", "scope": ["docs/page"], "acceptance": ["works"], "review_target": {}}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "T-A"}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-D", "expected": 1, "changes": {"scope": ["docs/T-D", "docs/more"], "acceptance": ["works", "reads well"]}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-D", "expected": 2, "changes": {"verification": {"works": {"path": "docs/T-D", "exists": true}}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-D", "expected": 3, "changes": {"acceptance": ["reads well"]}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-D", "expected": 4, "changes": {"verification": {"works": ["unit"]}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-D", "expected": 4, "changes": {"embedded_refresh": {"repository": "app", "binding": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-R", "expected": 2, "changes": {"acceptance": ["works", "ships"]}}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-D"}}
+{"op": "status", "schema": 1, "args": {}}

@@ -1,0 +1,5 @@
+{"op": "ontology.index", "schema": 1, "args": {"project": "factory"}}
+{"op": "ontology.index", "schema": 1, "args": {"project": "upgrade"}}
+{"op": "ontology.index", "schema": 1, "args": {"project": "moved"}}
+{"op": "record", "schema": 1, "args": {"kind": "index", "id": "factory"}}
+{"op": "record", "schema": 1, "args": {"kind": "index", "id": "upgrade"}}

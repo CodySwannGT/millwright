@@ -1,0 +1,5 @@
+{"op": "quality.inventory", "schema": 1, "args": {"project": "q"}}
+{"op": "quality.inventory", "schema": 1, "args": {"path": "/tmp/mw-shadow-opaque/quality/legacy"}}
+{"op": "quality.scan", "schema": 1, "args": {"project": "q"}}
+{"op": "quality.packs", "schema": 1, "args": {"project": "q"}}
+{"op": "list", "schema": 1, "args": {"kind": "quality_scan"}}

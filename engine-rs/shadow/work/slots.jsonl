@@ -1,0 +1,23 @@
+{"op": "status", "schema": 1, "args": {}}
+{"op": "explain", "schema": 1, "args": {"ticket": "<<0:result.queue.0.ticket>>"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "<<0:result.queue.1.ticket>>"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "<<0:result.queue.2.ticket>>"}}
+{"op": "dispatch", "schema": 1, "args": {"x": 1}}
+{"op": "dispatch", "schema": 1, "args": {}}
+{"op": "configure", "schema": 1, "args": {"expected": 1, "local_slots": 2}}
+{"op": "configure", "schema": 1, "args": {"expected": 1, "local_slots": true}}
+{"op": "configure", "schema": 1, "args": {"expected": 1, "local_slots": 1.0}}
+{"op": "configure", "schema": 1, "args": {"expected": 1, "local_slots": 0}}
+{"op": "configure", "schema": 1, "args": {"expected": 1, "slots": 3, "local_slots": 2}}
+{"op": "configure", "schema": 1, "args": {"expected": 2, "slots": 4}}
+{"op": "configure", "schema": 1, "args": {"expected": 3, "local_slots": 5}}
+{"op": "configure", "schema": 1, "args": {"expected": 3, "slots": 2, "local_slots": 4}}
+{"op": "configure", "schema": 1, "args": {"expected": 4, "nope": 1}}
+{"op": "status", "schema": 1, "args": {}}
+{"op": "claim", "schema": 1, "args": {}}
+{"op": "status", "schema": 1, "args": {}}
+{"op": "claim", "schema": 1, "args": {"ticket": "<<17:result.queue.0.ticket>>"}}
+{"op": "claim", "schema": 1, "args": {"ticket": "<<17:result.queue.1.ticket>>"}}
+{"op": "claim", "schema": 1, "args": {"ticket": "<<17:result.queue.2.ticket>>"}}
+{"op": "status", "schema": 1, "args": {}}
+{"op": "history", "schema": 1, "args": {"limit": 20}}
