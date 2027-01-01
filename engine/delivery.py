@@ -2157,8 +2157,9 @@ def handle(c, op, a):
     if op == "release.history":
         import delivery_baseline
 
-        require(c.role == "owner" and set(a) == {"project", "baseline"}, "denied")
-        review = delivery_baseline.archive(c, c.need("project", a["project"]), a["baseline"])
+        require(c.role == "owner" and set(a) - {"accept"} == {"project", "baseline"}, "denied")
+        review = delivery_baseline.archive(c, c.need("project", a["project"]), a["baseline"],
+                                           delivery_baseline.names(a.get("accept", [])))
         delivery_baseline.confirm_heads(c, review)
         return review
     if op == "release.request":

@@ -82,7 +82,25 @@ def entries(project, pins, git):
     require(not missing, "private_input_changed", min(missing, default=""))
 
 
+def earlier(project, pins, git, paths):
+    """These files as they were at earlier revisions, as far as they were there. Today's rules do not judge that source."""
+    limit = limits(project.get("policy", {}))[0]
+    rows = []
+    for key, root in spoken(project, pins).items():
+        for row in git(root, "ls-tree", "-rzl", pins[key], binary=True).split(b"\0")[:-1]:
+            meta, path = row.split(b"\t", 1)
+            mode, kind, oid, size = meta.split()
+            name = key + "/" + path.decode(errors="replace")
+            if name in paths and mode in (b"100644", b"100755") and int(size) < limit:
+                rows.append((root, name, int(mode[-3:], 8), oid, int(size)))
+    return read(rows, git)
+
+
 def source(project, pins, git, *, include=None):
+    return read((row for row in entries(project, pins, git) if include is None or row[1] in include), git)
+
+
+def read(rows, git):
     files = {}
 
     def load(batch):
@@ -100,9 +118,7 @@ def source(project, pins, git, *, include=None):
         require(start == len(buf), "invalid_source")
 
     batch, total = [], 0
-    for row in entries(project, pins, git):
-        if include is not None and row[1] not in include:
-            continue
+    for row in rows:
         if batch and (batch[0][0] != row[0] or total + row[4] > 16 << 20):
             load(batch)
             batch, total = [], 0

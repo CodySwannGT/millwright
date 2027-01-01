@@ -5,6 +5,7 @@ from pathlib import Path
 
 import delivery
 import delivery_cases
+import delivery_inputs
 import execution
 import delivery_checks as checks
 from delivery_scope import selected_files
@@ -82,8 +83,24 @@ def confirm_heads(c, review):
         require(publication.head(c, remote, seen["ref"]) == seen["pin"], "stale_base")
 
 
-def archive(c, project, baseline):
-    """Bind a source-only archive to the previous release and the observed Git range."""
+def broken(project, before, pins):
+    """What cannot work in the files that changed since these earlier revisions, and was not that way before."""
+    paths = set()
+    for repo, path in project["mirrors"].items():
+        names = delivery.git(path, "diff", "--no-renames", "--name-only", "-z", before[repo], pins[repo], "--", binary=True)
+        paths |= {repo + "/" + delivery_inputs.path_text(name) for name in names.split(b"\0") if name}
+    policy = project["policy"]
+    files = delivery_inputs.source(project, pins, delivery.git, include=paths)
+    found = [f for f in checks.scan(files, policy)["findings"] if f["rule"] in checks.BROKEN]
+    there = delivery_inputs.earlier(project, before, delivery.git, {f["path"] for f in found})
+    return checks.stops(files, found, there, checks.scan(there, policy)["findings"], policy)
+
+
+def archive(c, project, baseline, accept=()):
+    """Bind a source-only archive to the previous release and the observed Git range.
+
+    Nobody checked these commits. A leftover merge mark or a file that cannot be read stops them, unless the owner names it.
+    """
     policy = project["policy"]
     require(not project.get("preserved_assets") and "remote_target" not in policy
             and not any(policy.get(k) for k in ("product", "remote_checks", "destinations")),
@@ -101,15 +118,25 @@ def archive(c, project, baseline):
         base, tip = prior[repo], pins[repo]
         require(delivery.git(path, "merge-base", base, tip) == base, "nonlinear_release", repo)
         commits[repo] = sorted(delivery.git(path, "rev-list", base + ".." + tip).splitlines())
+    wrong = broken(project, prior, pins)
+    accept = sorted(accept)
+    open_ = [f for f in wrong if f["path"] not in accept]
+    require(not open_, "broken_source", "; ".join(f"{f['path']}:{f['line']} {f['observed']}" for f in open_[:5]))
+    require(set(accept) == {f["path"] for f in wrong}, "nothing_to_accept")
     scope = dict(project=project["id"], revision=project["rev"], verifier=c.instance, target="local source archive",
                  policy=report["policy"], previous=previous, from_pins=prior, pins=pins, sources=sources,
-                 measurement=digest(report), commits=commits)
-    return dict(scope, history=dict(baseline=baseline, approve=digest(scope)))
+                 measurement=digest(report), commits=commits, **(dict(accepted=wrong) if wrong else {}))
+    return dict(scope, history=dict(baseline=baseline, approve=digest(scope), **(dict(accept=accept) if accept else {})))
+
+
+def names(accept):
+    require(isinstance(accept, list) and all(isinstance(name, str) for name in accept), "invalid_accept")
+    return set(accept)
 
 
 def approved_archive(c, project, history):
-    require(isinstance(history, dict) and set(history) == {"baseline", "approve"}, "history_changed")
-    review = archive(c, project, history["baseline"])
+    require(isinstance(history, dict) and set(history) - {"accept"} == {"baseline", "approve"}, "history_changed")
+    review = archive(c, project, history["baseline"], names(history.get("accept", [])))
     require(history == review["history"] and any(review["commits"].values()), "history_changed")
     return review
 

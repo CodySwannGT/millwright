@@ -85,6 +85,14 @@ millwright release history --project site --baseline "$baseline" > review.json
 jq -e 'select(.ok) | .result' review.json
 ```
 
+The preview compares these commits with the serving release. Nobody checked them, so it stops with `broken_source` if they brought in a leftover merge mark or a file nobody can read, and names the file and line. Correct that outside, or name the files that are meant to be that way, such as a broken example for a test:
+
+```sh
+millwright release history "$(jq -nc --arg b "$baseline" '{project:"site",baseline:$b,accept:["src/tests/broken.py"]}')" > review.json
+```
+
+What you accept is listed under `accepted` and is part of what you approve. What was already in the serving release does not stop it.
+
 Compare the previous release or initial inventory, repository bindings, complete commit lists, intended tips, file exclusions and verification evidence. Inspect the actual diffs before authorizing. If approved, pass the returned `history` object unchanged. A primary queue requires a fresh sync throughout delivery.
 
 ```sh
@@ -132,7 +140,7 @@ Before any check of yours runs, the factory looks at the whole source itself. It
 | `syntax`, `manifest` (a file nobody can read) | Does not count as long as nobody changes the file | Stops the ticket |
 | `credentials`, `size`, and what your policy names, such as `advisories` or `forbidden_imports` | Stops every ticket | Stops the ticket |
 
-If the policy names anything about dependencies, a `manifest` nobody can read stops every ticket too. Old findings are under `inherited`, in the result of `check.edit` and in each verification: the first 40, and how many there are under `inherited_count`. `check.baseline` lists the first 40 of all findings under `findings`, with their number under `finding_count`. `stops` counts those that would stop a ticket.
+If the policy names anything about dependencies, a `manifest` nobody can read stops every ticket too. So does a Python file nobody can read in a folder that `forbidden_imports` names. If a ticket corrects an old line and writes the same one elsewhere in that file, there are no more of them than before, and it passes. Old findings are under `inherited`, in the result of `check.edit` and in each verification: the first 40, and how many there are under `inherited_count`. `check.baseline` lists the first 40 of all findings under `findings`, with their number under `finding_count`. `stops` counts those that would stop a ticket.
 
 ## Independent product review
 
