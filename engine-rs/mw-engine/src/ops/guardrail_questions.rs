@@ -317,6 +317,21 @@ pub fn question(name: &str) -> Option<Question> {
     questions().into_iter().find(|q| q.name == name)
 }
 
+/// `MOMENTS`: when a safeguard can run, earliest first. The report says when one does. An agent
+/// judges whether that is in time.
+pub const MOMENTS: &[(&str, &str)] = &[
+    ("agent", "while an agent works"),
+    ("commit", "before a commit"),
+    ("push", "before a push"),
+    ("post", "before a comment or message is posted"),
+    ("pull_request", "on a pull request"),
+    ("merge", "before a merge"),
+    ("main", "after a merge"),
+    ("deploy", "before or after a deployment"),
+    ("schedule", "on a schedule"),
+    ("hand", "only when somebody starts it"),
+];
+
 /// `LEADS`: what the source scan noticed can point an agent at a question. It never answers one.
 pub const LEADS: &[(&str, &[&str])] = &[
     ("behavior.pieces", &["tests"]),

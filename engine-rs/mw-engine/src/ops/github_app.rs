@@ -613,7 +613,42 @@ fn send(request: &Request, origin: &Origin) -> Result<Value, Error> {
         return Err(unavailable());
     };
     let status = response.status().as_u16();
-    require((200..300).contains(&status), &format!("http_{status}"), "")?;
+    if !(200..300).contains(&status) {
+        // GitHub also says 403 when somebody asked too often. That says nothing about what this
+        // connection may see.
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+        };
+        let often = status == 403
+            && (header("retry-after").is_some_and(|v| !v.is_empty())
+                || header("x-ratelimit-remaining").as_deref() == Some("0")
+                || {
+                    let mut start = Vec::new();
+                    let read = response
+                        .body_mut()
+                        .with_config()
+                        .limit(u64::MAX)
+                        .reader()
+                        .take(1 << 16)
+                        .read_to_end(&mut start);
+                    if read.is_err() {
+                        return Err(unavailable());
+                    }
+                    start
+                        .to_ascii_lowercase()
+                        .windows(b"rate limit".len())
+                        .any(|w| w == b"rate limit")
+                });
+        let code = if often {
+            "http_429".to_string()
+        } else {
+            format!("http_{status}")
+        };
+        return Err(Error::new(&code, ""));
+    }
     const LIMIT: u64 = 4 << 20;
     let mut raw = Vec::new();
     let read = response
@@ -1034,21 +1069,21 @@ pub fn plan(c: &mut Store, a: &Value) -> Result<(Value, Value), Error> {
     if py::truthy(&steps) {
         scope.insert("required_steps".into(), steps.clone());
     }
-    let primary = py::eq(get(&p, "tracker", &Value::Null)?, &json!(ident));
+    let lists = super::trackers::of(&p)?;
+    let primary = lists.iter().any(|t| py::eq(t, &json!(ident)));
     let hosted = match args.get("hosted") {
         Some(h) => py::truthy(h),
         None => primary,
     };
-    let syncing = has(&a["actions"], "sync")?;
     if hosted {
-        require(
-            (primary || !py::truthy(get(&p, "tracker", &Value::Null)?)) && syncing,
-            "authority_conflict",
-            "",
-        )?;
+        require(has(&a["actions"], "sync")?, "authority_conflict", "")?;
+        let this = json!({"id": ident, "provider": "github", "origin": ORIGIN,
+                          "target": item(&source, "repo")?});
+        super::trackers::single(c, &p, &this)?;
         scope.insert("hosted".into(), json!(true));
     } else {
-        require(!primary, "authority_conflict", "")?;
+        // The only list stays, so that its tickets wait instead of starting unchecked.
+        require(!primary || lists.len() > 1, "authority_conflict", "")?;
     }
     let old_truthy = py::truthy(&old);
     if old_truthy {
@@ -1112,6 +1147,16 @@ pub fn plan(c: &mut Store, a: &Value) -> Result<(Value, Value), Error> {
     }
     if !py::eq(&steps, &prior_steps) {
         proposal["previous_required_steps"] = prior_steps;
+    }
+    let hosted_now = py::truthy(app.get("hosted").unwrap_or(&Value::Null));
+    if hosted_now && !primary && !lists.is_empty() {
+        // It joins these issue lists and replaces none.
+        proposal["beside"] = json!(lists);
+    }
+    if primary && !hosted_now {
+        // Its tickets wait. These lists go on.
+        let leaves: Vec<&Value> = lists.iter().filter(|k| !py::eq(k, &json!(ident))).collect();
+        proposal["leaves"] = json!(leaves);
     }
     if old_truthy {
         let before = intake(&old)?;
@@ -1179,33 +1224,11 @@ pub fn bind(c: &mut Store, app: &Value) -> Result<(), Error> {
     }
     if !enabled.is_empty() || c.get("route", &ident)?.is_some_and(|r| py::truthy(&r)) {
         let hosted = get(app, "hosted", &Value::Bool(false))?.clone();
-        let mut updated = None;
+        let project = c.need_value("project", item(app, "project")?)?;
+        let mut changed = project.clone();
         if py::truthy(&hosted) {
-            let project = c.need_value("project", item(app, "project")?)?;
-            let tracker = get(&project, "tracker", &Value::Null)?.clone();
-            if !py::eq(&tracker, &json!(ident)) {
-                require(!py::truthy(&tracker), "authority_conflict", "")?;
-                let Value::String(pid) = item(&project, "id")? else {
-                    return Err(Error::raised("TypeError"));
-                };
-                let root = c.home.join("intelligence");
-                let rel = format!("{pid}/project/{pid}.md");
-                let page = root.join(&rel);
-                let verified = !page.is_symlink()
-                    && page.is_file()
-                    && page_read_text(&page)? == super::knowledge::page_text("project", &project)?
-                    && super::knowledge::git(
-                        &root,
-                        &["status", "--porcelain", "--", rel.as_str()],
-                    )?
-                    .is_empty();
-                require(verified, "unverified_manifest", "")?;
-                let rev = item(&project, "rev")?.as_i64().ok_or_else(|| {
-                    Error::new(mw_store::FALLBACK, "non-integer project revision")
-                })?;
-                let data = py::merge(&project, json!({"tracker": ident}));
-                let data = data.as_object().cloned().unwrap_or_default();
-                updated = Some(c.put("project", pid, &data, Some(rev))?);
+            if enabled_app {
+                changed = super::trackers::joined(&project, &json!(ident))?;
             }
             // A previous selection or installation cannot attest the new primary queue.
             c.put(
@@ -1216,7 +1239,17 @@ pub fn bind(c: &mut Store, app: &Value) -> Result<(), Error> {
                     .unwrap_or(&Map::new()),
                 None,
             )?;
+        } else if super::trackers::of(&project)?
+            .iter()
+            .any(|t| py::eq(t, &json!(ident)))
+        {
+            changed = super::trackers::without(&project, &json!(ident))?;
         }
+        require(
+            changed == project || super::knowledge::own_page(c, &project)?,
+            "unverified_manifest",
+            "",
+        )?;
         let mut route = py::merge(
             &base,
             json!({"id": ident, "provider": "github", "actions": enabled, "auth": "github-app",
@@ -1230,18 +1263,9 @@ pub fn bind(c: &mut Store, app: &Value) -> Result<(), Error> {
                    "hosted": hosted, "disclosure": "Only approved repository operations"}),
         );
         super::signals::save_route(c, &route, &Value::Null)?;
-        if let Some(updated) = updated.filter(py::truthy) {
-            super::knowledge::curate(c, "project", &updated, None)?;
-        }
+        super::trackers::save(c, &project, &changed)?;
     }
     Ok(())
-}
-
-/// `Path.read_text()`: UTF-8 with universal newlines.
-fn page_read_text(page: &std::path::Path) -> Result<String, Error> {
-    let raw = std::fs::read(page).map_err(|e| py::os_error(&e))?;
-    let text = String::from_utf8(raw).map_err(|_| Error::raised("UnicodeDecodeError"))?;
-    Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
@@ -1414,12 +1438,37 @@ pub fn binding(c: &mut Store, record: &Value) -> Result<Value, Error> {
 
 /// A tracker request on a route bound to a GitHub App.
 static LABEL_PATH: std::sync::LazyLock<crate::pylib::re::Regex> =
-    std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r"/issues/\d+/labels/[^/?#]+"));
+    std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r"/issues/(\d+)/labels/([^/?#]+)"));
 static ONE_ISSUE: std::sync::LazyLock<crate::pylib::re::Regex> = std::sync::LazyLock::new(|| {
     crate::pylib::re::Regex::new(r"/issues/\d+(/comments\?per_page=100(&page=\d+)?)?")
 });
 static ISSUE_LABELS: std::sync::LazyLock<crate::pylib::re::Regex> =
     std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r"/issues/\d+/labels"));
+
+/// `urllib.parse.unquote(text)`: `%XX` escapes as UTF-8, with a replacement character where the
+/// bytes are not UTF-8.
+fn unquote(text: &str) -> String {
+    if !text.contains('%') {
+        return text.to_string();
+    }
+    let b = text.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |x: u8| (x as char).to_digit(16);
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
 
 pub fn tracker(
     c: &mut Store,
@@ -1445,9 +1494,42 @@ pub fn tracker(
     let label = get(&app, "label", &Value::Null)?.clone();
     let actions = item(&app, "actions")?;
     if method == Some("DELETE") {
-        // One label the factory set. Nothing else can be deleted.
+        // A label that the factory put on this issue and wrote down before taking it off. Nothing
+        // else can be deleted.
+        let one = LABEL_PATH.fullmatch(&suffix);
         require(
-            body.is_none() && has(actions, "issues")? && LABEL_PATH.fullmatch(&suffix).is_some(),
+            body.is_none() && has(actions, "issues")? && one.is_some(),
+            "github_denied",
+            "",
+        )?;
+        let (number, name) = one
+            .map(|m| (m.get(1).to_string(), m.get(2).to_string()))
+            .unwrap_or_default();
+        let Value::String(rid) = item(route, "id")? else {
+            return Err(Error::raised("TypeError"));
+        };
+        let source = dig(&json!([item(route, "project")?, format!("{rid}/{number}")]))?;
+        let ticket = match c.get("source", &source)? {
+            Some(link) => get(&link, "ticket", &Value::Null)?.clone(),
+            None => Value::Null,
+        };
+        let leaving = if py::truthy(&ticket) {
+            py::hashable(&ticket)?;
+            let row = c
+                .get_value("ticket_voice", &ticket)?
+                .unwrap_or_else(|| json!({}));
+            let listed = get(&row, "leaving", &Value::Null)?.clone();
+            if py::truthy(&listed) {
+                py::iterate(&listed)?
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+        let wanted = json!(unquote(&name));
+        require(
+            py::truthy(&ticket) && leaving.iter().any(|l| py::eq(l, &wanted)),
             "github_denied",
             "",
         )?;

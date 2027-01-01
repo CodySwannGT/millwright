@@ -34,7 +34,12 @@ const FORGET: &[&str] = &[
     "mission.status",
     "quality.guardrails",
     "ontology.ask",
+    "outside.ask",
+    "outside.projects",
+    "outside.tickets",
+    "outside.list",
     "intake.status",
+    "intake.past",
     "objective.result",
     "capability.inventory",
     "github.inventory",
@@ -63,7 +68,15 @@ const PENDING: &str = "not ported yet: ";
 
 /// Python modules with a change since their port that Rust hands to Python (engine-rs/routed.json,
 /// where each entry names the change). `tests/sources.rs` keeps the two lists equal.
-pub const ROUTED: &[&str] = &["guardrail_look", "reach", "ticket_prepare", "ticket_voice"];
+pub const ROUTED: &[&str] = &[
+    "guardrail_look",
+    "host_settings",
+    "intake",
+    "outside",
+    "reach",
+    "ticket_prepare",
+    "ticket_voice",
+];
 
 /// A path that reaches a routed change: the request goes to Python before any effect, and the
 /// fallback record names the module, so how often Python still serves it can be counted.

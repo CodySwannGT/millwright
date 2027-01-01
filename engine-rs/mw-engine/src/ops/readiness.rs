@@ -946,7 +946,9 @@ pub fn report(
                 let tracker = py::get(p, "tracker", &Value::Null)?;
                 if is(&kind, "intake") && py::truthy(tracker) {
                     kind = json!("integration");
-                    name = tracker.clone();
+                    // `check["evidence"].get("route", p["tracker"])`: the list that check read.
+                    let evidence = py::at(&check, "evidence")?;
+                    name = py::get(evidence, "route", tracker)?.clone();
                 }
                 let reason = py::at(&check, "reason")?.clone();
                 if is(&kind, "automation") {

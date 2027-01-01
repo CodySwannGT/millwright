@@ -64,7 +64,11 @@ pub fn facts(
             if !py::eq(get(&f, "project")?, project) {
                 continue;
             }
-            if kind == "intake_question" && intake::told(&f)?.is_none() {
+            // What a session may read or use is no fact about the project.
+            if kind == "intake_question"
+                && (intake::told(&f)?.is_none()
+                    || !py::eq(py::get_default(&f, "kind", &json!("fact"))?, &json!("fact")))
+            {
                 continue;
             }
             let mut f = f;

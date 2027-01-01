@@ -104,6 +104,15 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
   kept-corrections logic (engine/guardrail_corrections.py) are ported. `knowledge` was routed
   from then until its port at 1.40.62: prose, credential_text and known (the index, `renew`,
   search, brief and `ontology.ask`).
+  The merge of main at 1.40.63 ported the issue lists a project trusts (`trackers`, in full), the
+  faults a working agent notices (`ticket_notice`, in full), word forms in search (`prose.forms`)
+  and the readers of the host's kept settings (`host_settings.current`, `leads`, `cite`,
+  `observe`, with the `host` evidence and `runs` of `guardrail_answers`). It routed `host_settings`
+  (reading the host: `tick` when `schedule` would read, and `guardrail.look` is Python's),
+  `outside` (every `outside.*` operation; an `outside:` token is a restricted caller) and `intake`
+  (every `intake.*` operation, for its access and tool questions, said sources and the project's
+  past). `ticket_prepare` and `ticket_voice` were routed again for their new run and move paths;
+  their summary, blocker and label checks are ported.
 - `dispatch` resolves the home first, as `engine/controller.py` does with `Path(MW_HOME).resolve()`,
   so paths stored through a linked home name the real folder in both engines.
 

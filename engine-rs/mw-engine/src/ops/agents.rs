@@ -1438,6 +1438,10 @@ pub fn launch(
         } else if let Some(beside) = super::known::put(c, at(t, "project")?, &tmp)? {
             spec["known"] = beside;
         }
+        let edits = truthy(get(&p, "response_edits")?);
+        for (k, v) in super::ticket_notice::offer(c, t, edits)? {
+            spec[k.as_str()] = v;
+        }
         if truthy(get(x, "place")?) {
             // A session on another machine (reach.launch). `run` routes those before any effect.
             return Err(crate::routed(super::reach::ROUTE));
@@ -1614,6 +1618,7 @@ pub fn launch(
     if provider != "offline" {
         let none = json!([]);
         guidance_confirm(c, t, &sent, &proposed, get_or(&r, "guidance_used", &none)?)?;
+        super::ticket_notice::take(c, t, &provider_name, &raw)?;
     }
     c.put("attempt", &xid, &with(&x, json!({"launched": true}))?, None)?;
     drop(output_dir);

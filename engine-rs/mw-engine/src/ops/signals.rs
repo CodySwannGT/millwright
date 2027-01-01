@@ -351,6 +351,7 @@ pub fn quote(x: &Value) -> String {
 pub struct Split {
     pub scheme: String,
     pub netloc: String,
+    pub path: String,
     pub query: String,
     pub fragment: String,
 }
@@ -372,6 +373,35 @@ impl Split {
 
     pub fn password(&self) -> Option<&str> {
         self.userinfo().1
+    }
+
+    /// `.port`: None without one, ValueError when it is no number from 0 to 65535.
+    pub fn port(&self) -> Result<Option<u16>, Error> {
+        let hostinfo = self
+            .netloc
+            .rsplit_once('@')
+            .map_or(self.netloc.as_str(), |x| x.1);
+        let port = match hostinfo.split_once('[') {
+            Some((_, bracketed)) => bracketed.split_once(']').map_or("", |x| x.1),
+            None => hostinfo,
+        };
+        let Some((_, port)) = port.split_once(':') else {
+            return Ok(None);
+        };
+        if port.is_empty() {
+            return Ok(None);
+        }
+        // `int(port)` accepts ASCII digits only here: Python 3.14 checks `port.isascii()` and
+        // `port.isdigit()` first.
+        if !port.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Error::raised("ValueError"));
+        }
+        // Digits beyond u64 are past 65535 as well.
+        port.parse::<u64>()
+            .ok()
+            .and_then(|n| u16::try_from(n).ok())
+            .map(Some)
+            .ok_or_else(|| Error::raised("ValueError"))
     }
 
     /// `.hostname`.
@@ -436,8 +466,10 @@ pub fn urlsplit(url: &str, lenient: bool) -> Result<Split, Error> {
         url = before.to_string();
     }
     let mut query = String::new();
-    if let Some((_, after)) = url.split_once('?') {
+    let mut path = url.clone();
+    if let Some((before, after)) = url.split_once('?') {
         query = after.to_string();
+        path = before.to_string();
     }
     if !netloc.is_ascii() && !lenient {
         return Err(Error::new(FALLBACK, "non-ASCII host"));
@@ -445,6 +477,7 @@ pub fn urlsplit(url: &str, lenient: bool) -> Result<Split, Error> {
     Ok(Split {
         scheme,
         netloc,
+        path,
         query,
         fragment,
     })
@@ -482,6 +515,7 @@ const ROUTE_KEYS: &[&str] = &[
     "service",
     "ticket",
     "thread",
+    "repo",
 ];
 
 pub fn plan(c: &mut Store, a: &Value) -> Result<Value, Error> {
@@ -557,10 +591,19 @@ pub fn plan(c: &mut Store, a: &Value) -> Result<Value, Error> {
         )?;
     }
     if py::truthy(get(a, "hosted")?) {
-        let ok = TRACKERS.contains(&provider.as_str())
-            && py::eq(py::get(&p, "tracker", &json!(id))?, &json!(id))
-            && py::within(at(a, "actions")?, &json!("sync"))?;
+        let ok =
+            TRACKERS.contains(&provider.as_str()) && py::within(at(a, "actions")?, &json!("sync"))?;
         require(ok, "authority_conflict", "")?;
+        let this = json!({"id": id, "provider": provider, "origin": origin, "target": target});
+        super::trackers::single(c, &p, &this)?;
+    }
+    if let Some(repo) = a.as_object().and_then(|m| m.get("repo")) {
+        let ok = TRACKERS.contains(&provider.as_str()) && py::within(at(&p, "mirrors")?, repo)?;
+        require(
+            ok,
+            "route_repository",
+            "repo names the repository of this project that the issue list belongs to.",
+        )?;
     }
     let mut route = Map::new();
     for k in ROUTE_KEYS {
@@ -823,7 +866,26 @@ fn get_or_default(x: &Value, key: &str, default: Value) -> Result<Value, Error> 
     Ok(if py::truthy(v) { v.clone() } else { default })
 }
 
-/// `tracked(c, r, facts=False)`: every issue.
+/// `FIXED`: the words for an issue that was done.
+const FIXED: [&str; 9] = [
+    "done",
+    "fixed",
+    "complete",
+    "completed",
+    "resolved",
+    "closed",
+    "released",
+    "deployed",
+    "shipped",
+];
+
+/// `.casefold()` of a value that has to be text.
+fn text_of(v: &Value) -> Result<&str, Error> {
+    v.as_str().ok_or_else(|| Error::raised("AttributeError"))
+}
+
+/// `tracked(c, r, facts=False)`: every issue. With facts, also its status or labels, whether
+/// somebody outside opened it, and whether it was done.
 pub fn tracked(c: &mut Store, r: &Value, facts: bool) -> Result<Vec<Row>, Failed> {
     let provider = at(r, "provider")?.clone();
     let target = at(r, "target")?.clone();
@@ -881,6 +943,8 @@ pub fn tracked(c: &mut Store, r: &Value, facts: bool) -> Result<Vec<Row>, Failed
                 let closed = at(x, "state")? == "closed";
                 let body = get_or_default(x, "body", json!(""))?;
                 let fact = if facts {
+                    let finished =
+                        closed && !one_of(get(x, "state_reason")?, &["not_planned", "duplicate"]);
                     let mut marks = Vec::new();
                     for item in py::iterate(at(x, "labels")?)? {
                         marks.push(at(&item, "name")?.clone());
@@ -889,8 +953,10 @@ pub fn tracked(c: &mut Store, r: &Value, facts: bool) -> Result<Vec<Row>, Failed
                     let author = get(&user, "login")?.clone();
                     let association = get(x, "author_association")?;
                     let outside = !one_of(association, &["OWNER", "MEMBER", "COLLABORATOR"]);
-                    Some(json!({"marks": marks, "author": author, "default": false,
-                                "outside": outside}))
+                    Some(
+                        json!({"finished": finished, "marks": marks, "author": author,
+                                "default": false, "outside": outside}),
+                    )
                 } else {
                     None
                 };
@@ -963,8 +1029,8 @@ pub fn tracked(c: &mut Store, r: &Value, facts: bool) -> Result<Vec<Row>, Failed
                     let name = at(at(&x, "state")?, "name")?.clone();
                     let outside = py::truthy(get(&x, "externalUserCreator")?);
                     let default = py::eq(&name, &default);
-                    Some(json!({"marks": [name], "author": null, "outside": outside,
-                                "default": default}))
+                    Some(json!({"finished": state == "completed", "marks": [name],
+                                "author": null, "outside": outside, "default": default}))
                 } else {
                     None
                 };
@@ -986,7 +1052,7 @@ pub fn tracked(c: &mut Store, r: &Value, facts: bool) -> Result<Vec<Row>, Failed
             let mut query = json!({
                 "jql": format!("project = \"{}\" ORDER BY created ASC", py::str(&target)),
                 "fields": if facts {
-                    json!(["summary", "updated", "status", "priority", "description", "creator", "reporter"])
+                    json!(["summary", "updated", "status", "priority", "description", "creator", "reporter", "resolution"])
                 } else {
                     json!(["summary", "updated", "status", "priority", "description"])
                 },
@@ -1024,6 +1090,18 @@ pub fn tracked(c: &mut Store, r: &Value, facts: bool) -> Result<Vec<Row>, Failed
                 );
                 let body = json!(canon(get(&f, "description")?)?);
                 let fact = if facts {
+                    // "Won't Do" or "Canceled" says that somebody decided against it. Projects
+                    // have names of their own, so an unknown one counts as that too. Either of
+                    // the two may be the only one that says it.
+                    let finished = closed && {
+                        let status = text_of(at(at(&f, "status")?, "name")?)?;
+                        let resolution = get_or_default(&f, "resolution", json!({}))?;
+                        let said = get_or_default(&resolution, "name", json!("Done"))?;
+                        let said = text_of(&said)?;
+                        [casefold(status), casefold(said)]
+                            .iter()
+                            .all(|w| FIXED.contains(&w.as_str()))
+                    };
                     let name = at(at(&f, "status")?, "name")?.clone();
                     let mut outside = false;
                     for who in ["creator", "reporter"] {
@@ -1033,8 +1111,10 @@ pub fn tracked(c: &mut Store, r: &Value, facts: bool) -> Result<Vec<Row>, Failed
                             break;
                         }
                     }
-                    Some(json!({"marks": [name], "author": null, "default": null,
-                                "outside": outside}))
+                    Some(
+                        json!({"finished": finished, "marks": [name], "author": null,
+                                "default": null, "outside": outside}),
+                    )
                 } else {
                     None
                 };
@@ -3164,11 +3244,15 @@ fn conversation(c: &mut Store, r: &Value, x: &Value, actor: &str) -> Result<Valu
             "Create or select an issue in the hosted tracker and supply its route/ID.",
         )?;
         let link = c.get("source", &dig(&json!([at(&project, "id")?, external]))?)?;
-        let ok = link.as_ref().is_some_and(py::truthy)
-            && py::eq(
-                at(link.as_ref().unwrap_or(&NONE), "route")?,
-                at(&project, "tracker")?,
-            );
+        let ok = match link.as_ref().filter(|l| py::truthy(l)) {
+            Some(l) => {
+                let route = at(l, "route")?;
+                super::trackers::of(&project)?
+                    .iter()
+                    .any(|t| py::eq(t, route))
+            }
+            None => false,
+        };
         require(ok, "pending_sync", "")?;
         let link = link.unwrap_or_default();
         return Ok(json!({"ticket": at(&link, "ticket")?, "linked": true, "authorized": false}));
@@ -3527,14 +3611,8 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         }
         if py::truthy(get(&r, "hosted")?) {
             let p = c.need_value("project", at(&r, "project")?)?;
-            let id = key_of(at(&p, "id")?)?.to_string();
-            put(
-                c,
-                "project",
-                &id,
-                &with(&p, json!({"tracker": at(&r, "id")?})),
-                None,
-            )?;
+            let joined = super::trackers::joined(&p, at(&r, "id")?)?;
+            super::trackers::save(c, &p, &joined)?;
         }
         let zero = json!(0);
         return save_route(c, &r, py::get(a, "expected", &zero)?);
@@ -3564,8 +3642,10 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
             "ontology.search",
             &json!({"project": pid, "query": "webhook integration workflow"}),
         )?;
+        let lists = super::trackers::of(&p)?;
         return Ok(
-            json!({"routes": routes, "tracker": tracker, "sources": at(&found, "sources")?}),
+            json!({"routes": routes, "tracker": tracker, "trackers": lists,
+                         "sources": at(&found, "sources")?}),
         );
     }
     if op.starts_with("signals.") && op != "signals.accept" {
@@ -3607,6 +3687,7 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     if op == "integrations.remove" {
         require(py::truthy(get(&r, "owned")?), "not_owned", "")?;
         let id = key_of(at(&r, "id")?)?.to_string();
+        super::ticket_start::start_anew(c, at(&r, "project")?, std::slice::from_ref(&id))?;
         if py::truthy(get(&r, "hosted")?) {
             put(
                 c,
@@ -3615,6 +3696,9 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
                 &json!({"complete": false, "reason": "disabled"}),
                 None,
             )?;
+            let p = c.need_value("project", at(&r, "project")?)?;
+            let left = super::trackers::without(&p, at(&r, "id")?)?;
+            super::trackers::save(c, &p, &left)?;
         }
         let expected = at(a, "expected")?;
         return put_expected(

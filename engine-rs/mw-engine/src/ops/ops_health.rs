@@ -1169,7 +1169,11 @@ pub fn investigate(
     }
     for kind in ["binding", "grant", "access", "profile"] {
         for r in c.all(kind)? {
-            if !py::truthy(py::get(&r, "enabled", &json!(true))?) {
+            // A key of a place outside may end whenever the owner wants. outside.list shows it.
+            // The factory works on.
+            if !py::truthy(py::get(&r, "enabled", &json!(true))?)
+                || py::truthy(py::get(&r, "outside", &Value::Null)?)
+            {
                 continue;
             }
             if let Some(expires) = r.get("expires")

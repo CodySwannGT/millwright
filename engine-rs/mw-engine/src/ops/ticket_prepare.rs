@@ -36,6 +36,8 @@ fn is(v: &Value, x: &str) -> bool {
 /// The name of this module's routed change.
 pub const ROUTE: &str = "ticket_prepare";
 pub const KIND: &str = "ticket_fill";
+/// What stopped a project's last round of `schedule`, said once.
+pub const BLOCKED: &str = "ticket_fill_problem";
 
 /// `ticket_prepare.AGENT`: the most each number may be.
 const AGENT: [(&str, i64); 3] = [("revision", 1 << 53), ("until", 1 << 53), ("seconds", 7200)];
@@ -157,6 +159,12 @@ pub fn scheduled(c: &Store) -> Result<bool, Error> {
     if !c.all(KIND)?.is_empty() {
         return Ok(true);
     }
+    // A project that failed last time is tried again, and the record of it cleared when it passes.
+    for row in c.all(BLOCKED)? {
+        if truthy(&get(&row, "why")?) {
+            return Ok(true);
+        }
+    }
     for rule in &rules {
         if !is(at(rule, "tickets")?, "ask") && truthy(&get(rule, "agent")?) {
             return Ok(true);
@@ -195,5 +203,16 @@ pub fn summary(c: &Store, project: &Value) -> Result<Value, Error> {
         }
     }
     failed.truncate(20);
-    Ok(json!({"counts": counts, "need_a_person": failed}))
+    let mut out = Map::new();
+    // `c.get(BLOCKED, project, {}).get("why")`: what stopped this project's last round.
+    let blocked = match c.get_value(BLOCKED, project)? {
+        Some(row) => get(&row, "why")?,
+        None => Value::Null,
+    };
+    if truthy(&blocked) {
+        out.insert("problem".into(), blocked);
+    }
+    out.insert("counts".into(), Value::Object(counts));
+    out.insert("need_a_person".into(), json!(failed));
+    Ok(Value::Object(out))
 }

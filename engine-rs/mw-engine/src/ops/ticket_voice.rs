@@ -114,6 +114,34 @@ pub fn validate(c: &Store, project: &Value, rule: &Value, value: &Value) -> Resu
         "tracker_read_only",
         "This project's tracker connection may only read. Allow it to write issues first.",
     )?;
+    // Taking this one off after a move would also take the ticket out of the factory's list.
+    let mut labels = Vec::new();
+    for r in c.all("route")? {
+        if !eq(at(&r, "project")?, project) {
+            continue;
+        }
+        let Some(app) = r.get("github_app").filter(|a| truthy(a)) else {
+            continue;
+        };
+        let label = match c.get_value("github_app", app)? {
+            Some(found) => found.get("label").cloned().unwrap_or(Value::Null),
+            None => Value::Null,
+        };
+        labels.push(if truthy(&label) {
+            casefold(
+                label
+                    .as_str()
+                    .ok_or_else(|| Error::raised("AttributeError"))?,
+            )
+        } else {
+            String::new()
+        });
+    }
+    require(
+        !labels.iter().any(|l| names.contains(l)),
+        "status_conflict",
+        "The GitHub App uses this label to tell which issues are the factory's. Choose another one for the status.",
+    )?;
     Ok(Value::Object(out))
 }
 

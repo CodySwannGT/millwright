@@ -118,19 +118,56 @@ pub fn named(values: &[&Value], asked: &BTreeSet<String>) -> BTreeSet<String> {
     out
 }
 
+/// `_HISS`: after these an "e" comes before the "s": boxes, matches.
+const HISS: [&str; 5] = ["s", "x", "z", "ch", "sh"];
+
+fn hisses(word: &str) -> bool {
+    HISS.iter().any(|h| word.ends_with(h))
+}
+
+/// `word[:-n]` in characters.
+fn drop_last(word: &str, n: usize) -> &str {
+    let keep = word.chars().count().saturating_sub(n);
+    let end = word.char_indices().nth(keep).map_or(word.len(), |(i, _)| i);
+    &word[..end]
+}
+
+/// `forms(asked)`: the same words for one and for many. Who asks about refunds means what is
+/// written about a refund.
+pub fn forms(asked: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for word in asked {
+        if chars(word) < 3 || !text::isalpha(word) || *word != casefold(word) {
+            continue;
+        }
+        found.insert(format!("{word}{}", if hisses(word) { "es" } else { "s" }));
+        if word.ends_with('y') {
+            found.insert(format!("{}ies", drop_last(word, 1)));
+        }
+        if word.ends_with("ies") {
+            found.insert(format!("{}y", drop_last(word, 3)));
+        }
+        if word.ends_with('s') && !["ss", "us", "is"].iter().any(|e| word.ends_with(e)) {
+            found.insert(drop_last(word, 1).to_string());
+            if word.ends_with("es") && hisses(drop_last(word, 2)) {
+                found.insert(drop_last(word, 2).to_string());
+            }
+        }
+    }
+    found
+        .into_iter()
+        .filter(|w| chars(w) > 2 && !asked.contains(w) && !filler(w))
+        .collect()
+}
+
 /// `missing(asked, page)`: the words of a question that a page does not have, so that a reader
 /// sees how far the page answers it.
 pub fn missing(asked: &BTreeSet<String>, page: &HashMap<String, usize>) -> Vec<String> {
     asked
         .iter()
         .filter(|w| {
-            let forms = [
-                w.to_string(),
-                format!("{w}s"),
-                w.strip_suffix('s').unwrap_or(w).to_string(),
-                w.strip_suffix("es").unwrap_or(w).to_string(),
-            ];
-            !forms.iter().any(|f| page.contains_key(f))
+            let one = BTreeSet::from([w.to_string()]);
+            !(page.contains_key(w.as_str()) || forms(&one).iter().any(|f| page.contains_key(f)))
         })
         .cloned()
         .collect()
@@ -760,6 +797,75 @@ mod tests {
             out.push((path.to_string(), body.to_string()));
         }
         out
+    }
+
+    #[test]
+    fn forms_match_python() {
+        // One word at a time and all together: singular and plural forms, hissing endings, words
+        // too short or not lowercase letters, filler, and the words that `missing` looks for.
+        let words = [
+            "refunds",
+            "refund",
+            "box",
+            "boxes",
+            "match",
+            "matches",
+            "wish",
+            "wishes",
+            "buzz",
+            "policy",
+            "policies",
+            "bus",
+            "class",
+            "analysis",
+            "its",
+            "yes",
+            "ties",
+            "tie",
+            "as",
+            "us",
+            "ox",
+            "Refunds",
+            "caf\u{e9}s",
+            "na\u{ef}ve",
+            "x2s",
+            "data",
+            "fees",
+            "sees",
+            "lies",
+            "ies",
+            "ss",
+            "\u{3c3}\u{3bf}\u{3c6}\u{3af}\u{3b1}s",
+            "stra\u{df}es",
+            "ies",
+            "sys",
+            "quizzes",
+            "these",
+            "was",
+        ];
+        let page: HashMap<String, usize> = [
+            "refund", "boxes", "match", "wish", "policies", "class", "tie", "fee", "quiz",
+        ]
+        .iter()
+        .map(|w| (w.to_string(), 1))
+        .collect();
+        let script = "import json, sys\nsys.path.insert(0, 'engine')\nimport prose\n\
+             d = json.load(sys.stdin)\n\
+             out = [sorted(prose.forms({w})) for w in d['words']]\n\
+             out.append(sorted(prose.forms(set(d['words']))))\n\
+             out.append(prose.missing(set(d['words']), d['page']))\n\
+             print(json.dumps(out))\n";
+        let input = json!({"words": words.to_vec(), "page": page}).to_string();
+        let out = run_python(&["-c", script], input.as_bytes(), &root());
+        let want: Value = serde_json::from_slice(&out).expect("json");
+        let mut got: Vec<Value> = words
+            .iter()
+            .map(|w| json!(forms(&BTreeSet::from([w.to_string()]))))
+            .collect();
+        let all: BTreeSet<String> = words.iter().map(|w| w.to_string()).collect();
+        got.push(json!(forms(&all)));
+        got.push(json!(missing(&all, &page)));
+        assert_eq!(Value::Array(got), want);
     }
 
     #[test]

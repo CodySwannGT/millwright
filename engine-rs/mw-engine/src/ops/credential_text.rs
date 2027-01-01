@@ -155,6 +155,14 @@ pub fn places(text: &str) -> Vec<usize> {
         .iter()
         .map(|m| char_at(&lowered, m.start()))
         .collect();
+    out.extend(values(text));
+    out
+}
+
+/// `values(text)`: where a text holds something that looks like a credential itself. Its name
+/// alone does not count.
+pub fn values(text: &str) -> Vec<usize> {
+    let mut out = Vec::new();
     for pattern in [&*SHAPE, &*super::intake::KEY, &*super::intake::CREDENTIAL] {
         out.extend(
             pattern

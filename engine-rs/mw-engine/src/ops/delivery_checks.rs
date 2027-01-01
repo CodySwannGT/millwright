@@ -161,11 +161,16 @@ impl Secret {
 
     /// `SECRET.sub(b"[redacted]", data)`.
     pub fn redact(&self, data: &[u8]) -> Vec<u8> {
+        self.sub(b"[redacted]", data)
+    }
+
+    /// `SECRET.sub(replacement, data)` for a replacement without group references.
+    pub fn sub(&self, replacement: &[u8], data: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(data.len());
         let mut at = 0;
         while let Some((start, end)) = self.find_at(data, at) {
             out.extend_from_slice(&data[at..start]);
-            out.extend_from_slice(b"[redacted]");
+            out.extend_from_slice(replacement);
             at = end;
         }
         out.extend_from_slice(&data[at..]);

@@ -319,6 +319,54 @@ pub fn page_text(kind: &str, obj: &Value) -> Result<String, Error> {
     ))
 }
 
+/// `own_page(c, p)`: whether the page of this project is one that the factory wrote, now or
+/// earlier. What somebody edited is not.
+pub fn own_page(c: &Store, p: &Value) -> Result<bool, Error> {
+    let root = c.home.join("intelligence");
+    let id = safe(item(p, "id")?)?;
+    let page = root.join(&id).join("project").join(format!("{id}.md"));
+    if is_symlink(&page) || !page.is_file() {
+        return Ok(false);
+    }
+    let rel = page
+        .strip_prefix(&root)
+        .map_err(|_| Error::raised("ValueError"))?
+        .to_string_lossy()
+        .into_owned();
+    if !git(&root, &["status", "--porcelain", "--", &rel])?.is_empty() {
+        return Ok(false);
+    }
+    // `page.read_text()`: UTF-8 with universal newlines.
+    let raw = std::fs::read(&page).map_err(|e| py::os_error(&e))?;
+    let text = String::from_utf8(raw)
+        .map_err(|_| Error::raised("UnicodeDecodeError"))?
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let mut rows = c
+        .db()
+        .prepare("select data from events where kind='project' and id=? order by seq desc")
+        .map_err(py::sql_error)?;
+    let key = key_text(item(p, "id")?)?.to_string();
+    let data = rows
+        .query_map([key], |r| r.get::<_, String>(0))
+        .map_err(py::sql_error)?;
+    for row in data {
+        let row = row.map_err(py::sql_error)?;
+        let event: Value =
+            serde_json::from_str(&row).map_err(|_| Error::raised("JSONDecodeError"))?;
+        let body = item(&event, "body")?;
+        if !py::truthy(body) {
+            continue;
+        }
+        if py::truthy(py::get_opt(body, "project")?.unwrap_or(&Value::Null))
+            && page_text("project", body)? == text
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn curate(c: &Store, kind: &str, obj: &Value, root: Option<&Path>) -> Result<Value, Error> {
     let default = c.home.join("intelligence");
     let root = root.unwrap_or(&default);
@@ -1331,6 +1379,9 @@ pub fn search(
     let phrase = words(item(a, "query")?);
     let asked = prose::telling(item(a, "query")?);
     let terms: HashSet<&str> = asked.iter().map(String::as_str).collect();
+    // They count as another name does: after the words that somebody used.
+    let near: HashSet<String> = prose::forms(&asked).into_iter().collect();
+    let either = |w: &str| terms.contains(w) || near.contains(w);
     let twelve = json!(12);
     let limit = get(a, "limit", &twelve)?;
     let limit = match limit {
@@ -1371,13 +1422,14 @@ pub fn search(
             let empty = json!("");
             let meaning = get(&f, "meaning", &empty)?;
             let meaning_words = words(meaning);
-            if names.iter().any(|n| terms.contains(n.as_str()))
-                || text::split(&meaning_words)
-                    .iter()
-                    .any(|t| terms.contains(t))
+            if names.iter().any(|n| either(n))
+                || text::split(&meaning_words).iter().any(|t| either(t))
                 || !prose::named(&[meaning], &asked).is_empty()
             {
-                aliases.entry(scope.clone()).or_default().extend(names);
+                aliases
+                    .entry(scope.clone())
+                    .or_insert_with(|| near.clone())
+                    .extend(names);
             }
         }
         candidates.push((kind, f, scope, parts));
@@ -1407,12 +1459,11 @@ pub fn search(
         ]))
     };
 
-    let none = HashSet::new();
     let mut facts = Vec::new();
     for (kind, f, scope, parts) in candidates {
         if let Some(Value::Array(mut rank)) = score(
             &parts,
-            aliases.get(&scope).unwrap_or(&none),
+            aliases.get(&scope).unwrap_or(&near),
             kind == "decision",
         ) {
             rank.push(json!(kind));
@@ -1422,7 +1473,11 @@ pub fn search(
     }
 
     let mut sources = Vec::new();
-    let expanded: HashSet<String> = aliases.values().flatten().cloned().collect();
+    let expanded: HashSet<String> = near
+        .iter()
+        .chain(aliases.values().flatten())
+        .cloned()
+        .collect();
     let (mut documents, mut lines) = (Vec::new(), Vec::new());
     for r in py::iterate(&index_rows::read(c, &idx)?)? {
         if py::eq(item(&r, "kind")?, &json!(prose::KIND)) {
@@ -1635,6 +1690,10 @@ pub fn brief(c: &mut Store, t: &Value, role: &Value) -> Result<Value, Error> {
         "value",
     ] {
         work.insert(k.into(), py::get_opt(t, k)?.cloned().unwrap_or(Value::Null));
+    }
+    let opened = super::trackers::opened_in(c, &p, t)?;
+    if py::truthy(&opened) {
+        work.insert("issue_from".into(), opened);
     }
     out.insert("work".into(), Value::Object(work));
     let mut intent = Vec::new();

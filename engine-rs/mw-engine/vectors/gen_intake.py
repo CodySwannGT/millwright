@@ -171,6 +171,15 @@ for p, asked, kept in [
     (P, QUESTIONS[1:3], []),
 ]:
     add("words.fix", [p, asked, kept], words.fix)
+# Where the project's past is (intake_past.view): addresses, issue lists, changes shown of all named, unreadable
+# histories, and whether "elsewhere" was asked.
+PAST = dict(repositories=[dict(repo="app", address="https://github.com/o/app"), dict(repo="lib")],
+            issues=[dict(provider="github", where="  o/app\n issues ")], changes=[{"x": 1}], named=4, unreadable=["lib"])
+for before, asked in [
+    (PAST, []), (PAST, [dict(QUESTIONS[0], key="elsewhere")]), (dict(PAST, changes=[{"x": 1}], named=1), QUESTIONS),
+    (dict(repositories=[], issues=[], changes=[], named=0), []), (None, []), ({}, []),
+]:
+    add("words.fix", [P, asked, [], before], words.fix)
 for name in sorted(words.STEPS):
     add("words.step", [name], lambda n: words.STEPS[n])
 for name in ("TRY", "REPAIR", "GRADE", "LIMITS", "CREDENTIAL", "WORKER"):
