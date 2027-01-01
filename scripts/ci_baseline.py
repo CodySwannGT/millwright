@@ -19,23 +19,34 @@ class Unavailable(Exception):
     pass
 
 
+def project(kind, fields):
+    # The page's own type travels with it, so that read() can refuse an object or null in Python.
+    return ("{total_count, kind: (." + kind + "|type), "
+            "rows: (if (." + kind + "|type) == \"array\" then [." + kind + "[] | {" + fields + "}] else null end)}")
+
+
+def read(result, bound):
+    """The rows and how many are left, from one projected page; only a native array of rows counts."""
+    rows, total = result["rows"], result["total_count"]
+    if (result["kind"] == "array" and isinstance(rows, list) and len(rows) <= bound and all(isinstance(r, dict) for r in rows)
+            and type(total) is int and total >= len(rows)):
+        return rows, total - len(rows)
+    raise Unavailable()
+
+
 def page(path, kind, bound, *, fields=None):
     fields = fields or ("id,run_attempt,conclusion" if kind == "workflow_runs" else
                         "labels,created_at,started_at,completed_at,conclusion,status,run_attempt,"
                         "runner_id,runner_group_id,runner_name:(if .runner_name == \"\" then \"\" else null end),"
                         "runner_group_name:(if .runner_group_name == \"\" then \"\" else null end),"
                         "steps:(if .steps == [] then [] else null end)")
-    projection = "{total_count, rows: [." + kind + "[] | {" + fields + "}]}"
+    projection = project(kind, fields)
     env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", GH_DEBUG="")
     try:
         raw = subprocess.run(["gh", "api", "--hostname", "github.com", "--method", "GET", path + f"&per_page={bound}",
                               "--jq", projection], stdin=subprocess.DEVNULL, capture_output=True,
                              check=True, timeout=20, env=env)
-        result = json.loads(raw.stdout)
-        rows, total = result["rows"], result["total_count"]
-        if (isinstance(rows, list) and len(rows) <= bound and all(isinstance(r, dict) for r in rows)
-                and type(total) is int and total >= len(rows)):
-            return rows, total - len(rows)
+        return read(json.loads(raw.stdout), bound)
     except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
         pass
     raise Unavailable()

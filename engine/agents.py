@@ -11,10 +11,12 @@ import tempfile
 import time
 from pathlib import Path
 
+import agent_limit
 import delivery_checks as checks
 import delivery_inputs
 import economy
 import guidance_delivery
+import known
 import worker_io
 import response_edits
 import scopes
@@ -419,6 +421,8 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
             limit = route["limits"]["storage"]
             if p.get("response_edits"):
                 spec["response"] = response_edits.offer(t["scope"], paths, prior)
+            elif beside := known.put(c, t["project"], tmp):
+                spec["known"] = beside
             cmd, name = native(c, p, spec, tmp, limit)
             env["DOCKER_HOST"] = checks.private_docker()
             if p.get("metered"):
@@ -457,6 +461,8 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         active = current(c, t["id"])
         require(active["id"] == x["id"] and active["fence"] == x["fence"], "stale_attempt")
         require(c.need("profile", p["id"])["rev"] == p["rev"], "profile_changed")
+        if not exhausted:
+            agent_limit.worked(c, x)
         # A rejected edit still consumed resources. Preserve observations before validation.
         x = c.put("attempt", x["id"], dict(active, launching=False, session=r.get("session"),
                   observed=r, usage=dict(r["usage"], model=r.get("model"), effort=r.get("effort"))))
