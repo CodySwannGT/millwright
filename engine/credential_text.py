@@ -79,10 +79,15 @@ def _small(text):
 
 def places(text):
     """Where a text names a credential, or holds something that looks like a key or an address with a password in it."""
+    yield from (found.start() for found in NAME.finditer(_small(text)))
+    yield from values(text)
+
+
+def values(text):
+    """Where a text holds something that looks like a credential itself. Its name alone does not count."""
     import intake
     from delivery_checks import SECRET
 
-    yield from (found.start() for found in NAME.finditer(_small(text)))
     for pattern in (_SHAPE, intake._KEY, intake._CREDENTIAL):
         yield from (found.start() for found in pattern.finditer(text))
     yield from (found.start() for found in SECRET.finditer(text.encode("latin-1", errors="replace")))

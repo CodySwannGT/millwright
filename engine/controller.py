@@ -171,6 +171,7 @@ def invoke(q, *, timer=False):
                     "outside.tickets",
                     "outside.list",
                     "intake.status",
+                    "intake.past",
                     "objective.result",
                     "capability.inventory",
                     "github.inventory",
