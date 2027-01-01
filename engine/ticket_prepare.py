@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import tempfile
 
+import agent_limit
 import delivery_checks
 import delivery_cases
 import scopes
@@ -20,7 +21,8 @@ GAPS = {"missing_value", "missing_scope", "missing_acceptance", "missing_outcome
         "source_changed"}
 FIELDS = ("value", "scope", "acceptance", "verification", "instructions", "risk")
 # A version that does not know this job takes it for advice, stops before any agent starts and says "scope".
-CHANGED = {None, "prepare_not_approved", "ticket_changed", "ineligible", "stale_intent", "scope"}
+# Another one suspends it at the agent's limit and says "quota". Here it waits instead.
+CHANGED = {None, "prepare_not_approved", "ticket_changed", "ineligible", "stale_intent", "scope", "quota"}
 PASSING = {"unavailable", "agent_failed", "driver_lost", "launch_reconcile", "budget_exhausted", "CREDENTIAL_SCOPE"}
 RUNS, QUESTIONS, ASSUMPTIONS, PATHS, REPORT = 3, 3, 10, 20, 256 << 10
 # Only this puts in what the factory showed. Whatever else somebody answers is for the agent to read.
@@ -185,7 +187,8 @@ def _start(c, p, rule):
     import work
 
     agent, used = rule["agent"], ticket_start.Usage(c).of(p["id"])
-    if used["seconds"] + agent["seconds"] > rule["limits"]["day_seconds"]:
+    if (used["seconds"] + agent["seconds"] > rule["limits"]["day_seconds"]
+            or agent_limit.until(c, c.get("profile", agent["profile"], {}))):
         return
     reads = work._QueueReads(c)
     for t in work.order(c):
