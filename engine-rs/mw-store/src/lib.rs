@@ -219,6 +219,24 @@ pub fn uid() -> String {
     random_hex()
 }
 
+/// `secrets.token_hex(32)` for a key that `engine-rs/shadow/python_entry.py` pins to two seeded
+/// IDs in Python (`outside` keys): shadow builds with MW_SHADOW_SEED do the same, so both twins
+/// hold the same key. Every other build reads the OS random source.
+pub fn key_hex32() -> Result<String, Error> {
+    #[cfg(feature = "shadow")]
+    if std::env::var_os("MW_SHADOW_SEED").is_some() {
+        return Ok(format!("{}{}", uid(), uid()));
+    }
+    let mut bytes = [0u8; 32];
+    File::open("/dev/urandom")
+        .and_then(|mut f| {
+            use std::io::Read;
+            f.read_exact(&mut bytes)
+        })
+        .map_err(|_| Error::raised("OSError"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// 16 random bytes as hex. Unlike `uid`, never part of the shadow ID sequence: Python names
 /// staged files with `tempfile`, which does not draw from `core.uid`.
 fn random_hex() -> String {

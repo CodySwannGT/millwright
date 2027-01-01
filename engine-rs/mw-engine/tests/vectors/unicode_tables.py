@@ -1,7 +1,9 @@
 """Print the Unicode tables the Rust port embeds, from this Python's own str predicates.
 
 Run: python3 -I -B unicode_tables.py NAME, where NAME is `printable` (ranges where
-str.isprintable() is False) or `word` (ranges where c.isalnum() or c == "_", the sre \\b class).
+str.isprintable() is False), `word` (ranges where c.isalnum() or c == "_", the sre \\b class), or
+a general category class of unicodedata.category: `other` (C: Cc, Cf, Cs, Co, Cn), `symbol` (S)
+or `lms` (a letter, a mark or a symbol).
 """
 import sys
 import unicodedata
@@ -9,6 +11,9 @@ import unicodedata
 PREDICATES = {
     "printable": lambda c: not c.isprintable(),
     "word": lambda c: c.isalnum() or c == "_",
+    "other": lambda c: unicodedata.category(c)[0] == "C",
+    "symbol": lambda c: unicodedata.category(c)[0] == "S",
+    "lms": lambda c: unicodedata.category(c)[0] in "LMS",
 }
 
 
