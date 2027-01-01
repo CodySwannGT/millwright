@@ -4001,6 +4001,8 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
     }
     if !truthy(at(&c.need("system", "instance")?, "paused")?) {
         readiness_schedule(c)?;
+        // `guardrail_look.schedule` is Python's; `tick_routes` sends a tick that would run it.
+        super::host_settings::schedule(c)?;
         // Recovery of exposure must not wait for a qualified dispatch worker.
         let autonomous = truthy(at(&c.need("system", "instance")?, "autonomous")?);
         delivery_expire_flags(c, !autonomous)?;
@@ -4145,10 +4147,6 @@ fn tick_routes(c: &Store) -> Result<(), Error> {
     let paused = truthy(at(&sys, "paused")?);
     if super::guardrail_look::scheduled(c)? {
         return Err(crate::routed(super::guardrail_look::ROUTE));
-    }
-    // `host_settings.schedule` reads the host once a day for a project that somebody examines.
-    if !paused && super::host_settings::scheduled(c)? {
-        return Err(crate::routed(super::host_settings::ROUTE));
     }
     if super::ticket_prepare::scheduled(c)? {
         return Err(crate::routed(super::ticket_prepare::ROUTE));
