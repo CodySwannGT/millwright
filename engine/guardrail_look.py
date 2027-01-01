@@ -225,7 +225,7 @@ def look(c, p, a, state, view, alone=False):
                 unread_repositories=unread)
 
 
-def _follow(p, rows, old, new):
+def _follow(p, rows, old, new, saw):
     """Find cited lines again when the project moved on during the look. A changed line has to be read again."""
     places = set()
     for row in rows:
@@ -241,6 +241,8 @@ def _follow(p, rows, old, new):
     before, after = (answers._lines(p, pins, places)[0] if places else {} for pins in (old, new))
 
     def current(item):
+        if item["kind"] == "host":
+            return host_settings.seen(saw, item)
         repo, path, line = item.get("repo"), item.get("path"), item.get("line")
         if not isinstance(repo, str) or not isinstance(path, str) or type(line) is not int:
             return item
@@ -285,7 +287,7 @@ def _row(row, current, alone, known):
     listed = all(i.get("kind") in ("source", "check", "host") or _kept(i, known) == i for i in items)
     require(listed or not alone, "not_seen_here",
             "An agent that works alone can cite source, checks, host settings and results that are already recorded.")
-    return dict(given, evidence=[current(i) if i.get("kind") == "source" else i for i in items])
+    return dict(given, evidence=[current(i) if i.get("kind") in ("source", "host") else i for i in items])
 
 
 def _held(c, project):
@@ -337,9 +339,9 @@ def record(c, p, a, context, alone=False):
     names = [row["question"] if isinstance(row, dict) and isinstance(row.get("question"), str) else None
              for row in rows]
     count, done = Counter(names), dict(held["done"])
-    current = _follow(p, rows, held["pins"], answers._pins(p))
+    saw = host_settings.was(held["host"]) if "host" in held else host_settings.current(c, p)
+    current = _follow(p, rows, held["pins"], answers._pins(p), saw)
     recorded, refused, already = [], [], []
-    saw = host_settings.was(held["host"]) if "host" in held else None
     for name, row in zip(names, rows):
         if name in held["done"]:
             already.append(name)

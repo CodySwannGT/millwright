@@ -63,9 +63,10 @@ class AppBinding(unittest.TestCase):
 
     def test_asking_too_often_is_not_a_lost_right(self):
         app, c = self.authorize(), self.c
-        for status, headers, code in ((403, {}, "http_403"), (403, {"retry-after": "60"}, "http_429"), (403, {"x-ratelimit-remaining": "0"}, "http_429"),
+        for status, headers, code in ((403, {}, "http_403"), (403, {"body": b'{"message": "You have exceeded a secondary rate limit."}'}, "http_429"), (403, {"retry-after": "60"}, "http_429"), (403, {"x-ratelimit-remaining": "0"}, "http_429"),
                                       (403, {"x-ratelimit-remaining": "12"}, "http_403"), (404, {"x-ratelimit-remaining": "0"}, "http_404"), (429, {}, "http_429")):
             self.response.status, self.response.getheader = status, headers.get
+            self.response.read.return_value = headers.get("body", b'{"message": "Resource not accessible by integration"}')
             with self.assertRaises(Error) as caught:
                 github_app.api(c, app, "GET", "/branches/main", {"checks": "read"})
             self.assertEqual(caught.exception.code, code, (status, headers))
@@ -323,6 +324,23 @@ class AppBinding(unittest.TestCase):
         p = c.need("project", "shop")
         self.assertEqual((p["tracker"], "trackers" in p, c.need("route", "source")["hosted"]), ("other", False, False))
         self.assertEqual(self.page(), p)
+
+    def test_an_app_that_was_only_switched_off_goes_on_where_it_was(self):
+        c, routes = self.c, lambda: self.c.need("ticket_start", "shop")["routes"]
+        def setup(**fields):
+            cfg = dict(self.cfg, **fields)
+            c.call("github.setup", dict(cfg, approve=c.call("github.setup", cfg)["plan_sha256"]))
+        c.call("integrations.configure", dict(project="shop", id="other", provider="linear", origin="https://example.invalid",
+                                              consent=True, hosted=True, target="team", actions=["sync"]))
+        setup(hosted=True)
+        c.put("ticket_start", "shop", dict(project="shop", routes=dict(source=5, other=6)))
+        c.call("github.disable", dict(id="source", approve=c.call("github.disable", dict(id="source"))["plan_sha256"]))
+        setup()
+        self.assertEqual(routes(), dict(source=5, other=6))
+        # Taken out and back in is a new beginning, and only for this list.
+        setup(hosted=False)
+        setup(hosted=True)
+        self.assertEqual(routes(), dict(other=6))
 
     def test_turning_an_app_off_never_puts_its_list_back(self):
         """An older version may have dropped it, because it knows one list only."""

@@ -18,7 +18,8 @@ finally:
     sys.path.pop(0)
 
 DAY = 86400
-GATE, CHECKS = "shipping.gate", dict(kind="host", repo="src", setting="merge.checks")
+GATE, NAMED = "shipping.gate", dict(kind="host", repo="src", setting="merge.checks")
+CHECKS = dict(NAMED, value=["build"])  # Without a look, the value that was seen is part of the citation.
 
 
 def classic(*names, level="everyone"):
@@ -71,7 +72,7 @@ class Host(watching.Watch):
                 host_settings.current(self.c, self.project()).items()}
 
     def read(self):
-        self.clock[0] += 2 * host_settings.FRESH
+        self.clock[0] += 7200
         host_settings.refresh(self.c, self.project())
         return self.values()
 
@@ -163,7 +164,7 @@ class Settings(Host):
         given = self.look()
         self.branch = OPEN
         self.read()
-        self.assertEqual([r["code"] for r in self.send(given, self.row(GATE, "covered", evidence=[CHECKS]))["refused"]], ["stale_source"])
+        self.assertEqual([r["code"] for r in self.send(given, self.row(GATE, "covered", evidence=[NAMED]))["refused"]], ["stale_source"])
         self.assertEqual(self.question(GATE)["state"], "unknown")
         given = self.look("second")
         self.branch = classic("build")
@@ -173,22 +174,57 @@ class Settings(Host):
         # A reading that says the same again changes nothing.
         given = self.look("third")
         self.read()
-        self.assertEqual(self.send(given, self.row(GATE, "covered", evidence=[CHECKS]))["refused"], [])
+        self.assertEqual(self.send(given, self.row(GATE, "covered", evidence=[NAMED]))["refused"], [])
         self.assertEqual(self.gate(), ("covered", "recorded", None))
+
+    def test_a_look_reads_the_settings_again_however_short_ago_it_was(self):
+        value = lambda name: {r["setting"]: r["value"] for r in self.look(name)["host"]["src"]["settings"]}.get("merge.checks")
+        self.assertEqual(value("one"), ["build"])
+        self.branch = OPEN
+        self.clock[0] += 60
+        self.assertEqual(value("two"), [])
+        # A bad moment is tried again, too.
+        self.problem, self.branch = "github_unavailable", classic("lint")
+        self.assertEqual(value("three"), [])
+        self.problem = None
+        self.assertEqual(value("four"), ["lint"])
+
+    def test_when_the_host_does_not_answer_one_question_is_enough(self):
+        names = ["a", "b", "c"]
+        for name in names:
+            self.c.put("github_app", name, dict(self.c.need("github_app", "code"), repo=name))
+        project = dict(self.project(), mirrors=dict.fromkeys(names, "x"))
+        for self.problem, asked in (("github_unavailable", 1), ("http_429", 1), ("http_502", 1), ("http_404", 3), (None, 6)):
+            self.asked.clear()
+            host_settings.refresh(self.c, project)
+            self.assertEqual(len(self.asked), asked, self.problem)
+
+    def test_a_setting_that_was_read_too_long_ago_was_not_seen(self):
+        self.read()
+        self.problem = "github_unavailable"
+        self.clock[0] += host_settings.GOOD
+        given = self.look()
+        self.assertEqual(given["host"]["src"]["settings"], [])
+        self.assertEqual(self.question(GATE)["leads"], [])
+        self.assertEqual(self.send(given, self.row(GATE, "missing", importance="high"))["refused"], [])
+        self.assertEqual(self.gate(), ("missing", "recorded", "offer"))
+        self.problem = None
+        self.read()
+        self.assertEqual(self.gate(), ("missing", "new_signal", "recheck"))
 
     def test_what_nobody_was_shown_cannot_be_cited(self):
         self.problem = "http_403"
         given = self.look()
         self.problem = None
         self.read()
-        self.assertEqual([r["code"] for r in self.send(given, self.row(GATE, "covered", evidence=[CHECKS]))["refused"]], ["stale_source"])
+        self.assertEqual([r["code"] for r in self.send(given, self.row(GATE, "covered", evidence=[NAMED]))["refused"]], ["stale_source"])
 
     def test_a_look_that_an_older_version_began_is_read_as_before(self):
         given = self.look()
         held = self.c.need(guardrail_look.KIND, "p")
         del held["host"]
         self.c.put(guardrail_look.KIND, "p", held)
-        self.assertEqual(self.send(given, self.row(GATE, "covered", evidence=[CHECKS]))["refused"], [])
+        self.assertEqual(self.send(given, self.row(GATE, "covered", evidence=[NAMED]))["refused"], [])
 
     def test_everything_that_must_pass_before_a_merge_counts(self):
         unseen = "unreadable"
@@ -245,8 +281,9 @@ class Settings(Host):
         host_settings.schedule(self.c)
         self.assertEqual(self.asked, [])
         self.look()
-        self.assertEqual(len(self.asked), 2)
         host_settings.schedule(self.c)
+        self.assertEqual(len(self.asked), 2)
+        self.asked.clear()
         self.look("again")
         self.assertEqual(len(self.asked), 2)
         self.clock[0] += DAY
@@ -279,7 +316,7 @@ class Settings(Host):
         self.grant()
         self.autonomous()
         self.tick()
-        given = self.finish([self.row(GATE, "covered", evidence=[CHECKS])])
+        given = self.finish([self.row(GATE, "covered", evidence=[NAMED])])
         self.assertEqual(given["host"]["src"]["settings"][0]["value"], ["build"])
         self.assertIn("`unreadable` names settings", given["guide"])
         self.assertEqual(self.gate(), ("covered", "recorded", None))
@@ -287,29 +324,38 @@ class Settings(Host):
     def test_only_a_listed_setting_can_be_cited(self):
         self.read()
         for change, code in ((dict(setting="merge.everything"), "invalid_evidence"), (dict(repo="other"), "invalid_evidence"),
-                             (dict(repo=["src"]), "invalid_evidence"), (dict(value=["build"]), "invalid_evidence"),
+                             (dict(repo=["src"]), "invalid_evidence"), (dict(value=["lint"]), "stale_source"),
                              (dict(mark="x"), "invalid_evidence"), (dict(setting="secrets.scan"), "setting_unreadable")):
             with self.assertRaises(core.Error) as caught:
                 self.answer(GATE, "covered", evidence=[dict(CHECKS, **change)])
             self.assertEqual(caught.exception.code, code, change)
+        with self.assertRaises(core.Error) as caught:
+            self.answer(GATE, "covered", evidence=[NAMED])
+        self.assertEqual((caught.exception.code, caught.exception.message), ("invalid_evidence", "host takes repo, setting, value."))
         runs = dict(when=["merge"], stops=True, skippable=False)
-        self.answer(GATE, "covered", evidence=[dict(CHECKS, runs=runs), dict(CHECKS, setting="merge.skip")])
+        self.answer(GATE, "covered", evidence=[dict(CHECKS, runs=runs), dict(CHECKS, setting="merge.skip", value="nobody")])
         self.assertEqual(self.question(GATE)["when"], ["merge"])
+        given, reply = self.look(), []
+        for odd in (dict(NAMED, repo=["src"]), dict(NAMED, setting=None), dict(NAMED, setting="merge.everything")):
+            reply += [(r["code"]) for r in self.send(given, self.row(GATE, "covered", evidence=[odd]))["refused"]]
+        self.assertEqual(reply, ["invalid_evidence"] * 3)
 
     def test_two_settings_of_one_repository_are_two_findings(self):
         """A person's answer stands against what they knew. Another setting is news, and the same one read again is not."""
         self.read()
-        one, other = (answers.host_settings.cite(host_settings.current(self.c, self.project()), i) for i in (CHECKS, dict(CHECKS, setting="merge.skip")))
+        one, other = (answers.host_settings.cite(host_settings.current(self.c, self.project()), i) for i in (CHECKS, dict(CHECKS, setting="merge.skip", value="nobody")))
         names = [corrections.identity(i) for i in (one, dict(one, at=one["at"] + 5), dict(one, mark="x"), dict(other, mark=one["mark"]))]
         self.assertEqual((names[0], len(set(names))), (names[1], 3))
-        old = dict(kind="run", ref="https://ci.example.com/7", caught="nothing", at=1, until=2)
-        self.assertEqual(corrections.identity(old), core.digest([old.get(k) for k in corrections._IDENTITY]))
+        # An older version tells them apart as well. It looks at these fields and knows no `setting`.
+        for item in (one, other, dict(kind="run", ref="https://ci.example.com/7", caught="nothing", at=1, until=2)):
+            self.assertEqual(corrections.identity(item), core.digest([item.get(k) for k in (
+                "kind", "repo", "path", "mark", "id", "ref", "caught", "from", "note")]))
 
     def test_an_older_version_reads_the_same_record_as_a_dated_result(self):
         self.read()
         self.answer(GATE, "covered", evidence=[CHECKS])
         saved, = self.c.get("guardrail_answer", answers.key("p", GATE))["evidence"]
-        self.assertEqual((saved["caught"], saved["until"] - saved["at"]), ("nothing", host_settings.GOOD))
+        self.assertEqual((saved["caught"], saved["until"] - saved["at"], "value" in saved), ("nothing", host_settings.GOOD, False))
         old = answers._observe(dict(saved, kind="run"), {}, ({}, set()), set(), {}, set(), {})
         self.assertEqual((old["status"], old["grade"]), ("holds", "declared"))
         self.clock[0] += host_settings.GOOD
