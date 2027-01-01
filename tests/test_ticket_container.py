@@ -1,5 +1,10 @@
 """Tickets that start by themselves, with every agent in its real container. Needs Docker, so the hosted checks leave it out."""
 import json
+import os
+import signal
+import subprocess
+import time
+import traceback
 import unittest
 
 import test_ticket_agent as shared
@@ -49,6 +54,45 @@ class Container(shared.Case):
         attempt = self.c.need("attempt", done["last_attempt"])
         self.assertEqual((attempt["route"]["profile"], attempt["start"]["origin"]), ("writer", "team"))
         self.assertFalse(self.of("1")["authorized"])
+
+
+    def test_a_killed_process_leaves_no_container_and_the_ticket_goes_on(self):
+        self.set()
+        self.sync()
+        self.agent(argv=["python3", "-ISc", shared.AGENT])
+        ticket, home, ident = self.complete()["id"], self.c.home, self.c.instance
+        self.c.unlock()
+        self.c.close()
+        child = os.fork()
+        if not child:
+            native = agents.native
+
+            def slow(*a):
+                command, name = native(*a)
+                return [*command[:-1], "import time; time.sleep(600)"], name
+            try:
+                os.setsid()
+                agents.native = slow
+                shared.work.run(shared.core.Context(home, ident, True), dict(ticket=ticket))
+            except BaseException:
+                traceback.print_exc()
+            finally:
+                os._exit(1)
+        listed = lambda: subprocess.run(["docker", "ps", "-q", "--filter", "name=" + name], capture_output=True, text=True, check=True).stdout.split()
+        self.c, name, until = shared.core.Context(home, ident, True), None, time.monotonic() + 60
+        while time.monotonic() < until and not (name and listed()):
+            self.c.unlock()
+            name = next((a["container"] for a in self.c.all("attempt") if a.get("container") and a["state"] == "active"), None)
+            time.sleep(.2)
+        self.assertTrue(name and listed(), self.c.all("attempt"))
+        os.killpg(child, signal.SIGKILL)
+        os.waitpid(child, 0)
+        self.c.lock()
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True, paused=False))
+        self.sync()
+        self.c.call("tick", {})
+        done = self.c.need("ticket", ticket)
+        self.assertEqual((done["state"], done["tries"], listed()), ("completed", 2, []), done)
 
 
 class Prepared(prepare.Case):

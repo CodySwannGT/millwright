@@ -47,6 +47,18 @@ A subscription limit, such as the one for five hours or for a week, resets by it
 - After 8 days the reason is `agent_stuck`. No limit lasts that long, so somebody should look at the agent. It is still tried every hour.
 - Two cases still wait for a person with the state `suspended`: the draft could not be saved, or it was advice that somebody asked for.
 
+## When work is cut off
+
+The machine starts again, a process is killed, or a laptop sleeps past the end of a run. The factory settles such a run at its next look: it removes the container and saves the draft. Then the ticket goes on by itself. Nobody has to do anything.
+
+The same happens when something the work must keep to changes meanwhile: somebody decides a rule anew, renews the agent, or the project is read again or gets another setting. The run ends, because its result would not fit any more, and the ticket goes on with what counts now. What the change forbids does not start: an agent that was switched off, or a ticket whose rule was withdrawn.
+
+- A change that was already being checked needs no agent again. Only its checks start anew. If the ticket or a rule has changed since, an agent goes on from the draft.
+- Each cut counts as one of the ticket's attempts, unless only the checks start anew. After three cuts the ticket waits for a person, because it may be the reason for them. Changing the ticket starts the count again.
+- Only the time in which something worked uses up the ticket's budget and the limits for a day. Sleep does not, and neither does the time in which the machine was off. A cost that nobody knows counts with the most it could be.
+- In four cases it waits for a person at once, and `explain` says why: part of the change may already be in place, somebody was working on it step by step, the draft could not be saved, or the run ended more than a week ago. The last one concerns tickets that an older version left lying.
+- To stop a ticket, use `ticket.hold`. Killing its process only interrupts it.
+
 ## Limits
 
 | Name | Default | Meaning |
@@ -116,7 +128,7 @@ The text of the ticket and its comments is not stored. A ticket whose text seems
 People should not have to look anywhere else. Turn this on in `start.set`, with the names your tracker uses:
 
 ```json
-{"tell": {"ask": true, "working": "In Progress", "person": "Needs input", "done": "Done"}}
+{"tell": {"ask": true, "open": true, "working": "In Progress", "person": "Needs input", "done": "Done"}}
 ```
 
 Leave out what you do not want. The tracker connection must be allowed to write issues: `issue`, or `issues` for a GitHub App. On GitHub the names are labels.
@@ -137,6 +149,18 @@ Leave out what you do not want. The tracker connection must be allowed to write 
 - **Where the factory puts a ticket is nobody's yes.** With `chosen`, only a person's move to a `ready` status counts.
 - **A comment is never sent twice.** If the tracker did not confirm one, the question still waits in the factory and in chat.
 
+### Put the factory's own tickets on the list
+
+Some tickets begin in the factory: an agent noticed a fault, an alert came in, or [an agent outside](outside-agents.md) asked for something. With `open` in `tell` each of them gets one issue: `true` for lists on GitHub, and for Linear and Jira as described below. From then on it is a ticket like any other: questions and their answers stand on it, it shows its status, and a `hold` status or closing it stops the work.
+
+- **It starts by the same rules as before.** The issue approves nothing. It does not count as a stranger's either, although GitHub takes the factory's account for one. If your tracker puts every new issue in a `hold` status such as Backlog, that holds it back only once somebody has moved it there.
+- **Only where not everybody can read it.** What an agent noticed may be a security hole. On GitHub the factory looks by itself, before each issue: the repository must be private. An internal one, which a whole company can read, does not count. Otherwise `start.show` says `list_not_private`, and the ticket stays in the factory.
+- **Linear and Jira do not say who can read a list**, so the owner says it, for each list by its ID: `"open": {"private_lists": ["team-list"]}`. Without that `start.set` refuses `open`. The preview repeats what the owner says with this yes, and the journal keeps it. A list that is connected later is not covered: `start.show` then warns with `list_not_named`, and no issue is opened there. If more people can read a list than may know of a security hole, leave `open` out.
+- **Which list.** What an agent noticed during a ticket goes on that ticket's list, everything else on the project's first one.
+- **One ticket is one issue.** It carries a mark, and the next read of the list connects the two by it. If the tracker did not confirm it, it is not sent again. Is it still missing after 15 minutes, `start.show` says `issue_not_seen`. Then look for it on the list. If it is not there, open one yourself and cancel the ticket.
+- **A changed text counts**, as with every ticket. What is not changed is not read again.
+- **When it is done**, the factory closes the issue on GitHub. In Linear and Jira the `done` status does that.
+
 `start.show` lists under `on_the_tickets` how many tickets wait for an answer and what did not work, for example `unknown_status`. `null` turns it off.
 
 ## When an agent notices something else
@@ -151,7 +175,23 @@ An agent never widens its own ticket. While tickets start by themselves, it may 
 - **A key is not repeated.** A key or password in the source is worth a ticket. The ticket says where it is and leaves the value out.
 - **A bad list changes nothing** about the work it came with. What was wrong is in an event of kind `notice_ignored`.
 
-These tickets are in the factory only. They do not appear in Linear, Jira or GitHub.
+These tickets are in the factory only, until you let it [put them on your issue list](#put-the-factorys-own-tickets-on-the-list).
+
+## See how much it asks of people
+
+`people` in `start.show` counts the last 30 days:
+
+| Field | Meaning |
+| --- | --- |
+| `finished` | Tickets that were completed |
+| `by_themselves` | Those that needed nobody from beginning to end |
+| `somebody_had_to` | `questions` answered, `approvals` given to one ticket, and `restarts` of work that had stopped |
+| `open_questions` | Questions that wait for an answer now |
+| `hours_to_an_answer` | How long people took, in the middle and at most |
+
+An answer counts as a person's unless it says that an agent gave it. Opening a ticket counts as nothing, and neither does what the factory fills in by itself. A change to a ticket that had not stopped is not counted either: the factory cannot tell whether it was needed.
+
+When few tickets finish by themselves, `now` says what the open ones wait for. A question that keeps coming back is a rule that nobody has written down. Answered once as a [decision](intent.md), it holds for every later ticket that names the rule.
 
 ## Turn it off
 
@@ -161,9 +201,11 @@ When the owner changes who may start (`tickets`, `ready` or `authors`), work tha
 
 ## For maintainers
 
-One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). With an agent it also has `agent`. No record means `ask`. What an agent did with a ticket is in a record of kind `ticket_fill`, and what the factory said on it in one of kind `ticket_voice`. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
+One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). With an agent it also has `agent`. No record means `ask`. What an agent did with a ticket is in a record of kind `ticket_fill`, and what the factory said on it in one of kind `ticket_voice`. An issue that the factory opens has a record of kind `ticket_issue` under its mark, and its ticket then has `own_issue`. `seen.free` names the `hold` status in which such an issue began, as long as nobody has moved it there. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
 
 An older version ignores the record. After a rollback every ticket needs its own approval again. The older version suspends running work that relied on the setting and does not deliver it. `explain` and `status` then say `authorization`. After the next update the setting counts again, and that work goes on by itself unless something had already landed or something else is in the way.
+
+An issue that the factory opened stays connected to its ticket after a rollback, as long as the list was read once since. One that was opened in the last minutes before it, and not read yet, arrives there as a second ticket, and both may start. Cancel one of the two. An issue that began in a `hold` status waits in an older version, and afterwards too, until somebody moves it. An older version does not know `open` in `tell`: name `tell` without it when you change the setting there.
 
 An older version reads no status in the tracker, so a `hold` status is also kept on the ticket itself, as `"hold":"tracker"`. After a rollback:
 

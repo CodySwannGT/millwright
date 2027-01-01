@@ -131,6 +131,7 @@ jobs:
             test_checks_together \
             test_reach \
             test_checks_out \
+            test_stacked_checks \
             test_status_chronology test_signals.Routes.test_deployment_status_uses_deployment_order_and_ignores_associated_check \
             test_signals.Routes.test_recovery_precedes_the_delayed_opening_status \
             test_signals.Routes.test_deployment_identity_preserves_repository_and_explicit_group \
@@ -150,7 +151,7 @@ jobs:
             test_guidance_facts test_guidance_patterns test_friction.Episodes test_quality_portfolio \
             test_shared_guidance.SharedGuidance.test_mandate_protected test_intent test_intent_sources test_route_time \
             test_question_notify test_quality_mcp test_guardrails test_guardrail_answers test_guardrail_look test_guardrail_watch.Watch test_intake test_intake_past test_readiness_mcp test_ticket_refinement test_metrics test_metric_events \
-            test_check_history test_ticket_start test_ticket_agent test_ticket_prepare test_ticket_voice test_ticket_notice test_metric_ci test_metric_outcomes test_promotion test_prospective test_feedback \
+            test_check_history test_ticket_start test_ticket_agent test_ticket_prepare test_ticket_voice test_cut_off test_ticket_people test_ticket_issue test_ticket_notice test_metric_ci test_metric_outcomes test_promotion test_prospective test_feedback \
             test_capabilities.Capabilities.test_proof_scope_rotation_and_replay test_product_mcp \
             test_runtime.Runtime.test_agent_ownership test_runtime.Runtime.test_delegated_authority \
             test_authority.Authority.test_rebuild_without_prior_checkout \
@@ -170,6 +171,28 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 30
+      - name: Get the Python that the minimal Linux of a release has
+        if: matrix.part == 1
+        id: minimal
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          update-environment: false # Only the next step uses it.
+      - name: Run what has to pass on a minimal Linux without any optional tool
+        if: matrix.part == 1
+        working-directory: ${{ runner.temp }}/platform/current
+        env:
+          PYTHON: ${{ steps.minimal.outputs.python-path }}
+        run: |
+          # A release runs these two modules in a Linux that has only busybox, python3 and openssl. This runner has age,
+          # Docker and more, so nothing else here notices a test that cannot do without them.
+          bin="$(mktemp -d "$RUNNER_TEMP/minimal.XXXXXXXX")"
+          busybox --install -s "$bin"
+          ln -sf "$(readlink -f "$PYTHON")" "$bin/python3"
+          ln -sf "$(readlink -f "$(command -v openssl)")" "$bin/openssl"
+          for tool in age age-keygen bws docker git node; do test ! -e "$bin/$tool"; done
+          env -i PATH="$bin" HOME="$(mktemp -d)" MW_BIN="$PWD/bin/millwright" PYTHONPATH="$PWD/tests" \
+            python3 -B -m unittest -v test_operator_agent test_factory_access
       - name: Verify optional infrastructure template offline after dependency installation
         if: matrix.part == 1
         working-directory: scripts/aws
