@@ -1,0 +1,7 @@
+{"op": "guidance.audit", "schema": 1, "args": {}}
+{"op": "guidance.audit", "schema": 1, "args": {"project": "nope"}}
+{"op": "guidance.audit", "schema": 1, "args": {"project": "nope", "extra": 1}}
+{"op": "guidance.audit", "schema": 1, "args": {"project": 5}}
+{"op": "guidance.audit", "schema": 1, "args": {"project": "bad id"}}
+{"op": "guidance.audit", "schema": 1, "args": {"project": "nope"}, "request": "ga-1"}
+{"op": "guidance.audit", "schema": 1, "args": {"project": "nope"}, "request": "ga-1"}

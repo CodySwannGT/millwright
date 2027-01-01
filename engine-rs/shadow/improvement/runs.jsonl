@@ -1,0 +1,48 @@
+{"op": "improvement.next", "schema": 1, "args": {"project": "none"}}
+{"op": "improvement.next", "schema": 1, "args": {"project": "../x"}}
+{"op": "improvement.next", "schema": 1, "args": {"project": "demo", "since": -1}}
+{"op": "improvement.next", "schema": 1, "args": {"project": "demo", "since": 1767000099}}
+{"op": "improvement.next", "schema": 1, "args": {"project": "demo", "since": 1.5}}
+{"op": "improvement.next", "schema": 1, "args": {"project": "demo", "since": true}}
+{"op": "improvement.next", "schema": 1, "args": {"project": "demo", "extra": 1}}
+{"op": "improvement.next", "schema": 1, "args": {}}
+{"op": "improvement.next", "schema": 1, "args": {"project": "demo"}, "request": "nx-1"}
+{"op": "improvement.next", "schema": 1, "args": {"project": "demo"}, "request": "nx-1"}
+{"op": "improvement.next", "schema": 1, "args": {"project": "demo", "since": 5}, "request": "nx-1"}
+{"op": "improvement.next", "schema": 1, "args": {"project": "demo", "since": 1766990400}}
+{"op": "improvement.next", "schema": 1, "args": {"project": "other"}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-busy", "expected": 1}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-int", "expected": 1}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-int", "expected": 2}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-gone", "expected": 1}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-stale", "expected": 1}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-exp", "expected": 1}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-env", "expected": 1}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-tkt", "expected": 1}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-fpr", "expected": 1}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-obs", "expected": 1}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-done", "expected": 1}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-none", "expected": 1}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "../x", "expected": 1}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-busy", "expected": 2}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-busy", "expected": 1.0}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-busy", "expected": "1"}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-busy"}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-busy", "expected": 1, "extra": 1}}
+{"op": "improvement.withdraw", "schema": 1, "args": {"id": "imp-busy", "expected": 1}}
+{"op": "improvement.withdraw", "schema": 1, "args": {"id": "imp-ready", "expected": 1}}
+{"op": "improvement.withdraw", "schema": 1, "args": {"id": "imp-done", "expected": 1}}
+{"op": "improvement.withdraw", "schema": 1, "args": {"id": "imp-pilot", "expected": 1}}
+{"op": "improvement.withdraw", "schema": 1, "args": {"id": "imp-pilot2", "expected": 1}}
+{"op": "improvement.withdraw", "schema": 1, "args": {"id": "imp-pilot3", "expected": 1}}
+{"op": "improvement.withdraw", "schema": 1, "args": {"id": "imp-pilot4", "expected": 1}}
+{"op": "improvement.withdraw", "schema": 1, "args": {"id": "imp-stale", "expected": 2}}
+{"op": "improvement.withdraw", "schema": 1, "args": {"id": "imp-gone", "expected": 1}}
+{"op": "record", "schema": 1, "args": {"kind": "choice", "id": "route-1"}}
+{"op": "record", "schema": 1, "args": {"kind": "choice", "id": "route-3"}}
+{"op": "list", "schema": 1, "args": {"kind": "improvement"}}
+{"op": "list", "schema": 1, "args": {"kind": "suite"}}
+{"op": "pause", "schema": 1, "args": {"reason": "maintenance"}}
+{"op": "improvement.next", "schema": 1, "args": {"project": "demo"}}
+{"op": "improvement.run", "schema": 1, "args": {"id": "imp-paused", "expected": 1}}
+{"op": "improvement.withdraw", "schema": 1, "args": {"id": "imp-paused", "expected": 1}}

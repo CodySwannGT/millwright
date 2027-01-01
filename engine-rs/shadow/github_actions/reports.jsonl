@@ -1,0 +1,26 @@
+{"op": "github.reports", "schema": 1, "args": {"id": "gh-all"}}
+{"op": "github.reports", "schema": 1, "args": {"id": "gh-sync", "x": 1}}
+{"op": "github.reports", "schema": 1, "args": {"id": "gh-unrouted"}}
+{"op": "github.reports", "schema": 1, "args": {"id": "gh-nosync"}}
+{"op": "github.reports", "schema": 1, "args": {"id": "gh-sync"}}
+{"op": "github.reports", "schema": 1, "args": {"id": "gh-other"}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build"}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": "It broke.", "x": 1}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "../k", "title": "Broken build", "body": "It broke."}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": " Broken", "body": "It broke."}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "body": "It broke."}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken\u2028build", "body": "It broke."}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": "mw-report-1"}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": ""}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": "It broke.", "labels": "bug"}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": "It broke.", "labels": ["bug", "Bug"]}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": "It broke.", "labels": ["-bug"]}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": "It broke.", "labels": ["x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x"]}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": "It broke.", "labels": ["bug", "ops"]}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-other", "key": "k1", "title": "Broken build", "body": "It broke."}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-unrouted", "key": "k1", "title": "Broken build", "body": "It broke."}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": "It broke.", "observed_attempt": {}}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": "It broke.", "observed_attempt": {"query": {"id": "gh-all", "workflow": 1, "run": 2, "attempt": 1, "head": "ffffffffffffffffffffffffffffffffffffffff", "path": ".github/workflows/ci.yml", "caller_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "groups": {"build": {"name": "Build", "children": true}}}, "evidence_sha256": "x"}}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": "It broke.", "observed_attempt": {"query": {"id": "gh-all", "workflow": 1, "run": 0, "attempt": 1, "head": "ffffffffffffffffffffffffffffffffffffffff", "path": ".github/workflows/ci.yml", "caller_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "groups": {"build": {"name": "Build", "children": true}}}, "evidence_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": "It broke.", "observed_attempt": {"query": {"id": "../x", "workflow": 1, "run": 2, "attempt": 1, "head": "ffffffffffffffffffffffffffffffffffffffff", "path": ".github/workflows/ci.yml", "caller_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "groups": {"build": {"name": "Build", "children": true}}}, "evidence_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+{"op": "github.report", "schema": 1, "args": {"id": "gh-sync", "key": "k1", "title": "Broken build", "body": "It broke.", "observed_attempt": {"query": {"id": "gh-all", "workflow": 1, "run": 2, "attempt": 1, "head": "ffffffffffffffffffffffffffffffffffffffff", "path": ".github/workflows/ci.yml", "caller_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "groups": {"build": {"name": "Build", "children": true}}}, "evidence_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}

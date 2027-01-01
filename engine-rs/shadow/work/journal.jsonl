@@ -1,0 +1,25 @@
+{"op": "history", "schema": 1, "args": {}}
+{"op": "history", "schema": 1, "args": {"ticket": "T-A"}}
+{"op": "history", "schema": 1, "args": {"after": 5, "limit": 3}}
+{"op": "history", "schema": 1, "args": {"tail": 3}}
+{"op": "history", "schema": 1, "args": {"tail": 0}}
+{"op": "history", "schema": 1, "args": {"tail": 501}}
+{"op": "history", "schema": 1, "args": {"tail": true}}
+{"op": "history", "schema": 1, "args": {"tail": 3, "after": 1}}
+{"op": "history", "schema": 1, "args": {"tail": 3, "ticket": "T-A"}}
+{"op": "history", "schema": 1, "args": {"tail": null, "ticket": "T-W"}}
+{"op": "history", "schema": 1, "args": {"after": "x"}}
+{"op": "export", "schema": 1, "args": {}}
+{"op": "export", "schema": 1, "args": {"tail": 2}}
+{"op": "export", "schema": 1, "args": {"ticket": "T-E", "limit": 1}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Change T-A", "dedup": "d-T-A"}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Change T-A", "dedup": "d-T-A"}, "request": "dup-1"}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Change T-A", "dedup": "d-T-A"}, "request": "dup-1"}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "Other", "dedup": "d-T-A"}, "request": "dup-1"}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "nope", "title": "x"}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "   "}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": 5}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo"}}
+{"op": "ticket.submit", "schema": 1, "args": {"title": "x"}}
+{"op": "ticket.submit", "schema": 1, "args": {"project": "demo", "title": "x", "review_target": {}}}
+{"op": "history", "schema": 1, "args": {"ticket": "T-A"}}

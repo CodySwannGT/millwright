@@ -1,0 +1,14 @@
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-hosted"}}
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-hosted", "approve": "<<0:result.plan_sha256>>"}}
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-edited"}}
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-edited", "approve": "<<2:result.plan_sha256>>"}}
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-dirty"}}
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-dirty", "approve": "<<4:result.plan_sha256>>"}}
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-nopage"}}
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-nopage", "approve": "<<6:result.plan_sha256>>"}}
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-owned"}}
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-owned", "approve": "<<8:result.plan_sha256>>"}}
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-linked"}}
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-linked", "approve": "<<10:result.plan_sha256>>"}}
+{"op": "github.disable", "schema": 1, "args": {"id": "gh-hosted", "approve": "<<0:result.plan_sha256>>"}}
+{"op": "github.inventory", "schema": 1, "args": {"project": "hosted"}}

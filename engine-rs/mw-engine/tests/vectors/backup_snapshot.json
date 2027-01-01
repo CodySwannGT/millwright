@@ -1,0 +1,2894 @@
+{
+"clock": 1767000000,
+"cases": [
+{
+"name": "frozen one part",
+"fn": "frozen",
+"args": [
+8,
+4,
+true,
+[
+[
+"write",
+"abc"
+],
+[
+"tell"
+],
+[
+"drain"
+]
+]
+],
+"expect": [
+{
+"ok": 3
+},
+3,
+{
+"ok": null
+},
+"abc"
+],
+"after": []
+},
+{
+"name": "frozen split",
+"fn": "frozen",
+"args": [
+4,
+3,
+true,
+[
+[
+"write",
+"abcdefghij"
+],
+[
+"tell"
+],
+[
+"parts"
+],
+[
+"drain"
+]
+]
+],
+"expect": [
+{
+"ok": 10
+},
+10,
+3,
+{
+"ok": null
+},
+"abcdefghij"
+],
+"after": []
+},
+{
+"name": "frozen last part grows",
+"fn": "frozen",
+"args": [
+2,
+2,
+true,
+[
+[
+"write",
+"abcdefgh"
+],
+[
+"parts"
+],
+[
+"write",
+"ij"
+],
+[
+"parts"
+],
+[
+"drain"
+]
+]
+],
+"expect": [
+{
+"ok": 8
+},
+2,
+{
+"ok": 2
+},
+2,
+{
+"ok": null
+},
+"abcdefghij"
+],
+"after": []
+},
+{
+"name": "frozen exact boundary",
+"fn": "frozen",
+"args": [
+3,
+4,
+true,
+[
+[
+"write",
+"abc"
+],
+[
+"parts"
+],
+[
+"write",
+"d"
+],
+[
+"parts"
+],
+[
+"drain"
+]
+]
+],
+"expect": [
+{
+"ok": 3
+},
+1,
+{
+"ok": 1
+},
+2,
+{
+"ok": null
+},
+"abcd"
+],
+"after": []
+},
+{
+"name": "frozen empty write",
+"fn": "frozen",
+"args": [
+3,
+4,
+true,
+[
+[
+"write",
+""
+],
+[
+"parts"
+],
+[
+"drain"
+],
+[
+"tell"
+]
+]
+],
+"expect": [
+{
+"ok": 0
+},
+0,
+{
+"ok": null
+},
+"",
+0
+],
+"after": []
+},
+{
+"name": "frozen empty drain",
+"fn": "frozen",
+"args": [
+3,
+4,
+true,
+[
+[
+"drain"
+]
+]
+],
+"expect": [
+{
+"ok": null
+},
+""
+],
+"after": []
+},
+{
+"name": "frozen drain twice",
+"fn": "frozen",
+"args": [
+3,
+4,
+true,
+[
+[
+"write",
+"ab"
+],
+[
+"drain"
+],
+[
+"drain"
+]
+]
+],
+"expect": [
+{
+"ok": 2
+},
+{
+"ok": null
+},
+"ab",
+{
+"raise": "ValueError"
+},
+""
+],
+"after": []
+},
+{
+"name": "frozen write after drain",
+"fn": "frozen",
+"args": [
+3,
+4,
+true,
+[
+[
+"write",
+"ab"
+],
+[
+"drain"
+],
+[
+"write",
+"c"
+],
+[
+"tell"
+],
+[
+"write",
+"d"
+],
+[
+"tell"
+],
+[
+"parts"
+],
+[
+"drain"
+]
+]
+],
+"expect": [
+{
+"ok": 2
+},
+{
+"ok": null
+},
+"ab",
+{
+"raise": "ValueError"
+},
+2,
+{
+"raise": "ValueError"
+},
+2,
+1,
+{
+"raise": "ValueError"
+},
+""
+],
+"after": []
+},
+{
+"name": "frozen write after drain at boundary",
+"fn": "frozen",
+"args": [
+2,
+4,
+true,
+[
+[
+"write",
+"ab"
+],
+[
+"drain"
+],
+[
+"write",
+"cd"
+],
+[
+"parts"
+],
+[
+"drain"
+]
+]
+],
+"expect": [
+{
+"ok": 2
+},
+{
+"ok": null
+},
+"ab",
+{
+"ok": 2
+},
+2,
+{
+"raise": "ValueError"
+},
+""
+],
+"after": []
+},
+{
+"name": "frozen missing home",
+"fn": "frozen",
+"args": [
+3,
+4,
+false,
+[
+[
+"write",
+"a"
+],
+[
+"tell"
+],
+[
+"parts"
+]
+]
+],
+"expect": [
+{
+"raise": "FileNotFoundError"
+},
+0,
+0
+],
+"after": null
+},
+{
+"name": "frozen default sizes",
+"fn": "frozen",
+"args": [
+null,
+null,
+true,
+[
+[
+"write",
+"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+[
+"parts"
+],
+[
+"drain"
+]
+]
+],
+"expect": [
+{
+"ok": 1000
+},
+1,
+{
+"ok": null
+},
+"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+],
+"after": []
+},
+{
+"name": "inventory tree",
+"fn": "inventory",
+"args": [
+[
+[
+"file",
+"a/x",
+"1",
+"600"
+],
+[
+"dir",
+"a/d",
+"700"
+],
+[
+"file",
+"a/d/y",
+"22",
+"644"
+],
+[
+"link",
+"a/l",
+"x"
+],
+[
+"file",
+"b",
+"333",
+"600"
+]
+],
+[
+"a",
+"b",
+"missing"
+]
+],
+"expect": {
+"ok": [
+[
+"a",
+16877,
+0,
+6
+],
+[
+"a/d",
+16832,
+0,
+6
+],
+[
+"a/d/y",
+33188,
+2,
+6
+],
+[
+"a/l",
+41453,
+1,
+6
+],
+[
+"a/x",
+33152,
+1,
+6
+],
+[
+"b",
+33152,
+3,
+6
+]
+]
+}
+},
+{
+"name": "inventory root link",
+"fn": "inventory",
+"args": [
+[
+[
+"dir",
+"real",
+"700"
+],
+[
+"file",
+"real/f",
+"1",
+"600"
+],
+[
+"link",
+"r",
+"real"
+]
+],
+[
+"r"
+]
+],
+"expect": {
+"ok": [
+[
+"r",
+41453,
+4,
+6
+]
+]
+}
+},
+{
+"name": "inventory dangling root",
+"fn": "inventory",
+"args": [
+[
+[
+"link",
+"r",
+"nowhere"
+]
+],
+[
+"r"
+]
+],
+"expect": {
+"ok": []
+}
+},
+{
+"name": "inventory unreadable",
+"fn": "inventory",
+"args": [
+[
+[
+"dir",
+"a/d",
+"000"
+]
+],
+[
+"a"
+]
+],
+"expect": {
+"raise": "PermissionError"
+}
+},
+{
+"name": "inventory dot roots",
+"fn": "inventory",
+"args": [
+[
+[
+"file",
+"a",
+"1",
+"600"
+]
+],
+[
+".",
+"a"
+]
+],
+"expect": {
+"ok": [
+[
+".",
+16832,
+0,
+6
+],
+[
+"a",
+33152,
+1,
+6
+]
+]
+}
+},
+{
+"name": "inventory empty",
+"fn": "inventory",
+"args": [
+[],
+[]
+],
+"expect": {
+"ok": []
+}
+},
+{
+"name": "expand schema 1",
+"fn": "expand",
+"args": [
+[],
+{
+"schema": 1
+}
+],
+"expect": {
+"ok": null
+},
+"after": []
+},
+{
+"name": "expand schema 1 copies",
+"fn": "expand",
+"args": [
+[],
+{
+"schema": 1,
+"copies": {}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": []
+},
+{
+"name": "expand schema 6",
+"fn": "expand",
+"args": [
+[],
+{
+"schema": 6,
+"copies": {}
+}
+],
+"expect": {
+"error": [
+"INCOMPATIBLE",
+""
+]
+},
+"after": []
+},
+{
+"name": "expand schema true",
+"fn": "expand",
+"args": [
+[],
+{
+"schema": true
+}
+],
+"expect": {
+"ok": null
+},
+"after": []
+},
+{
+"name": "expand schema float",
+"fn": "expand",
+"args": [
+[],
+{
+"schema": 2.0,
+"copies": {},
+"workspaces": [
+"w1"
+]
+}
+],
+"expect": {
+"ok": null
+},
+"after": []
+},
+{
+"name": "expand no copies",
+"fn": "expand",
+"args": [
+[],
+{
+"schema": 2
+}
+],
+"expect": {
+"error": [
+"INCOMPATIBLE",
+""
+]
+},
+"after": []
+},
+{
+"name": "expand copies list",
+"fn": "expand",
+"args": [
+[],
+{
+"schema": 2,
+"copies": []
+}
+],
+"expect": {
+"error": [
+"INCOMPATIBLE",
+""
+]
+},
+"after": []
+},
+{
+"name": "expand no schema",
+"fn": "expand",
+"args": [
+[],
+{}
+],
+"expect": {
+"raise": "KeyError"
+},
+"after": []
+},
+{
+"name": "expand copy",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/src/a.py",
+"print(1)",
+"600"
+],
+[
+"file",
+"workspaces/w1/t1/src/run",
+"x",
+"755"
+]
+],
+{
+"schema": 3,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1/dst/a.py": "workspaces/w1/t1/src/a.py",
+"workspaces/w1/t1/dst/deep/run": "workspaces/w1/t1/src/run"
+}
+}
+],
+"expect": {
+"ok": null
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/dst",
+16384,
+448
+],
+[
+"workspaces/w1/t1/dst/a.py",
+32768,
+384,
+"print(1)"
+],
+[
+"workspaces/w1/t1/dst/deep",
+16384,
+448
+],
+[
+"workspaces/w1/t1/dst/deep/run",
+32768,
+448,
+"x"
+],
+[
+"workspaces/w1/t1/src",
+16384,
+493
+],
+[
+"workspaces/w1/t1/src/a.py",
+32768,
+384,
+"print(1)"
+],
+[
+"workspaces/w1/t1/src/run",
+32768,
+493,
+"x"
+]
+]
+},
+{
+"name": "expand chained",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/a",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1/b": "workspaces/w1/t1/a",
+"workspaces/w1/t1/c": "workspaces/w1/t1/b"
+}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+32768,
+384,
+"1"
+],
+[
+"workspaces/w1/t1/b",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand missing source",
+"fn": "expand",
+"args": [
+[],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1/b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": []
+},
+{
+"name": "expand target exists",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/a",
+"1",
+"600"
+],
+[
+"file",
+"workspaces/w1/t1/b",
+"2",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1/b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+32768,
+384,
+"1"
+],
+[
+"workspaces/w1/t1/b",
+32768,
+384,
+"2"
+]
+]
+},
+{
+"name": "expand source dir",
+"fn": "expand",
+"args": [
+[
+[
+"dir",
+"workspaces/w1/t1/a",
+"700"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1/b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+16384,
+448
+]
+]
+},
+{
+"name": "expand source link",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/real",
+"1",
+"600"
+],
+[
+"link",
+"workspaces/w1/t1/a",
+"real"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1/b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"ok": null
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+40960,
+493,
+"real"
+],
+[
+"workspaces/w1/t1/b",
+32768,
+384,
+"1"
+],
+[
+"workspaces/w1/t1/real",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand short path",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/a",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/b": "workspaces/w1/a"
+}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/a",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand other workspace",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w2/t/a",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w2/t/b": "workspaces/w2/t/a"
+}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w2",
+16384,
+493
+],
+[
+"workspaces/w2/t",
+16384,
+493
+],
+[
+"workspaces/w2/t/a",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand workspaces dict",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/a",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": {
+"w1": 1
+},
+"copies": {
+"workspaces/w1/t1/b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"ok": null
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+32768,
+384,
+"1"
+],
+[
+"workspaces/w1/t1/b",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand workspaces str",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/a",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": "w1",
+"copies": {
+"workspaces/w1/t1/b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"ok": null
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+32768,
+384,
+"1"
+],
+[
+"workspaces/w1/t1/b",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand dotdot",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/a",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1/../b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand git",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/a",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1/.git/b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand unnormalized",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/a",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1//b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand dot",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/a",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1/./b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand absolute",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/a",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"/workspaces/w1/t1/b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand source number",
+"fn": "expand",
+"args": [
+[],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1/b": 5
+}
+}
+],
+"expect": {
+"raise": "TypeError"
+},
+"after": []
+},
+{
+"name": "expand no workspaces",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/a",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"copies": {
+"workspaces/w1/t1/b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"raise": "KeyError"
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand parent is file",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/a",
+"1",
+"600"
+],
+[
+"file",
+"workspaces/w1/t1/p",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1/p/b": "workspaces/w1/t1/a"
+}
+}
+],
+"expect": {
+"raise": "FileExistsError"
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+32768,
+384,
+"1"
+],
+[
+"workspaces/w1/t1/p",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "expand second fails",
+"fn": "expand",
+"args": [
+[
+[
+"file",
+"workspaces/w1/t1/a",
+"1",
+"600"
+]
+],
+{
+"schema": 2,
+"workspaces": [
+"w1"
+],
+"copies": {
+"workspaces/w1/t1/b": "workspaces/w1/t1/a",
+"workspaces/w1/t1/c": "workspaces/w1/t1/zz"
+}
+}
+],
+"expect": {
+"error": [
+"INVALID_BACKUP",
+""
+]
+},
+"after": [
+[
+"workspaces",
+16384,
+493
+],
+[
+"workspaces/w1",
+16384,
+493
+],
+[
+"workspaces/w1/t1",
+16384,
+493
+],
+[
+"workspaces/w1/t1/a",
+32768,
+384,
+"1"
+],
+[
+"workspaces/w1/t1/b",
+32768,
+384,
+"1"
+]
+]
+},
+{
+"name": "relocate refs restored",
+"fn": "relocate",
+"args": [
+[
+[
+"file",
+"stage/intelligence/.git/HEAD",
+"ref",
+"600"
+],
+[
+"file",
+"stage/intelligence/.git/packed-refs",
+"",
+"600"
+],
+[
+"dir",
+"stage/intelligence/.git/objects",
+"700"
+],
+[
+"file",
+"stage/repos/p1/app.git/HEAD",
+"ref",
+"600"
+],
+[
+"file",
+"stage/repos/p1/app.git/packed-refs",
+"",
+"600"
+],
+[
+"dir",
+"stage/repos/p1/app.git/objects",
+"700"
+],
+[
+"file",
+"stage/repos/.h/.git/HEAD",
+"ref",
+"600"
+],
+[
+"file",
+"stage/repos/.h/.git/packed-refs",
+"",
+"600"
+],
+[
+"dir",
+"stage/repos/.h/.git/objects",
+"700"
+],
+[
+"file",
+"stage/repos/p2/x.git/HEAD",
+"r",
+"600"
+]
+],
+[
+{
+"id": "p1",
+"repos": {
+"app": "/old/projects/p1/app"
+},
+"mirrors": {
+"app": "/old/repos/p1/app.git"
+},
+"dependencies": {
+"sources": {
+"app": {}
+}
+}
+}
+],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"a7692a37bcae997f6a3e3fad8727d197\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"baf8dbdac7244f7ffa06e38f62c9766dafa3842a9aede3a2382fdab47b6fdcd1\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+5,
+"project",
+"p1",
+"{\"dependencies\":{\"sources\":{\"app\":{}}},\"id\":\"p1\",\"mirrors\":{\"app\":\"/old/repos/p1/app.git\"},\"repos\":{\"app\":\"/old/projects/p1/app\"}}"
+]
+],
+"expect": {
+"ok": []
+},
+"after": [
+[
+"intelligence",
+16384,
+493
+],
+[
+"intelligence/.git",
+16384,
+493
+],
+[
+"intelligence/.git/HEAD",
+32768,
+384,
+"ref"
+],
+[
+"intelligence/.git/objects",
+16384,
+448
+],
+[
+"intelligence/.git/packed-refs",
+32768,
+384,
+""
+],
+[
+"intelligence/.git/refs",
+16384,
+448
+],
+[
+"repos",
+16384,
+493
+],
+[
+"repos/.h",
+16384,
+493
+],
+[
+"repos/.h/.git",
+16384,
+493
+],
+[
+"repos/.h/.git/HEAD",
+32768,
+384,
+"ref"
+],
+[
+"repos/.h/.git/objects",
+16384,
+448
+],
+[
+"repos/.h/.git/packed-refs",
+32768,
+384,
+""
+],
+[
+"repos/.h/.git/refs",
+16384,
+448
+],
+[
+"repos/p1",
+16384,
+493
+],
+[
+"repos/p1/app.git",
+16384,
+493
+],
+[
+"repos/p1/app.git/HEAD",
+32768,
+384,
+"ref"
+],
+[
+"repos/p1/app.git/objects",
+16384,
+448
+],
+[
+"repos/p1/app.git/packed-refs",
+32768,
+384,
+""
+],
+[
+"repos/p1/app.git/refs",
+16384,
+448
+],
+[
+"repos/p2",
+16384,
+493
+],
+[
+"repos/p2/x.git",
+16384,
+493
+],
+[
+"repos/p2/x.git/HEAD",
+32768,
+384,
+"r"
+]
+]
+},
+{
+"name": "relocate refs present",
+"fn": "relocate",
+"args": [
+[
+[
+"file",
+"stage/repos/p1/app.git/HEAD",
+"ref",
+"600"
+],
+[
+"file",
+"stage/repos/p1/app.git/packed-refs",
+"",
+"600"
+],
+[
+"dir",
+"stage/repos/p1/app.git/objects",
+"700"
+],
+[
+"dir",
+"stage/repos/p1/app.git/refs",
+"755"
+]
+],
+[],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"056111e68f8278c739a1129a6427ad77\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"19efc255b433611c716c294360006d5037b5aa5dca9093a2f55e6edf9cd93dfb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+]
+],
+"expect": {
+"ok": []
+},
+"after": [
+[
+"repos",
+16384,
+493
+],
+[
+"repos/p1",
+16384,
+493
+],
+[
+"repos/p1/app.git",
+16384,
+493
+],
+[
+"repos/p1/app.git/HEAD",
+32768,
+384,
+"ref"
+],
+[
+"repos/p1/app.git/objects",
+16384,
+448
+],
+[
+"repos/p1/app.git/packed-refs",
+32768,
+384,
+""
+],
+[
+"repos/p1/app.git/refs",
+16384,
+493
+]
+]
+},
+{
+"name": "relocate refs is file",
+"fn": "relocate",
+"args": [
+[
+[
+"file",
+"stage/repos/p1/app.git/HEAD",
+"ref",
+"600"
+],
+[
+"file",
+"stage/repos/p1/app.git/packed-refs",
+"",
+"600"
+],
+[
+"dir",
+"stage/repos/p1/app.git/objects",
+"700"
+],
+[
+"file",
+"stage/repos/p1/app.git/refs",
+"",
+"600"
+]
+],
+[],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"609ed640e809d741a8c4be9edbe89f03\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"27a1cb08dd6fe4a708b6afe7ea47f5a115d075518f3419a594756282668622f6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+]
+],
+"expect": {
+"raise": "FileExistsError"
+},
+"after": [
+[
+"repos",
+16384,
+493
+],
+[
+"repos/p1",
+16384,
+493
+],
+[
+"repos/p1/app.git",
+16384,
+493
+],
+[
+"repos/p1/app.git/HEAD",
+32768,
+384,
+"ref"
+],
+[
+"repos/p1/app.git/objects",
+16384,
+448
+],
+[
+"repos/p1/app.git/packed-refs",
+32768,
+384,
+""
+],
+[
+"repos/p1/app.git/refs",
+32768,
+384,
+""
+]
+]
+},
+{
+"name": "relocate linked project dir",
+"fn": "relocate",
+"args": [
+[
+[
+"file",
+"stage/real/app.git/HEAD",
+"ref",
+"600"
+],
+[
+"file",
+"stage/real/app.git/packed-refs",
+"",
+"600"
+],
+[
+"dir",
+"stage/real/app.git/objects",
+"700"
+],
+[
+"link",
+"stage/repos/p1",
+"../real"
+]
+],
+[],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"28f380895b20f2b581ca212a49e6d507\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"a747fefa8671e7fa85f6f304a1efc36bcc5f08a445bf3696551dc4b46aca76fc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+]
+],
+"expect": {
+"ok": []
+},
+"after": [
+[
+"real",
+16384,
+493
+],
+[
+"real/app.git",
+16384,
+493
+],
+[
+"real/app.git/HEAD",
+32768,
+384,
+"ref"
+],
+[
+"real/app.git/objects",
+16384,
+448
+],
+[
+"real/app.git/packed-refs",
+32768,
+384,
+""
+],
+[
+"real/app.git/refs",
+16384,
+448
+],
+[
+"repos",
+16384,
+493
+],
+[
+"repos/p1",
+40960,
+493,
+"../real"
+]
+]
+},
+{
+"name": "relocate unchanged",
+"fn": "relocate",
+"args": [
+[],
+[
+{
+"id": "p1",
+"repos": {
+"app": "/old/projects/p1/app"
+},
+"mirrors": {
+"app": "/old/repos/p1/app.git"
+},
+"dependencies": {
+"sources": {
+"app": {}
+}
+}
+}
+],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"8f749375e7ea7cd4f4b8715addb4be5a\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"433f0f678e8b617b2b2a5d283334c9e59b15e8961f2d367c26809144813ea2bd\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+5,
+"project",
+"p1",
+"{\"dependencies\":{\"sources\":{\"app\":{}}},\"id\":\"p1\",\"mirrors\":{\"app\":\"/old/repos/p1/app.git\"},\"repos\":{\"app\":\"/old/projects/p1/app\"}}"
+]
+],
+"expect": {
+"ok": []
+},
+"after": null
+},
+{
+"name": "relocate missing record",
+"fn": "relocate",
+"args": [
+[],
+[
+{
+"id": "p1",
+"repos": {
+"app": "/old/projects/p1/app"
+},
+"mirrors": {
+"app": "/old/repos/p1/app.git"
+},
+"dependencies": {
+"sources": {
+"app": {}
+}
+}
+}
+],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"6f854f8d2339188f70f38a099a8ed378\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"b158576584e57c26c1958ed7597b2e9334b345ac4fab34fb141fb1064ac3580a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+]
+],
+"expect": {
+"error": [
+"missing",
+"project p1 not found"
+]
+},
+"after": null
+},
+{
+"name": "relocate bad id",
+"fn": "relocate",
+"args": [
+[],
+[
+{
+"id": "../x",
+"repos": {
+"app": "/old/projects/p1/app"
+},
+"mirrors": {
+"app": "/old/repos/p1/app.git"
+},
+"dependencies": {
+"sources": {
+"app": {}
+}
+}
+}
+],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"622613f7f94ddf97854b82cea457cef2\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"a6f0df99ee05f25d2dc6f16d958ab86d767fe92a0fa2d6c5f3034bb0ce8e2ced\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+]
+],
+"expect": {
+"error": [
+"invalid_id",
+""
+]
+},
+"after": null
+},
+{
+"name": "relocate changed",
+"fn": "relocate",
+"args": [
+[],
+[
+{
+"id": "p1",
+"repos": {
+"app": "/old/projects/p1/app"
+},
+"mirrors": {
+"app": "/old/repos/p1/app.git"
+},
+"dependencies": {
+"sources": {
+"app": {}
+}
+}
+}
+],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"b308dc156d4f72f5c2da086fd1bb24c9\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"1edbefed78e7b6643016d56ef7d6b5cc84627b82eac560327fb31f240f5fed35\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+5,
+"project",
+"p1",
+"{\"dependencies\":{\"sources\":{\"app\":{}}},\"id\":\"p1\",\"mirrors\":{\"app\":\"/old/repos/p1/app.git\"},\"repos\":{\"app\":\"/new/projects/p1/app\"}}"
+]
+],
+"expect": {
+"error": [
+"git_failed",
+"config"
+]
+},
+"after": null
+},
+{
+"name": "relocate changed same home",
+"fn": "relocate",
+"args": [
+[],
+[
+{
+"id": "p1",
+"repos": {
+"app": "/old/projects/p1/app"
+},
+"mirrors": {
+"app": "/old/repos/p1/app.git"
+},
+"dependencies": {
+"sources": {
+"app": {}
+}
+}
+}
+],
+"$home"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"d613ca440e17f4ae77f4d22049294cdf\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"dc5566cf7ec72c8d39bc70af437d40b5ef08ddb6ce638d0e47954d999f978816\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+5,
+"project",
+"p1",
+"{\"dependencies\":{\"sources\":{\"app\":{}}},\"id\":\"p1\",\"mirrors\":{\"app\":\"/old/repos/p1/app.git\"},\"repos\":{\"app\":\"/old/projects/p1/app\"},\"rev\":2}"
+]
+],
+"expect": {
+"ok": [
+"p1"
+]
+},
+"after": null
+},
+{
+"name": "relocate changed external",
+"fn": "relocate",
+"args": [
+[],
+[
+{
+"id": "p1",
+"repos": {
+"app": "/elsewhere"
+},
+"mirrors": {
+"app": "/old/repos/p1/app.git"
+},
+"dependencies": {
+"sources": {
+"app": {}
+}
+}
+}
+],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"55117c1c0ab0827c16d3a90a821dd67f\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"919332a6d57226de92d7e6f5ac201bd31e614e9442b68fb9da0c777b1d5dd821\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+5,
+"project",
+"p1",
+"{\"dependencies\":{\"sources\":{\"app\":{}}},\"id\":\"p1\",\"mirrors\":{\"app\":\"/old/repos/p1/app.git\"},\"repos\":{\"app\":\"/old/projects/p1/app\"},\"rev\":2}"
+]
+],
+"expect": {
+"ok": [
+"p1"
+]
+},
+"after": null
+},
+{
+"name": "relocate changed no sources",
+"fn": "relocate",
+"args": [
+[],
+[
+{
+"id": "p1",
+"repos": {
+"app": "/old/projects/p1/app"
+},
+"mirrors": {
+"app": "/old/repos/p1/app.git"
+},
+"dependencies": {}
+}
+],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"89b176b976d73e2a0ca513e3b3678655\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"701cef2cdecd957a90e3aef92babbe56894db96b1095bab7314788baf5189513\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+5,
+"project",
+"p1",
+"{\"dependencies\":{\"sources\":{\"app\":{}}},\"id\":\"p1\",\"mirrors\":{\"app\":\"/old/repos/p1/app.git\"},\"repos\":{\"app\":\"/old/projects/p1/app\"},\"rev\":2}"
+]
+],
+"expect": {
+"ok": [
+"p1"
+]
+},
+"after": null
+},
+{
+"name": "relocate changed keys differ",
+"fn": "relocate",
+"args": [
+[],
+[
+{
+"id": "p1",
+"repos": {
+"app": "/old/projects/p1/app"
+},
+"mirrors": {
+"other": "x"
+},
+"dependencies": {
+"sources": {
+"app": {}
+}
+}
+}
+],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"794a61f7787654e63830880101b0ec5e\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"c7be7bd4a4482431cb124109f4e803d33255f3299b75831b7e9e98bf017694f0\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+5,
+"project",
+"p1",
+"{\"dependencies\":{\"sources\":{\"app\":{}}},\"id\":\"p1\",\"mirrors\":{\"app\":\"/old/repos/p1/app.git\"},\"repos\":{\"app\":\"/old/projects/p1/app\"},\"rev\":2}"
+]
+],
+"expect": {
+"ok": [
+"p1"
+]
+},
+"after": null
+},
+{
+"name": "relocate changed repos list",
+"fn": "relocate",
+"args": [
+[],
+[
+{
+"id": "p1",
+"repos": [],
+"mirrors": {
+"app": "/old/repos/p1/app.git"
+},
+"dependencies": {
+"sources": {
+"app": {}
+}
+}
+}
+],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"e1e9136524e01b08e8cf0af6bcaaf216\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"7e8adde7124275a3e8abd879476a2130d5b9a820ee45e80bbf748f2956290d43\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+5,
+"project",
+"p1",
+"{\"dependencies\":{\"sources\":{\"app\":{}}},\"id\":\"p1\",\"mirrors\":{\"app\":\"/old/repos/p1/app.git\"},\"repos\":{\"app\":\"/old/projects/p1/app\"},\"rev\":2}"
+]
+],
+"expect": {
+"raise": "AttributeError"
+},
+"after": null
+},
+{
+"name": "relocate dependencies list",
+"fn": "relocate",
+"args": [
+[],
+[
+{
+"id": "p1",
+"repos": {
+"app": "/old/projects/p1/app"
+},
+"mirrors": {
+"app": "/old/repos/p1/app.git"
+},
+"dependencies": []
+}
+],
+"/old"
+],
+"records": [
+[
+1,
+"system",
+"instance",
+"{\"autonomous\":false,\"id\":\"instance\",\"paused\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000,\"uuid\":\"f825aba5942aca7d862fcc222ee6c936\"}"
+],
+[
+2,
+"worker",
+"local",
+"{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+],
+[
+3,
+"profile",
+"offline",
+"{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+4,
+"writer",
+"primary",
+"{\"authority\":\"ef6b07dfc576f70270a966d095383d0f8a46c813e80320e5e7151cd90e6d6df6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+],
+[
+5,
+"project",
+"p1",
+"{\"dependencies\":{\"sources\":{\"app\":{}}},\"id\":\"p1\",\"mirrors\":{\"app\":\"/old/repos/p1/app.git\"},\"repos\":{\"app\":\"/old/projects/p1/app\"},\"rev\":2}"
+]
+],
+"expect": {
+"ok": [
+"p1"
+]
+},
+"after": null
+}
+]
+}

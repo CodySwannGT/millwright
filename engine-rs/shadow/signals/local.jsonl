@@ -1,0 +1,69 @@
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e1", "payload": {"subject": "cpu", "state": "info"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e1", "payload": {"subject": "cpu", "state": "info"}}, "request": "loc-1"}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e1", "payload": {"subject": "cpu", "state": "info"}}, "request": "loc-1"}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e1", "payload": {"subject": "cpu", "state": "other"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e2", "payload": {"subject": "cpu", "state": "INFO", "value": 3.5, "severity": "High", "service": "api", "environment": "prod", "release": "r-1", "trace": "tr", "metric": "m", "commit": "", "candidate": null}}, "request": "loc-2"}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e3", "payload": {"subject": "cpu", "state": "info"}, "at": 1768000000}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e3", "payload": {"subject": "cpu", "state": "info"}, "at": -1}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e3", "payload": {"subject": "cpu", "state": "info"}, "at": "soon"}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e3", "payload": {"subject": "cpu", "state": "info"}, "at": true}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e3", "payload": {"subject": "cpu", "state": "info"}, "at": 1.5}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e3", "payload": {"subject": "cpu", "state": "info"}, "at": 1767000300}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e4", "payload": {"subject": "cpu", "state": "info", "project": "other"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e5", "payload": {"state": "info"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e5b", "payload": {"subject": "cpu"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e6", "payload": {"subject": "cpu", "state": "bad state"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e6", "payload": {"subject": "cpu", "state": 5}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e7", "payload": {"subject": "CVE-2024-12345", "state": "info"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e7b", "payload": {"subject": "CVE-2024-123", "state": "info", "value": true, "severity": "nope"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e8", "payload": {"subject": "cpu", "state": "info", "service": "bad id"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e9", "payload": {"subject": "cpu", "state": "info", "origin": "<<0:instance>>"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e10", "payload": {"subject": "api-down", "state": "failed", "environment": "prod"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e11", "payload": {"subject": "api-down", "state": "ok", "environment": "prod"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e12", "payload": {"subject": "api-down", "state": "alarm", "environment": "prod"}, "at": 1767000050}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e12b", "payload": {"subject": "api-down", "state": "alarm", "environment": "prod"}, "at": 1766999500}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e13", "payload": {"subject": "disk-full", "state": "error"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e14", "payload": {"subject": "disk-full", "state": "resolved"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e15", "payload": {"subject": "queue", "state": "open", "environment": "stage"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e16", "payload": {"subject": "x", "state": "triggered", "group": "g1"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e17", "payload": {"subject": "fresh", "state": "ok", "service": "db"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "e17b", "payload": {"subject": "fresh", "state": "recovered", "service": "db"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g1", "payload": {"subject": "unit", "state": "failed", "candidate": "cand1", "commit": "1111111111111111111111111111111111111111"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g2", "payload": {"subject": "unit", "state": "success", "candidate": "cand1", "commit": "1111111111111111111111111111111111111111"}, "at": 1766999900}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g3", "payload": {"subject": "unit", "state": "success", "candidate": "cand1", "commit": "1111111111111111111111111111111111111111"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g4", "payload": {"subject": "lint", "state": "failed", "commit": "1111111111111111111111111111111111111111"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g5", "payload": {"subject": "lint", "state": "ok", "commit": "2222222222222222222222222222222222222222"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g6", "payload": {"subject": "unit", "state": "failed", "candidate": "cand4"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g7", "payload": {"subject": "unit", "state": "failed", "candidate": "cand1", "commit": "2222222222222222222222222222222222222222"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g8", "payload": {"subject": "unit", "state": "failed", "candidate": "candx"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g9", "payload": {"subject": "unit", "state": "ok", "candidate": "cand1", "required": false, "fault": "analysis"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g10", "payload": {"subject": "slow", "state": "ok", "candidate": "cand7", "fault": "runner"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g11", "payload": {"subject": "u", "state": "ok", "check_run": {"head_sha": "1111111111111111111111111111111111111111", "name": "CI", "pull_requests": [{"number": 4}, {"number": "5"}, "x", {"number": true}]}}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g12", "payload": {"subject": "u", "state": "ok", "workflow_run": {"head_sha": "2222222222222222222222222222222222222222", "pull_requests": "abc"}}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g13", "payload": {"subject": "u", "state": "ok", "check_run": {"head_sha": "2222222222222222222222222222222222222222", "pull_requests": null}}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g14", "payload": {"subject": "u", "state": "ok", "check_run": {"head_sha": 5}}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "g15", "payload": {"subject": "u", "state": "ok", "check_run": "run"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "d1", "payload": {"subject": "deploy", "state": "success", "deployment_status": {"id": 9}, "deployment": {"id": 77}, "release": "rel1"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "d2", "payload": {"subject": "deploy", "state": "success", "deployment_status": {"id": 10}, "release": "relx"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "d3", "payload": {"subject": "deploy", "state": "success", "deployment_status": "yes"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "d4", "payload": {"subject": "deploy", "state": "success", "deployment_status": {"id": 11}, "deployment": {"id": false}, "release": "nope"}}}
+{"op": "signals.batch", "schema": 1, "args": {"project": "demo", "events": [{"id": "b1", "payload": {"subject": "b", "state": "info"}}, {"id": "b2", "payload": {"subject": "b", "state": "ok"}, "at": 1767000000}]}}
+{"op": "signals.batch", "schema": 1, "args": {"project": "demo", "events": []}}
+{"op": "signals.batch", "schema": 1, "args": {"project": "demo"}}
+{"op": "signals.batch", "schema": 1, "args": {"project": "demo", "id": "b3", "payload": {"subject": "b", "state": "info"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "events": []}}
+{"op": "signals.batch", "schema": 1, "args": {"project": "demo", "events": {"b4": 1}}}
+{"op": "signals.batch", "schema": 1, "args": {"project": "demo", "events": [{"id": "b5"}]}}
+{"op": "signals.local", "schema": 1, "args": {"project": "nope", "id": "x", "payload": {}}}
+{"op": "signals.local", "schema": 1, "args": {"id": "x", "payload": {}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "payload": {}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "x"}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": "x", "payload": [1]}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": ["x"], "payload": {"subject": "s", "state": "info"}}}
+{"op": "signals.local", "schema": 1, "args": {"project": "demo", "id": 7, "payload": {"subject": {"a": 1}, "state": {"b": 2}}}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "nope"}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "t1"}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "t2"}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "t7"}}
+{"op": "list", "schema": 1, "args": {"kind": "episode"}}
+{"op": "list", "schema": 1, "args": {"kind": "gate"}}

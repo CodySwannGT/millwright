@@ -1,0 +1,1639 @@
+[
+ {
+  "fn": "compare",
+  "study": {},
+  "expect": {
+   "exception": "KeyError"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": {},
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "invalid_study"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "invalid_study"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": []
+  },
+  "expect": {
+   "error": "invalid_study"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    },
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "invalid_study"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "invalid_study"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "invalid_study"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {}
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "invalid_study"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "defects": {}
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "exception": "KeyError"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": [
+      1
+     ],
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "exception": "TypeError"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {}
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null,
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "git_failed"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "unpaired_review"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     ]
+    }
+   ]
+  },
+  "expect": {
+   "exception": "AttributeError"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": [
+      "x"
+     ],
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "exception": "TypeError"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "x",
+     "effort": "low"
+    }
+   ]
+  },
+  "expect": {
+   "exception": "KeyError"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "bad id",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "invalid_id"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "extreme",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "invalid_effort"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "zz",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "invalid_commit"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": 5,
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "exception": "TypeError"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": 7,
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "unpaired_review"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+     "defects": {
+      "d1": "repo/x.py"
+     }
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "git_failed"
+  }
+ },
+ {
+  "fn": "compare",
+  "study": {
+   "cases": [
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "defects": 0
+    },
+    {
+     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "defects": [
+      1
+     ]
+    }
+   ],
+   "arms": [
+    {
+     "provider": "claude",
+     "effort": "high",
+     "runs": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": null
+     }
+    }
+   ]
+  },
+  "expect": {
+   "error": "unpaired_review"
+  }
+ },
+ {
+  "fn": "historical",
+  "args": [
+   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   null,
+   "high"
+  ],
+  "expect": {
+   "error": "invalid_id"
+  }
+ },
+ {
+  "fn": "historical",
+  "args": [
+   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "claude",
+   "max"
+  ],
+  "expect": {
+   "error": "invalid_effort"
+  }
+ },
+ {
+  "fn": "historical",
+  "args": [
+   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "claude",
+   [
+    "high"
+   ]
+  ],
+  "expect": {
+   "error": "invalid_effort"
+  }
+ },
+ {
+  "fn": "historical",
+  "args": [
+   "gggggggggggggggggggggggggggggggggggggggg",
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "claude",
+   "low"
+  ],
+  "expect": {
+   "error": "invalid_commit"
+  }
+ },
+ {
+  "fn": "historical",
+  "args": [
+   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "claude",
+   "low"
+  ],
+  "expect": {
+   "error": "git_failed"
+  }
+ },
+ {
+  "fn": "historical",
+  "args": [
+   null,
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "claude",
+   "medium"
+  ],
+  "expect": {
+   "exception": "TypeError"
+  }
+ },
+ {
+  "fn": "historical",
+  "args": [
+   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "..x",
+   "medium"
+  ],
+  "expect": {
+   "error": "invalid_id"
+  }
+ }
+]

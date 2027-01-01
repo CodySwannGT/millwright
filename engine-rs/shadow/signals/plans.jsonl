@@ -1,0 +1,81 @@
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "bogus", "actions": []}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": ["bogus"]}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": ""}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": "sync"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": {"intake": 1}}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [["intake"]]}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": 5}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": ["datadog"], "actions": []}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": 5, "actions": []}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "actions": []}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "provider": "datadog", "actions": []}}
+{"op": "integrations.plan", "schema": 1, "args": {"id": "x1", "provider": "datadog", "actions": []}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "nope", "id": "x1", "provider": "datadog", "actions": []}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": 5, "id": "x1", "provider": "datadog", "actions": []}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": ["demo"], "id": "x1", "provider": "datadog", "actions": []}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": 5, "provider": "datadog", "actions": []}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "-x", "provider": "datadog", "actions": []}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "http://example.com"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "https://user@example.com"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "https://:pw@example.com"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "https://@example.com"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "https://example.com/?a=1"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "https://example.com/#f"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "https://example.com?"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "https://"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "//example.com"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "ftp://example.com"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "HTTPS://Example.COM:8443/base//"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "http://127.0.0.1:9000/"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "http://LOCALHOST:9000"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "  https://example.com"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "https://exa\tmple.com"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "https://example.com]"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": "///"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": 5}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "origin": null}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"], "target": "octo"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"], "target": "octo/../x"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"], "target": "\u00f6/\u00e4"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"]}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"], "target": 5}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"], "target": "o/r", "auth": "github-app"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "gh-bound", "provider": "datadog", "actions": []}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"], "target": "o/r", "auth": "public"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"], "target": "o/r", "auth": "public", "origin": "https://api.github.com/"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"], "target": "o/r", "auth": "public", "origin": "https://api.github.com", "credential": "g-ok"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "auth": "public"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "linear", "actions": ["sync"], "target": "team one"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "jira", "actions": ["sync"], "target": "PROJ"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "slack", "actions": ["notify"], "target": "T", "channel": "C"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "teams", "actions": ["notify"], "target": "T", "channel": "C", "members": {"a": "b"}, "preference": "sometimes"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "telegram", "actions": ["notify"], "target": "T", "channel": "C", "members": {"a": "b"}, "preference": "digest"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "slack", "actions": ["sync"], "hosted": true, "target": "T", "channel": "C", "members": {"a": "b"}}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"], "hosted": true, "target": "o/r"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "tracked", "id": "x1", "provider": "github", "actions": ["sync"], "hosted": true, "target": "o/r"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["issue"], "hosted": true, "target": "o/r"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"], "hosted": 1, "target": "o/r"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"], "target": "o/r", "label": "-bad"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "github", "actions": ["sync"], "target": "o/r", "issue_ownership": "mine"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "label": "L"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "issue_ownership": "factory"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "creator": "robot"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "creator": ["local"]}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "interval": 5}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "interval": true}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "interval": "soon"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "x1", "provider": "datadog", "actions": [], "interval": 10.5, "consent": 1}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "retired", "provider": "slack", "actions": ["notify"], "target": "T", "channel": "C", "members": {"a": "b"}}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "gh-app", "provider": "github", "actions": ["sync"], "target": "octo/widgets"}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "src1", "provider": "sentry", "actions": ["intake"], "consent": true, "source": "crashes"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "src2", "provider": "sentry", "actions": ["intake"], "consent": true, "source": "crashes"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "src2", "provider": "sentry", "actions": ["intake"], "source": "crashes", "creator": "evidence"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "src1", "provider": "datadog", "actions": ["intake"]}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "src1", "provider": "sentry", "actions": ["intake"], "source": "other"}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "src1", "provider": "sentry", "actions": ["intake"], "source": "crashes"}, "expected": 1}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "src1", "provider": "sentry", "actions": ["intake"], "source": "crashes", "expected": null}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "src1", "provider": "sentry", "actions": ["intake"], "source": "crashes", "expected": "2"}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "hosted-x", "provider": "github", "actions": ["sync"], "hosted": true, "target": "o/r"}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "x2", "provider": "datadog", "actions": []}, "target": "elsewhere"}
+{"op": "integrations.plan", "schema": 2, "args": {"project": "demo", "id": "x2", "provider": "datadog", "actions": []}}

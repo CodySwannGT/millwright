@@ -1,0 +1,71 @@
+{"op": "metrics.record", "schema": 1, "args": {"project": "demo", "source": "operator", "events": [{"project": "demo", "metric": "intervention.minutes", "id": "op-1", "at": 1766999000, "amount": 5, "tags": {"actor": "human"}}]}, "request": "seed-1"}
+{"op": "metrics.record", "schema": 1, "args": {"project": "demo", "source": "billing", "feed": "inv", "events": [{"project": "demo", "metric": "billing.total_usd", "id": "b-1", "at": 1766999000, "amount": 3.5, "tags": {"provider": "openai", "period": "2026-12"}}]}}
+{"op": "metrics.stops", "schema": 1, "args": {}}
+{"op": "metrics.stops", "schema": 1, "args": {"project": "nope"}}
+{"op": "metrics.stops", "schema": 1, "args": {"project": "demo"}}
+{"op": "metrics.stops", "schema": 1, "args": {"project": 5}}
+{"op": "metrics.timeline", "schema": 1, "args": {}}
+{"op": "metrics.timeline", "schema": 1, "args": {"project": "nope"}}
+{"op": "metrics.timeline", "schema": 1, "args": {"project": "demo"}}
+{"op": "metrics.timeline", "schema": 1, "args": {"project": 5}}
+{"op": "metrics.score", "schema": 1, "args": {}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "nope"}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo"}}
+{"op": "metrics.score", "schema": 1, "args": {"project": 5}}
+{"op": "metrics.allocate", "schema": 1, "args": {}}
+{"op": "metrics.allocate", "schema": 1, "args": {"project": "nope"}}
+{"op": "metrics.allocate", "schema": 1, "args": {"project": "demo"}}
+{"op": "metrics.allocate", "schema": 1, "args": {"project": 5}}
+{"op": "metrics.reconcile", "schema": 1, "args": {}}
+{"op": "metrics.reconcile", "schema": 1, "args": {"project": "nope"}}
+{"op": "metrics.reconcile", "schema": 1, "args": {"project": "demo"}}
+{"op": "metrics.reconcile", "schema": 1, "args": {"project": 5}}
+{"op": "metrics.deployment", "schema": 1, "args": {}}
+{"op": "metrics.deployment", "schema": 1, "args": {"project": "nope"}}
+{"op": "metrics.deployment", "schema": 1, "args": {"project": "demo"}}
+{"op": "metrics.deployment", "schema": 1, "args": {"project": 5}}
+{"op": "metrics.intervals", "schema": 1, "args": {}}
+{"op": "metrics.intervals", "schema": 1, "args": {"project": "nope"}}
+{"op": "metrics.intervals", "schema": 1, "args": {"project": "demo"}}
+{"op": "metrics.intervals", "schema": 1, "args": {"project": 5}}
+{"op": "metrics.history", "schema": 1, "args": {}}
+{"op": "metrics.history", "schema": 1, "args": {"project": "nope"}}
+{"op": "metrics.history", "schema": 1, "args": {"project": "demo"}}
+{"op": "metrics.history", "schema": 1, "args": {"project": 5}}
+{"op": "metrics.stops", "schema": 1, "args": {"since": 1766990000}}
+{"op": "metrics.stops", "schema": 1, "args": {"since": 1766990000, "until": 1767000000}}
+{"op": "metrics.stops", "schema": 1, "args": {"since": "x"}}
+{"op": "metrics.timeline", "schema": 1, "args": {"project": "demo", "ticket": "t1"}}
+{"op": "metrics.timeline", "schema": 1, "args": {"project": "demo", "ticket": "zz"}}
+{"op": "metrics.timeline", "schema": 1, "args": {"project": "demo", "attempt": "a1"}}
+{"op": "metrics.history", "schema": 1, "args": {"project": "demo", "metric": "intervention.minutes"}}
+{"op": "metrics.history", "schema": 1, "args": {"project": "demo", "metric": "ticket.started"}}
+{"op": "metrics.history", "schema": 1, "args": {"project": "demo", "metric": "bogus.metric"}}
+{"op": "metrics.history", "schema": 1, "args": {"project": "demo", "metric": 5}}
+{"op": "metrics.history", "schema": 1, "args": {"project": "demo", "metric": "ticket.started", "extra": 1}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "scope": "local"}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "scope": "client"}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "scope": "other"}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "since": 1766990000}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "since": 1766990000, "until": 1767000000}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "filters": {"profile": "p1"}}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "filters": 5}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "other", "scope": "client"}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "since": "x"}}
+{"op": "metrics.reconcile", "schema": 1, "args": {"project": "demo", "provider": "openai", "period": "2026-12"}}
+{"op": "metrics.reconcile", "schema": 1, "args": {"project": "demo", "provider": "anthropic", "period": "2026-12"}}
+{"op": "metrics.reconcile", "schema": 1, "args": {"project": "demo", "provider": "openai"}}
+{"op": "metrics.reconcile", "schema": 1, "args": {"project": "demo", "provider": "openai", "period": "2026-12", "x": 1}}
+{"op": "metrics.reconcile", "schema": 1, "args": {"project": "demo", "provider": 5, "period": "2026-12"}}
+{"op": "metrics.deployment", "schema": 1, "args": {"project": "demo", "release": "r1"}}
+{"op": "metrics.deployment", "schema": 1, "args": {"project": "demo", "release": 5}}
+{"op": "metrics.deployment", "schema": 1, "args": {"project": "demo", "since": 1766990000}}
+{"op": "metrics.intervals", "schema": 1, "args": {"project": "demo", "ticket": "t1"}}
+{"op": "metrics.allocate", "schema": 1, "args": {"project": "demo", "ticket": "t1"}}
+{"op": "metrics.intervals", "schema": 1, "args": {"project": "demo", "attempt": "a1"}}
+{"op": "metrics.allocate", "schema": 1, "args": {"project": "demo", "attempt": "a1"}}
+{"op": "metrics.intervals", "schema": 1, "args": {"project": "demo", "since": 1766990000, "until": 1767000000}}
+{"op": "metrics.allocate", "schema": 1, "args": {"project": "demo", "since": 1766990000, "until": 1767000000}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo"}, "request": "sc-1"}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo"}, "request": "sc-1"}
+{"op": "metrics.score", "schema": 1, "args": {"project": "other"}, "request": "sc-1"}
