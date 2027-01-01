@@ -1,4 +1,5 @@
 """A ticket that starts by itself and names nobody goes to an agent that may work on the project, or waits and says so."""
+import itertools
 from pathlib import Path
 import sys
 import unittest
@@ -101,6 +102,20 @@ class Agents(Case):
         self.assertEqual(page.read_text(), "Friday 9-17\nSaturday 9-13\n")
         # Who did it is on the attempt. The ticket still names nobody, so tomorrow it can be another one.
         self.assertEqual((self.of("1")["profile"], self.of("1").get("profiles")), ("offline", None))
+
+    def test_an_agent_without_an_end_is_there_at_every_moment(self):
+        """A second may pass between two looks at the clock."""
+        self.set()
+        self.sync()
+        self.complete()
+        self.agent()
+        p = self.c.need("profile", "writer")
+        p.pop("expires")
+        self.c.put("profile", "writer", p)
+        ticks = itertools.count(core.now(), 2)
+        with patch.object(work.economy, "now", lambda: next(ticks)):
+            found = work.economy.reserve(self.c, dict(self.of("1"), profile="writer", profiles=["writer"]), core.uid())
+        self.assertEqual(sorted(found["alternatives"]), ["writer"])
 
     def test_only_agents_that_may_work_here(self):
         self.set()

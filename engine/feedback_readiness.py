@@ -5,6 +5,7 @@ import capabilities
 import readiness_operations as operations
 import readiness_outcomes as outcomes
 import standing
+import trackers
 from core import digest
 from readiness_operations import result
 
@@ -14,10 +15,13 @@ def pathway(c, p, need):
     if not tracker:
         return result("blocked", "tracker_required", "human",
                       "Select the authorized tracker for this path or retain local intake only.")
+    key = capabilities.key(p["id"], need["id"], need["environment"])
+    seen = (c.get("capability_receipt", key, {}).get("data") or {}).get("delivery") or {}
+    if seen.get("tracker") in trackers.of(p):
+        tracker = seen["tracker"]
     sync, = operations.integration(c, p, tracker, "sync")
     if sync["state"] != "ready":
         return sync
-    key = capabilities.key(p["id"], need["id"], need["environment"])
     binding = c.get("capability", key)
     if not binding or binding["source"]["kind"] != "gateway":
         return result("unknown", "path_unverified", "agent",

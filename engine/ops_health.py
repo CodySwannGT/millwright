@@ -369,7 +369,8 @@ def investigate(c, policy, deep):
             alerts.append(["log_rotation_due"])
     for kind in ("binding", "grant", "access", "profile"):
         for r in c.all(kind):
-            if not r.get("enabled", True):
+            # A key of a place outside may end whenever the owner wants. outside.list shows it. The factory works on.
+            if not r.get("enabled", True) or r.get("outside"):
                 continue
             if "expires" in r and (type(r["expires"]) is not int or r["expires"] < stamp + 3600):
                 alerts.append(["expiring", kind, r["id"]])

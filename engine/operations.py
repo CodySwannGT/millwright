@@ -84,6 +84,16 @@ ACCESS = {
     "access.revoke": "Disable diagnostic access {id,expected}",
 }
 
+OUTSIDE = {
+    "outside.allow": "Preview or give a place outside its own key {id,projects,may?,source?,output?,expires?,expected?,approve?}. may is read or tickets. source true adds text from documents and code",
+    "outside.list": "List the places with a key, what each may do and when it was last used",
+    "outside.revoke": "Take away the key of one place {id,expected}",
+    "outside.projects": "With such a key: which projects it covers",
+    "outside.ask": "With such a key: ask what is known about a project {project?,query,limit?}",
+    "outside.tickets": "With such a key: list tickets of a project {project?,state?,offset?}. state is open or all",
+    "outside.open": "With such a key: open a ticket {project?,title,text,link?}",
+}
+
 WORK = {
     "ticket.submit": "Capture {project,title,scope?,acceptance?,verification?,authorized?,edits?,rules?,dependencies?,risk?,budget?,execution?}",
     "ticket.refine": "Inspect local investigation, implementation readiness and proof gaps without writing {ticket,project?,changes?,baseline?}",
@@ -237,10 +247,10 @@ WORKER_TRANSFER = {
 }
 
 SIGNALS = {
-    "integrations.plan": "Resolve route ownership {id,project,provider,origin?,actions,credential?,target?,issue_ownership?,label?}",
+    "integrations.plan": "Resolve route ownership {id,project,provider,origin?,actions,credential?,target?,hosted?,repo?,issue_ownership?,label?}",
     "integrations.configure": "Apply route with consent, expected revision and project allowlist",
     "integrations.status": "Inspect connectors and their last sync",
-    "integrations.discover": "List configured routes, tracker and observed source files {project}",
+    "integrations.discover": "List configured routes, trusted issue lists and observed source files {project}",
     "integrations.remove": "Disable owned route {id,expected}",
     "integrations.sync": "Poll all pages {id,open_only?} and reconcile previously imported issues",
     "integrations.handoff": "Move a GitHub intake route to a verified replacement {from_route,id,approve?}",
@@ -307,8 +317,9 @@ GUARDRAILS = {
 
 INTAKE = {
     "intake.status": "Read whether a newcomer could run this project, what is missing and what to do next {project}",
+    "intake.past": "List where the project's tickets and pull requests are, and the finished changes that name one {project}",
     "intake.tasks": "Choose finished work for new sessions to try "
-                    "{project,session,tasks:[{id,repo,done,ask}],drop?:[id],expected?}",
+                    "{project,session,tasks:[{id,repo,done,ask} or {id,repo,at,did,ask}],drop?:[id],expected?}",
     "intake.begin": "Give a session new to this project its next task in a folder {project,session,output}",
     "intake.attempt": "Record an attempt before anyone shows the session more "
                       "{round,expected,report} or {round,expected,task,summary,guesses:[text],patch?}",
@@ -317,8 +328,8 @@ INTAKE = {
                     "[{task,result:done|failed|blocked,wrong:[{guess,truth}],note?}]}",
     "intake.repair": "Write a folder for the session that tried: its grade, the pages and the answers {round,output}",
     "intake.finish": "Record drafts and questions {round,expected,report} or {round,expected,ready,"
-                     "files?:[{repo,path,text|null,why,sources}],questions?:[{id,ask,matters,importance,guess?,"
-                     "looked?,reopen?} or {id,withdraw,sources?}]}. Close a lost round with {round,expected,abandoned}",
+                     "files?:[{repo,path,text|null,why,sources}],questions?:[{id,ask,matters,importance,kind?:"
+                     "fact|access|tool,guess?,looked?,reopen?} or {id,withdraw,sources?}],read?:[text],not_read?:[{place,why}]}. Close a lost round with {round,expected,abandoned}",
     "intake.sheet": "Write open questions as a spreadsheet {project,output?}",
     "intake.answer": "Record what people said {project,file} or {project,answers:[{id,version,by,answer?,importance?,replace?}]}",
     "intake.propose": "Write drafts for an ordinary reviewed change {project,output}. Edits no repository",
@@ -406,10 +417,10 @@ CODE_REVIEW = {
 }
 
 TICKET_START = {
-    "start.show": "Read which tickets may start without their own approval, the limits and what the others wait for {project}",
+    "start.show": "Read which tickets may start without their own approval, the limits, what the others wait for and how often people were needed {project}",
     "start.set": "Preview or approve one standing yes for a project's tickets {project,expected,tickets:everything|chosen|ask,"
                  "limits?:{ticket_seconds,ticket_cash,day_tickets,day_seconds,day_cash,chain},ready?:[status or label],"
-                 "hold?:[status or label],authors?:[login],agent?:{profile,revision,until,seconds},tell?:{ask,working,person,done},waiting?:leave|include,approve?}",
+                 "hold?:[status or label],authors?:[login],agent?:{profile,revision,until,seconds},tell?:{ask,open:true|{private_lists:[ID]},working,person,done},waiting?:leave|include,approve?}",
 }
 
 LANES = {
@@ -436,6 +447,7 @@ HANDLERS = {
     "github_app": GITHUB_APP,
     "github_actions": GITHUB_ACTIONS,
     "access": ACCESS,
+    "outside": OUTSIDE,
     "work": WORK,
     "friction": FRICTION,
     "metrics": METRICS,

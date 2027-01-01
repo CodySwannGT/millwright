@@ -200,7 +200,8 @@ class FactoryAccess(unittest.TestCase):
 
     def test_login_envelope_and_origin(self):
         if not shutil.which("age") or not shutil.which("age-keygen"):
-            # The optional operator tools are absent from minimal Linux installations.
+            # A minimal Linux installation has no age, and the release's Linux guest runs this test on one on purpose.
+            # There the origin check still runs on its own. Everywhere else the whole envelope runs.
             with patch.object(access, "run", return_value=b"https://login.tailscale.com.evil.example/a/abcdefgh"):
                 with self.assertRaisesRegex(Invalid, "unrecognized"):
                     access.browser("unused", "")

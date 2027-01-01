@@ -31,7 +31,7 @@ Whoever runs a factory can see everything in it: the code, tickets and history o
 
 | What you have | What to set up |
 | --- | --- |
-| One product in several repositories, such as frontend, backend and infrastructure | One project with several repositories |
+| One product in several repositories, such as frontend, backend and infrastructure | One project with several repositories. Each can [keep its own issue list](factory-github.md#choose-the-primary-queues) |
 | Separate products, and the answer is yes for each of them | One factory with a project for each product |
 | Separate products, and the answer is no for one of them | A separate factory for that product |
 | Different clients | A separate factory for each client |
@@ -120,6 +120,8 @@ The AWS adapter uses CDK to synthesize a self-contained CloudFormation template.
 The stack waits for a [first boot signal](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-creationpolicy.html) after commissioning. Verify the CloudWatch alarm and arrange notification routing with the client. Live reports verify stack identity and issue a fixed status query via Systems Manager Run Command. This requires privileged SendCommand and GetCommandInvocation access. Keep these permissions on the operator workstation. Use [scoped MCP](operator-agent.md) for cached reports. The optional remote MCP mode uses the same privileged transport. It exposes only a fixed status request.
 
 Worker qualification creates disposable projects. The controller records the origin of the attempt when it claims the ticket. Factory status and the mission portfolio omit settled qualification projects, including those interrupted during verification. Active jobs, projects with additional work and older attempts without enough evidence stay visible. Use `millwright list --kind project --workloads` for the filtered inventory. The full project list, direct mission queries and backups retain the evidence.
+
+Qualification shows that a machine can run agents safely: its tools, its isolation, and the parts of the program that start agents and check their work. When one of these changes, a worker qualifies again. What agents are told, such as `_known.md` and the guides, is not part of it. Whether that helps them shows in the results, not in a test of the machine.
 
 A signed installation, a running service, a successful reboot, fresh backups, working integrations and delegated automation are different observations. Use `steps` for the last saved observation, including its timestamp. Obtain permission before rebooting. Check status again after a restart. A first EBS snapshot may take a day. A snapshot does not prove that a restore will work.
 

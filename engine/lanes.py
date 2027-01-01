@@ -5,6 +5,7 @@ import json
 from core import Error, digest, require, safe
 import lane_inventory
 import lane_policy as policy
+import trackers
 from knowledge import git
 from operations import LANES as OPS
 
@@ -138,11 +139,11 @@ def issue_terms(c, p, t):
     """Pin what was approved. A tracker revision may also change on an identical reopen."""
     key = digest([p["id"], t["external"]])
     link = c.need("source", key)
-    require(link["ticket"] == t["id"] and link["route"] == p["tracker"]
+    require(link["ticket"] == t["id"] and link["route"] in trackers.of(p)
             and link["external"] == t["external"] and link["revision"] == t["tracker_revision"]
             and link.get("body_hash") and link["body_hash"] == t.get("tracker_body_hash"),
             "tracker_incomplete")
-    return dict(queue=p["tracker"], external=t["external"], title=t["title"], body_hash=link["body_hash"])
+    return dict(queue=link["route"], external=t["external"], title=t["title"], body_hash=link["body_hash"])
 
 
 def landed_source(c, p, t, receipt):
@@ -251,11 +252,12 @@ def bind(c, a):
             and landing["children"].count(port["id"]) == 1 and not c.get("lane_link", issue["id"])
             and not c.get("lane_landing", issue["id"]), "lane_changed")
     changes = {key: port[key] for key in ("scope", "risk", "acceptance", "verification")}
+    queue = trackers.link(c, issue)["route"]
     snapshot = dict(project=group["id"], lane=name, policy=group["rev"], revision=target["rev"],
                     obligation=link, ticket=port["id"], expected=port["rev"], issue=issue["id"],
                     issue_expected=issue["rev"], external=issue["external"], tracker_revision=issue["tracker_revision"],
-                    title=issue["title"], queue=target["tracker"], body_hash=issue.get("tracker_body_hash"),
-                    inputs=digest([landing, port, issue, c.need("route", target["tracker"])]),
+                    title=issue["title"], queue=queue, body_hash=issue.get("tracker_body_hash"),
+                    inputs=digest([landing, port, issue, c.need("route", queue)]),
                     changes=changes, authorized=False, confirmations=confirmations)
     if result := policy.preview(c, a, "bind", **snapshot):
         return result
