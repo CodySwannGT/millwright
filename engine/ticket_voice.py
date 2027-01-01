@@ -140,7 +140,7 @@ def _stopped(c, t):
 
     last = c.get("attempt", t.get("last_attempt") or "", {})
     over = t["state"] == "suspended" or t["state"] in work.CLAIMABLE and work.counted(t) >= t.get("max_attempts", 4)
-    return over and not t.get("attempt") and last.get("ended", now()) + SETTLED <= now()
+    return over and not t.get("attempt") and last.get("ended", now()) + SETTLED <= now() and not cut_off.ending(c, t)
 
 
 def _dropped(t):
