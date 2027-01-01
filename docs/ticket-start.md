@@ -204,7 +204,7 @@ One record of kind `ticket_start` for each project, with `tickets`, `limits`, `r
 
 An older version ignores the record. After a rollback every ticket needs its own approval again. The older version suspends running work that relied on the setting and does not deliver it. `explain` and `status` then say `authorization`. After the next update the setting counts again, and that work goes on by itself unless something had already landed or something else is in the way.
 
-An issue that the factory opened stays connected to its ticket after a rollback, as long as the list was read once since. One that was not read yet arrives as a second ticket, which waits for an approval. Cancel one of the two. An older version does not know `open` in `tell`: name `tell` without it when you change the setting there.
+An issue that the factory opened stays connected to its ticket after a rollback, as long as the list was read once since. One that was opened in the last minutes before it, and not read yet, arrives there as a second ticket, and both may start. Cancel one of the two. An older version does not know `open` in `tell`: name `tell` without it when you change the setting there.
 
 An older version reads no status in the tracker, so a `hold` status is also kept on the ticket itself, as `"hold":"tracker"`. After a rollback:
 
