@@ -232,6 +232,12 @@ class Out(Sending):
         self.c.put("ticket", "one-1", dict(self.c.need("ticket", "one-1"), drafted="d", checkpoint="d"))
         with mock.object(work, "drafted", return_value=True):
             self.assertEqual(self.reasons(), ["worker_busy", "capacity"])
+            # So the pause of the other machine says nothing about when this one goes on.
+            self.full(False)
+            self.resting()
+            self.c.put("reach", "far", dict(self.row(), away=now() + 60))
+            seen = self.c.call("explain", dict(ticket="one-1"))
+            self.assertEqual((seen["reasons"], seen["waits_until"]), (["agent_limit"], self.c.need("agent_limit", "writer")["until"]))
 
     def lost(self, code):
         """The ticket goes back in line without using up a try, and the machine is left alone for a while."""
@@ -355,6 +361,129 @@ class Out(Sending):
                 t = self.c.need("ticket", f"one-{n}")
                 self.assertEqual((t["state"], work.counted(t), self.row()["away"]), ("suspended", 1, 0))
                 self.nothing_left()
+
+    def resting(self, *names):
+        """These agents used up their limit here a moment ago."""
+        for name in names or ["writer"]:
+            p = self.c.need("profile", name)
+            self.c.put("agent_limit", name, dict(revision=p["rev"], since=now(), times=0, until=now() + 600))
+        self.c.commit()
+
+    def test_a_used_up_limit_here_sends_the_session_out(self):
+        """There is room here, but no login with an allowance. The other machine has a login of its own."""
+        for n, full in enumerate((False, True), 1):
+            with self.subTest(full=full):
+                self.full(full)
+                self.ticket(n=n)
+                self.resting()
+                row = self.c.need("agent_limit", "writer")
+                seen = self.c.call("explain", dict(ticket=f"one-{n}", preview=True))
+                self.assertEqual((seen["reasons"], seen["waits_until"], seen["route"]["profile"]), ([], None, "writer"))
+                self.assertEqual((seen["place"], seen["next"], seen["next_reason"]), ("far", "run", "another_machine"))
+                with self.assertRaises(Error) as raised:  # Only the factory's own run sends it out.
+                    self.c.call("claim", dict(ticket=f"one-{n}"))
+                self.assertIn("agent_limit", str(raised.exception))
+                done = self.run_it(f"one-{n}")
+                self.assertEqual((done["state"], self.c.need("attempt", done["last_attempt"])["place"]), ("completed", "far"))
+                self.assertEqual(self.c.get("agent_limit", "writer"), row)  # It still holds for the login here.
+
+    def test_a_session_that_meets_the_limit_here_goes_on_elsewhere_by_itself(self):
+        self.full(False)
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True))
+        self.ticket()
+
+        def launch(c, t, ws, slot):
+            (Path(next(iter(ws["paths"].values()))) / "f1").write_text("half\n")
+            raise Error("quota")
+
+        with mock.object(agents, "launch", side_effect=launch):
+            self.c.call("dispatch", {})
+        t = self.c.need("ticket", "one-1")
+        self.assertEqual((t["state"], t["cause"], bool(t["checkpoint"])), ("ready", "quota", True))
+        self.assertEqual(self.c.call("dispatch", {}), dict(state="worked", ticket="one-1", outcome="completed"))
+        t = self.c.need("ticket", "one-1")
+        self.assertEqual((self.c.need("attempt", t["last_attempt"])["place"], work.counted(t)), ("far", 1))
+
+    def test_a_limit_waits_as_before_when_nobody_else_has_an_allowance(self):
+        self.full(False)
+        self.ticket()
+        self.ticket("two", n=2)
+        self.resting()
+        until = self.c.need("agent_limit", "writer")["until"]
+        self.assertEqual(self.reasons("two-2"), ["agent_limit"])  # The owner named no machine for this project.
+        # The other login is used up as well. That costs one short try, and then that machine has its own pause.
+        self.does("quota")
+        with self.assertRaises(Error) as raised:
+            self.run_it()
+        self.assertEqual(raised.exception.code, "worker_lost")
+        t, seen = self.c.need("ticket", "one-1"), self.c.call("explain", dict(ticket="one-1"))
+        self.assertEqual((t["state"], work.counted(t), self.row()["reason"]), ("ready", 0, "quota"))
+        self.assertGreater(self.row()["away"], now() + 20)
+        # It goes on as soon as one of the two may be tried again. Here that is the machine, a minute from now.
+        self.assertEqual((seen["reasons"], seen["waits_until"]), (["agent_limit"], self.row()["away"]))
+        self.assertLess(self.row()["away"], until)
+        self.assertEqual((seen["place"], seen["next_reason"]), (None, None))
+        self.assertEqual(self.c.call("explain", dict(ticket="two-2"))["waits_until"], until)  # That machine is not for this project.
+        for what, change in (("rests longer", dict(away=until + 60)), ("is switched off", dict(away=now() + 30, enabled=False)),
+                             ("has no pause but is full", dict(away=now() - 5, slots=0))):
+            with self.subTest("the other machine " + what):
+                self.c.put("reach", "far", {**self.row(), "enabled": True, **change})
+                seen = self.c.call("explain", dict(ticket="one-1"))
+                self.assertEqual((seen["reasons"], seen["waits_until"]), (["agent_limit"], until))
+
+    def test_another_agent_with_an_allowance_works_here(self):
+        self.full(False)
+        p = self.c.need("profile", "writer")
+        self.c.put("profile", "second", {k: v for k, v in dict(p, id="second").items() if k != "rev"})
+        t = self.ticket(profiles=["writer", "second"])
+        place = lambda: work.placement(self.c, self.c.need("project", "one"), t)
+        self.resting()
+        self.assertEqual(place(), ([], None))
+        seen = self.c.call("explain", dict(ticket="one-1"))
+        self.assertEqual((seen["place"], seen["next"], seen["next_reason"]), (None, "claim", None))
+        self.assertEqual(self.c.call("explain", dict(ticket="one-1", preview=True))["route"]["profile"], "second")
+        self.resting("writer", "second")
+        self.assertEqual((place()[0], place()[1]["id"]), (["agent_limit"], "far"))
+
+    def test_only_an_agent_that_is_signed_in_over_there_is_chosen(self):
+        p = self.c.need("profile", "writer")
+        self.c.put("profile", "second", {k: v for k, v in dict(p, id="second", provider="codex").items() if k != "rev"})
+        self.ticket(profiles=["second", "writer"])
+        self.resting("writer", "second")
+        self.assertEqual(self.c.call("explain", dict(ticket="one-1", preview=True))["route"]["profile"], "writer")
+        done = self.run_it()
+        self.assertEqual((done["state"], self.c.need("attempt", done["last_attempt"])["route"]["profile"]), ("completed", "writer"))
+
+    def test_without_an_agent_of_that_machine_nobody_is_chosen(self):
+        """Not even the agent that the ticket names. An empty list would mean that one."""
+        self.ticket()
+        t = self.c.need("ticket", "one-1")
+        self.assertEqual(work.staffed(self.c, t, self.row())["profiles"], ["writer"])
+        with self.assertRaises(Error) as raised:
+            work.staffed(self.c, t, dict(self.row(), providers=["codex"]))
+        self.assertEqual(raised.exception.code, "no_agent")
+
+    def test_the_limit_here_does_not_hold_an_invited_worker_back(self):
+        """It works with its own login, so only its own slots count."""
+        self.ticket()
+        self.resting()
+        self.c.put("worker", "invited", dict(self.c.need("worker", "local"), slots=1))
+        full = lambda worker: work.placement(self.c, self.c.need("project", "one"), self.c.need("ticket", "one-1"), worker)
+        self.full(False)
+        self.assertEqual((full("invited"), full("local")[0]), (([], None), ["agent_limit"]))
+        # When its own slots are taken it waits. The factory sends only its own sessions to other machines.
+        self.c.put("attempt", "theirs", dict(state="active", worker="invited", ticket="busy", started=now()))
+        self.assertEqual(full("invited"), (["worker_busy", "capacity"], None))
+
+    def test_a_lost_login_here_says_nothing_about_the_one_over_there(self):
+        self.ticket()
+        self.ticket(n=2)
+        self.c.put("login", "writer", dict(revision=self.c.need("profile", "writer")["rev"], available=False, checked=now()))
+        self.assertEqual(self.run_it()["state"], "completed")
+        self.full(False)
+        with self.assertRaises(Error) as raised:
+            self.run_it("one-2")
+        self.assertIn("reauthenticate", str(raised.exception))
 
     def rested(self):
         """The agent here met its limit, and its rest is just over. Nobody has tried it since."""
