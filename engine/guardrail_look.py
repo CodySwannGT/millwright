@@ -110,8 +110,8 @@ ALONE = """\
 
 Only this folder, and `_known.md` beside it when the project has decisions, words or answers of its own. That file
 helps you understand the project. It does not show that anything runs, so it is no evidence. `source/` has no history
-and no private files, and you cannot read settings or results elsewhere. Cite source, checks and results that are already listed, never a new `run` or what a vendor says.
-When the answer would be somewhere else, say `unknown`. Change no file but `report.json`.
+and no private files, and you cannot read settings or results elsewhere. Cite source, checks and results that are
+already listed, never a new `run` or what a vendor says. When the answer would be somewhere else, say `unknown`. Change no file but `report.json`.
 """
 
 
