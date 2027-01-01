@@ -146,13 +146,13 @@ struct Began {
 }
 
 /// `over()`: the monotonic clock stands still while the machine sleeps. Then the run was cut
-/// off, and did not take too long. Nothing runs on another machine here (`away` is Python's).
-fn over(began: Began, end: f64) -> Error {
+/// off, and did not take too long. With `away` the machine that ran it is lost.
+fn over(began: Began, end: f64, away: bool) -> Error {
     let at = monotonic();
     if wall() - began.wall - (at - began.monotonic) < ASLEEP || at >= end {
         return Error::new("agent_timeout", "");
     }
-    Error::new("stale_attempt", "")
+    Error::new(if away { "worker_lost" } else { "stale_attempt" }, "")
 }
 
 /// The drain loop of `exchange`, inside its `try`.
@@ -163,17 +163,20 @@ fn drain(
     deadline: &Value,
     cap: i128,
     s: &mut Streams,
+    away: bool,
 ) -> Result<i32, Error> {
     // `deadline - time.time()`: a TypeError for anything but a number, inside the `try`.
     let deadline = py::Num::of(deadline)?.float();
     let mut stdin = child.stdin.take();
+    // With `away` the container ends when stdin does, so stdin stays open until the end.
+    let mut _kept = None;
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
     let mut data = payload;
     while stdin.is_some() || stdout.is_some() || stderr.is_some() {
         let left = (end - monotonic()).min(deadline - wall());
         if left <= 0.0 {
-            return Err(over(began, end));
+            return Err(over(began, end, away));
         }
         let mut fds: Vec<libc::pollfd> = Vec::new();
         let mut which: Vec<u8> = Vec::new();
@@ -228,6 +231,10 @@ fn drain(
                 if !data.is_empty() {
                     continue;
                 }
+                if away {
+                    _kept = stdin.take();
+                    continue;
+                }
                 stdin = None;
             } else {
                 let chunk = read_fd(pfd.fd, 65536).map_err(|e| os_error(&e))?;
@@ -252,12 +259,14 @@ fn drain(
     let left = (end - monotonic()).min(deadline - wall());
     match wait(child, left)? {
         Some(rc) => Ok(rc),
-        None => Err(over(began, end)),
+        None => Err(over(began, end, away)),
     }
 }
 
 /// Drain both pipes while writing stdin. Bound logs even if the worker never exits.
-/// `env` replaces the whole environment, as Python's `env=` does.
+/// `env` replaces the whole environment, as Python's `env=` does. With `away` the container is on
+/// another machine: it ends when stdin does, so that stays open until the end.
+#[allow(clippy::too_many_arguments)]
 pub fn exchange(
     cmd: &[String],
     name: Option<&str>,
@@ -266,6 +275,7 @@ pub fn exchange(
     payload: &[u8],
     budget: &Value,
     source_limit: i128,
+    away: bool,
 ) -> Result<(Vec<u8>, Option<&'static str>), Error> {
     let named = name.filter(|n| !n.is_empty());
     let deadline = py::value::getitem(budget, "expires")?;
@@ -297,7 +307,21 @@ pub fn exchange(
             Ok(())
         });
     }
-    let mut child = command.spawn().map_err(|e| os_error(&e))?;
+    let mut child = command.spawn().map_err(|e| {
+        // `str(e)` of the OSError `Popen` raises names the program.
+        let mut err = os_error(&e);
+        if let Some(n) = e.raw_os_error() {
+            // SAFETY: strerror returns a pointer to a static, NUL-terminated message.
+            #[allow(unsafe_code)]
+            let text = unsafe { std::ffi::CStr::from_ptr(libc::strerror(n)) };
+            err.message = format!(
+                "[Errno {n}] {}: {}",
+                text.to_string_lossy(),
+                py::repr(&Value::String(program.clone()))
+            );
+        }
+        err
+    })?;
     let cap = if named.is_some() {
         source_limit + (32 << 20)
     } else {
@@ -314,6 +338,7 @@ pub fn exchange(
         deadline,
         cap,
         &mut streams,
+        away,
     ) {
         Ok(rc) => rc,
         Err(e) => {
@@ -325,13 +350,21 @@ pub fn exchange(
                 }
                 let _ = child.wait();
             }
-            if let Some(n) = named {
+            if let Some(n) = named.filter(|_| !away) {
                 remove(n)?;
             }
             return Err(e);
         }
     };
     let Streams { out, err } = streams;
+    if away {
+        let cut = &err[..err.len().min(300)];
+        require(
+            !super::reach::GONE.contains(&rc) && rc >= 0,
+            "worker_lost",
+            &String::from_utf8_lossy(cut),
+        )?;
+    }
     if rc != 0 {
         let reason = err.to_ascii_lowercase();
         let has = |x: &[u8]| reason.windows(x.len()).any(|w| w == x);
@@ -552,6 +585,7 @@ mod tests {
                 &payload,
                 &budget,
                 case["source_limit"].as_i64().unwrap().into(),
+                case["away"].as_bool().unwrap_or(false),
             );
             let _ = std::fs::remove_dir_all(&dir);
             let got = match got {

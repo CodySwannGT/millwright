@@ -254,11 +254,8 @@ pub fn execute(
                 Some(_) => return Err(Error::raised("TypeError")),
             };
             let plan = py::item(run, "plan")?.clone();
-            if py::truthy(py::get(run, "place", &Value::Null)?) {
-                // A check on another machine (reach.check). `run` routes those before any effect.
-                return Err(crate::routed(super::reach::ROUTE));
-            }
-            let mut result = execution::run(c, &plan, &path, policy, check, None)?;
+            let place = py::get(run, "place", &Value::Null)?.clone();
+            let mut result = execution::run_at(c, &plan, &path, policy, check, None, &place)?;
             if py::within(check, &json!("compare_paths"))? {
                 let selected = selected_files(check, &plan, sources)?;
                 delivery_cases::pin(&mut result, check, &plan, policy, &selected)?;

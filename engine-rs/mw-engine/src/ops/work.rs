@@ -379,13 +379,9 @@ fn improvement_due(c: &mut Store) -> Result<bool, Error> {
 /// `run` commits before it reaches these. Until every one is in Rust the whole request stays with
 /// Python, before any effect: the operations `git.prepare`, `git.commit`, `check.run`, `git.land`
 /// and `release.run`.
-/// What `run` cannot do in Rust yet, found before any effect: a session or check on another
-/// machine (`reach`), and the advice that only reads a project (`ticket_prepare`,
-/// `guardrail_look`). The request goes to Python instead.
+/// What `run` cannot do in Rust yet, found before any effect: the advice that only reads a project
+/// (`ticket_prepare`, `guardrail_look`). The request goes to Python instead.
 fn run_routes(c: &Store, a: &Value) -> Result<(), Error> {
-    if reach::any(c)? {
-        return Err(crate::routed(reach::ROUTE));
-    }
     let given = get(a, "ticket")?;
     let tickets = if truthy(&given) {
         record(c, "ticket", &given)?.into_iter().collect()
@@ -2487,7 +2483,7 @@ fn run_stages(
         }
         if !finished {
             current(c, tid)?;
-            agents_launch(c, &t, &ws, slot)?;
+            super::reach::launch(c, &t, &ws, slot)?;
         }
     }
     if is(at(&t, "state")?, "implementing") {
@@ -4140,9 +4136,6 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
 /// guardrail_look.schedule, ticket_prepare.schedule and ticket_voice.schedule have nothing to do
 /// otherwise.
 fn tick_routes(c: &Store) -> Result<(), Error> {
-    if reach::any(c)? {
-        return Err(crate::routed(reach::ROUTE));
-    }
     let sys = c.need("system", "instance")?;
     let paused = truthy(at(&sys, "paused")?);
     if super::guardrail_look::scheduled(c)? {

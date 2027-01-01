@@ -907,10 +907,49 @@ pub fn run(
     check: &Value,
     study: Option<&Study>,
 ) -> Result<Value, Error> {
+    run_at(c, spec, path, policy, check, study, &Value::Null)
+}
+
+/// `run(..., place=place)`: with a place, each command of the check runs on that machine.
+pub fn run_at(
+    c: &mut Store,
+    spec: &Value,
+    path: &Path,
+    policy: &Value,
+    check: &Value,
+    study: Option<&Study>,
+    place: &Value,
+) -> Result<Value, Error> {
     use super::delivery_checks as checks;
     let none = Value::Null;
     let choice = get(spec, "execution", &none)?.clone();
     let package = c.root.clone();
+    if py::truthy(place) {
+        require(
+            !py::truthy(&choice) && study.is_none(),
+            "execution_requirements",
+            "",
+        )?;
+        let grant = item(&c.need_value("reach", place)?, "grant")?.clone();
+        let store: &Store = c;
+        let there = |t: &super::reach::There| super::reach::check(store, place, path, t);
+        let result = {
+            let mut execute = |argv: &Value, cwd: &Value| -> Result<(i64, String), Error> {
+                checks::launch(
+                    path,
+                    policy,
+                    argv,
+                    cwd,
+                    checks::Launch {
+                        there: Some(&there),
+                        ..checks::Launch::default()
+                    },
+                )
+            };
+            checks::test_command(&package, path, policy, check, Some(&mut execute))?
+        };
+        return Ok(py::merge(&result, json!({"place": place, "grant": grant})));
+    }
     if !py::truthy(&choice) {
         require(
             study.is_none() && !py::truthy(item(&config(c)?, "rev")?) && !has(policy, "execution"),

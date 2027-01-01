@@ -1,0 +1,22 @@
+{"op": "status", "schema": 1, "args": {}}
+{"op": "foreman", "schema": 1, "args": {}}
+{"op": "explain", "schema": 1, "args": {}}
+{"op": "status", "schema": 1, "args": {"ticket": ""}}
+{"op": "claim", "schema": 1, "args": {}}
+{"op": "claim", "schema": 1, "args": {"worker": "spare"}}
+{"op": "run", "schema": 1, "args": {}}
+{"op": "recover", "schema": 1, "args": {}}
+{"op": "callback", "schema": 1, "args": {"project": "demo", "repo": "app", "run": "r1", "commit": "abc", "number": 1, "check": "unit", "result": "success"}}
+{"op": "pause", "schema": 1, "args": {"reason": "storage"}}
+{"op": "status", "schema": 1, "args": {}}
+{"op": "worker.reach", "schema": 1, "args": {"id": "local", "host": "m3.invalid"}}
+{"op": "worker.reach", "schema": 1, "args": {"id": "m3", "host": "-bad"}}
+{"op": "worker.reach", "schema": 1, "args": {"id": "m3", "host": "m3.invalid", "extra": 1}}
+{"op": "worker.reach", "schema": 1, "args": {"id": "m9", "enabled": false}}
+{"op": "worker.reach", "schema": 1, "args": {"id": "../x", "host": "m3.invalid"}}
+{"op": "worker.reach", "schema": 1, "args": {"id": "m1", "enabled": false, "expected": 5}}
+{"op": "worker.reach", "schema": 1, "args": {"id": "m1", "enabled": false}}
+{"op": "worker.reach", "schema": 1, "args": {"id": "m2", "enabled": false, "expected": 1}}
+{"op": "run", "schema": 1, "args": {}}
+{"op": "dispatch", "schema": 1, "args": {}}
+{"op": "list", "schema": 1, "args": {"kind": "reach"}}

@@ -443,7 +443,7 @@
 "hex": "68656c6c6f"
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -466,7 +466,7 @@ null
 "n": 100000
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -488,7 +488,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -510,7 +510,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -530,7 +530,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -552,7 +552,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -572,7 +572,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -594,7 +594,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -614,7 +614,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -634,7 +634,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -654,7 +654,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -674,7 +674,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -694,7 +694,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -714,7 +714,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -735,7 +735,7 @@ null
 "n": 200000
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -757,7 +757,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -777,7 +777,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -834,7 +834,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798651595,
+"expires": 1798840745,
 "remaining_seconds": -1
 },
 "source_limit": 100663296,
@@ -854,7 +854,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798651595,
+"expires": 1798840745,
 "remaining_seconds": "x"
 },
 "source_limit": 100663296,
@@ -892,7 +892,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798651595,
+"expires": 1798840745,
 "remaining_seconds": 0.3
 },
 "source_limit": 100663296,
@@ -912,7 +912,7 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
@@ -932,13 +932,231 @@ null
 "hex": ""
 },
 "budget": {
-"expires": 1798655135,
+"expires": 1798844285,
 "remaining_seconds": 30
 },
 "source_limit": 100663296,
 "expect": {
 "error": "invalid_output",
 "message": "invalid_output"
+}
+},
+{
+"cmd": [
+"/bin/sh",
+"-c",
+"head -c 2; echo"
+],
+"name": null,
+"payload": {
+"hex": "68656c6c6f"
+},
+"budget": {
+"expires": 1798844285,
+"remaining_seconds": 30
+},
+"source_limit": 100663296,
+"away": true,
+"expect": {
+"ok": [
+"68650a",
+null
+]
+}
+},
+{
+"cmd": [
+"/bin/sh",
+"-c",
+"head -c 2; echo"
+],
+"name": "mw-test",
+"payload": {
+"hex": "68656c6c6f"
+},
+"budget": {
+"expires": 1798844285,
+"remaining_seconds": 30
+},
+"source_limit": 100663296,
+"away": true,
+"expect": {
+"ok": [
+"68650a",
+null
+]
+}
+},
+{
+"cmd": [
+"/bin/sh",
+"-c",
+"echo busy >&2; exit 75"
+],
+"name": null,
+"payload": {
+"hex": ""
+},
+"budget": {
+"expires": 1798844285,
+"remaining_seconds": 30
+},
+"source_limit": 100663296,
+"away": true,
+"expect": {
+"error": "worker_lost",
+"message": "busy\n"
+}
+},
+{
+"cmd": [
+"/bin/sh",
+"-c",
+"exit 255"
+],
+"name": null,
+"payload": {
+"hex": ""
+},
+"budget": {
+"expires": 1798844285,
+"remaining_seconds": 30
+},
+"source_limit": 100663296,
+"away": true,
+"expect": {
+"error": "worker_lost",
+"message": "worker_lost"
+}
+},
+{
+"cmd": [
+"/bin/sh",
+"-c",
+"printf x >&2; for i in $(seq 150); do printf '\\303\\251' >&2; done; exit 255"
+],
+"name": null,
+"payload": {
+"hex": ""
+},
+"budget": {
+"expires": 1798844285,
+"remaining_seconds": 30
+},
+"source_limit": 100663296,
+"away": true,
+"expect": {
+"error": "worker_lost",
+"message": "xééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé�"
+}
+},
+{
+"cmd": [
+"/bin/sh",
+"-c",
+"kill -9 $$"
+],
+"name": null,
+"payload": {
+"hex": ""
+},
+"budget": {
+"expires": 1798844285,
+"remaining_seconds": 30
+},
+"source_limit": 100663296,
+"away": true,
+"expect": {
+"error": "worker_lost",
+"message": "worker_lost"
+}
+},
+{
+"cmd": [
+"/bin/sh",
+"-c",
+"echo out; echo quota >&2; exit 3"
+],
+"name": "mw-test",
+"payload": {
+"hex": ""
+},
+"budget": {
+"expires": 1798844285,
+"remaining_seconds": 30
+},
+"source_limit": 100663296,
+"away": true,
+"expect": {
+"ok": [
+"6f75740a",
+"quota"
+]
+}
+},
+{
+"cmd": [
+"/bin/sh",
+"-c",
+"echo out; exit 3"
+],
+"name": "mw-test",
+"payload": {
+"hex": ""
+},
+"budget": {
+"expires": 1798844285,
+"remaining_seconds": 30
+},
+"source_limit": 100663296,
+"away": true,
+"expect": {
+"ok": [
+"6f75740a",
+"failed"
+]
+}
+},
+{
+"cmd": [
+"/bin/sh",
+"-c",
+"exit 3"
+],
+"name": null,
+"payload": {
+"hex": ""
+},
+"budget": {
+"expires": 1798844285,
+"remaining_seconds": 30
+},
+"source_limit": 100663296,
+"away": true,
+"expect": {
+"error": "agent_failed",
+"message": "exit 3"
+}
+},
+{
+"cmd": [
+"/bin/sh",
+"-c",
+"sleep 5"
+],
+"name": "mw-test",
+"payload": {
+"hex": ""
+},
+"budget": {
+"expires": 1798840745,
+"remaining_seconds": 0.3
+},
+"source_limit": 100663296,
+"away": true,
+"expect": {
+"error": "agent_timeout",
+"message": "agent_timeout"
 }
 }
 ]

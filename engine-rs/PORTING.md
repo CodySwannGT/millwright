@@ -141,6 +141,16 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
   calls `refresh`, stays with `guardrail_look`. `tick` itself is still Python's at `dispatch`, so
   twin tests, not the shadow, compare `read`, `refresh` and `schedule` with Python on the same
   GitHub replies.
+  `reach` was ported in full after 1.40.64: `configure` (`worker.reach`), `connection`, `job`
+  (its archive is `delivery_checks::tar_tree`), `launch` (through `agents::launch`, which sends
+  the session over the machine's connection), `check` (through `delivery_checks::launch`'s
+  `there` and `execution::run_at`) and `settle`, with `worker_io::exchange`'s `away`. `run`,
+  `dispatch` and `tick` no longer route while a machine exists. What `check` keeps of a failure
+  is Python's `str(e)`: `py::json::error_message` words a JSONDecodeError as CPython's scanner
+  does, and a failed start names the program as `Popen`'s OSError does. An answer with a value
+  Rust cannot hold (NaN, an integer beyond 64 bits) fails with `routed_after_effect`, because the
+  check has run by then. Twin tests compare `configure`, `check`, `job` and `settle` with Python
+  against a stand-in `ssh`; the shadow cannot, since it would reach a real machine.
 - `dispatch` resolves the home first, as `engine/controller.py` does with `Path(MW_HOME).resolve()`,
   so paths stored through a linked home name the real folder in both engines.
 

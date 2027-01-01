@@ -268,10 +268,10 @@ def exchanges():
     budget = {"expires": int(time.time()) + 3600, "remaining_seconds": 30}
     env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
 
-    def run(cmd, name, payload, budget=budget, source_limit=96 << 20):
+    def run(cmd, name, payload, budget=budget, source_limit=96 << 20, away=False):
         tmp = tempfile.mkdtemp()
         try:
-            out = worker_io.exchange(cmd, name, env, tmp, payload, budget, source_limit=source_limit)
+            out = worker_io.exchange(cmd, name, env, tmp, payload, budget, source_limit=source_limit, away=away)
             expect = {"ok": [out[0].hex() if len(out[0]) < 4096 else hashlib.sha256(out[0]).hexdigest(),
                              out[1]]}
         except Error as e:
@@ -283,7 +283,7 @@ def exchanges():
         fill = len(set(payload)) == 1 and len(payload) > 64
         shown = {"fill": payload[:1].hex(), "n": len(payload)} if fill else {"hex": payload.hex()}
         cases.append({"cmd": cmd, "name": name, "payload": shown, "budget": budget,
-                      "source_limit": source_limit, "expect": expect})
+                      "source_limit": source_limit, **({"away": True} if away else {}), "expect": expect})
 
     sh = "/bin/sh"
     run([sh, "-c", "cat"], None, b"hello")
@@ -311,6 +311,20 @@ def exchanges():
     run([sh, "-c", "sleep 5"], None, b"", budget={"expires": int(time.time()) + 60, "remaining_seconds": 0.3})
     run([sh, "-c", "head -c 5000000 /dev/zero"], None, b"")
     run([sh, "-c", "head -c 5000000 /dev/zero"], "", b"")
+    # On another machine (`away`): stdin stays open, and the machine's own exits mean it is lost.
+    run([sh, "-c", "head -c 2; echo"], None, b"hello", away=True)
+    run([sh, "-c", "head -c 2; echo"], "mw-test", b"hello", away=True)
+    run([sh, "-c", "echo busy >&2; exit 75"], None, b"", away=True)
+    run([sh, "-c", "exit 255"], None, b"", away=True)
+    # 301 bytes of stderr: the cut at 300 falls inside the last character.
+    run([sh, "-c", "printf x >&2; for i in $(seq 150); do printf '\\303\\251' >&2; done; exit 255"], None, b"",
+        away=True)
+    run([sh, "-c", "kill -9 $$"], None, b"", away=True)
+    run([sh, "-c", "echo out; echo quota >&2; exit 3"], "mw-test", b"", away=True)
+    run([sh, "-c", "echo out; exit 3"], "mw-test", b"", away=True)
+    run([sh, "-c", "exit 3"], None, b"", away=True)
+    run([sh, "-c", "sleep 5"], "mw-test", b"", budget={"expires": int(time.time()) + 60, "remaining_seconds": 0.3},
+        away=True)
     return cases
 
 
