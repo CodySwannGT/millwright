@@ -115,8 +115,9 @@ question:
 - Say when the thing you cite runs: add `"runs": {"when": ["pull_request"], "stops": true, "skippable": false}` to
   that piece of evidence. `when` has one or more of @MOMENTS@. `stops` says whether a finding stops the work or is
   only reported, and `skippable` whether somebody can get past it. Leave out what you cannot tell. Give each place
-  its own evidence, such as a hook and a workflow that run the same scan. With `schedule` add `every_days`. A
-  schedule in a file does not show that it still runs. Look for a recent run, and say in `why` when you see none.
+  its own evidence, such as a hook and a workflow that run the same scan. With `schedule` add `every_days`, and
+  1 for anything more often. A schedule in a file does not show that it still runs. Look for a recent run, and say in
+  `why` when you see none.
 - Judge whether that is in time for this need here, and say why. There is no time it has to run. A credential in a
   public repository has leaked once it is pushed. A load test before every commit would be a waste, and a
   penetration test once a year can be enough. When it comes too late, or anyone can skip it and nothing later
@@ -176,11 +177,15 @@ the rest yourself:
         "window": 86400, "min_sample": 200, "baseline": 0.31, "direction": "maximize",
         "guardrails": {"cancelled": 20}, "privacy": "Counts only, no names", "stop": "More cancellations than allowed"}}]
 
-- `metric` of `denominator` is the number: of those who started, how many booked within `window` seconds. `min_sample` is
-  how many people it takes before the number says anything. `direction` is `maximize` or `minimize`. `metric`,
-  `denominator`, `cohort` and the names in `guardrails` are short names with letters, digits, `.`, `_` and `-`.
-- `guardrails` is the counterweight: what must not get worse meanwhile, and how many cases are still fine. One number
-  alone can always be made to look good. More bookings are no success when more of them are cancelled.
+- `metric` of `denominator` is the number: of those who started, how many booked within `window` seconds. It counts cases.
+  One case is what one `started` stands for, such as a person, a booking or a story. `min_sample` is how many cases it
+  takes before the number says anything. `cohort` names whose cases count, such as `web` or `all`. `direction` is
+  `maximize` or `minimize`. `metric`, `denominator`, `cohort` and the names in `guardrails` are short names with letters,
+  digits, `.`, `_` and `-`.
+- `guardrails` is the counterweight: what must not get worse meanwhile. One number alone can always be made to look good.
+  More bookings are no success when more of them are cancelled. The limit is how many of the counted cases are still
+  fine, not a share: 20 when `min_sample` is 200 and one in ten is fine. Without an earlier value it is a first guess.
+  Then say so in `tradeoffs`.
 - `baseline` is today's value, and only when you have read it somewhere. Otherwise leave it out. Never estimate it.
 - Prefer what is measured already. Say in `tradeoffs` when something has to be added to the product or when somebody has
   to allow reading the numbers. Your proposal permits neither.

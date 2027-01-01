@@ -201,7 +201,7 @@ A proposal is one of the `options` and also has a `measure`:
   "privacy":"Counts only, no names","stop":"More cancellations than allowed"}}
 ```
 
-`guardrails` is the counterweight: what must not get worse meanwhile. A measure without one is refused, because one number alone can always be made to look good. `baseline` is today's value. The agent leaves it out when it could not read it.
+`guardrails` is the counterweight: what must not get worse meanwhile. A measure without one is refused, because one number alone can always be made to look good. The limit is a number of counted cases and not a share, so it has to fit `min_sample`. `baseline` is today's value. The agent leaves it out when it could not read it.
 
 The owner only says which measure matters, with `guardrail.choose`:
 
