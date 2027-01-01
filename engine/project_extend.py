@@ -180,8 +180,8 @@ def unpack(c, p):
     free(c, p)
 
 
-def join(c, p, then, name, seen, source):
-    import intent
+def mirror(c, p, name, path, head=None):
+    """Copy a repository into the factory. The copy is in its place only when it is whole."""
     import knowledge
 
     root = c.home / "repos" / p["id"]
@@ -192,17 +192,25 @@ def join(c, p, then, name, seen, source):
     require(not root.is_symlink() and not dest.is_symlink(), "existing_mirror")
     with tempfile.TemporaryDirectory(prefix=".join-", dir=root.parent) as stage:
         fresh = Path(stage) / dest.name
-        knowledge.git(stage, "clone", "--no-local", "--bare", "--", seen["path"], str(fresh))
+        knowledge.git(stage, "clone", "--no-local", "--bare", "--", path, str(fresh))
         ref = "refs/heads/" + p["branch"]
-        require(knowledge.git(fresh, "rev-parse", "--verify", ref + "^{commit}") == seen["head"], "approval_changed")
+        require(knowledge.git(fresh, "rev-parse", "--verify", ref + "^{commit}") == head or head is None, "approval_changed")
         if dest.exists():
-            # Left by this same request when it was cut off. Nothing has used it, because the project never knew it.
-            require(knowledge.git(dest, "config", "--local", "--get-all", "remote.origin.url") == seen["path"]
+            # Left by this same request when it was cut off or failed. Nothing has used it, because the project never knew it.
+            require(knowledge.git(dest, "config", "--local", "--get-all", "remote.origin.url") == path
                     and not (dest / "worktrees").exists(), "existing_mirror")
             dest.rename(Path(stage) / "left")
         fresh.rename(dest)
+    return str(dest)
+
+
+def join(c, p, then, name, seen, source):
+    import intent
+    import knowledge
+
+    dest = mirror(c, p, name, seen["path"], seen["head"])
     record = dict(
-        then, repos=dict(p["repos"], **{name: seen["path"]}), mirrors=dict(p["mirrors"], **{name: str(dest)}),
+        then, repos=dict(p["repos"], **{name: seen["path"]}), mirrors=dict(p["mirrors"], **{name: dest}),
         inventory=dict(p["inventory"], **{name: seen}), gaps=dict(p["gaps"], **{name: NEWER}),
         joined=dict(p.get("joined", {}), **{name: dict(head=seen["head"], at=now())}))
     if source is not None:

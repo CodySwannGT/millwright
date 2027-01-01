@@ -802,11 +802,8 @@ def handle(c, op, a):
         # Validate all missing roots before writing any persistent mirrors.
         available = {name: inspect(p["repos"][name], p["branch"]) for name in project_extend.unread(p)}
         for name, meta in available.items():
-            dest = c.home / "repos" / p["id"] / (name + ".git")
-            require(not dest.exists(), "existing_mirror")
-            git(dest.parent, "clone", "--no-local", "--bare", "--", meta["path"], str(dest))
+            p["mirrors"][name] = project_extend.mirror(c, p, name, meta["path"])
             p["inventory"][name] = meta
-            p["mirrors"][name] = str(dest)
             p["gaps"].pop(name)
         for name, path in sorted(p["mirrors"].items()):
             if not p["managed"]:

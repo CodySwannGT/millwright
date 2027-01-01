@@ -17,6 +17,7 @@ import delivery_stack
 import guardrails
 import knowledge
 import project_extend
+import quality
 import quality_git
 import readiness_inventory
 import work
@@ -358,6 +359,41 @@ class Adding(Case):
         self.assertEqual(allowed(), 1)
         self.assertEqual(self.c.need("quality_scan", self.c.need("quality_baseline", "shop")["scan"])["pins"]["other"],
                          git(self.root / "other", "rev-parse", "HEAD"))
+        # From then on one look is enough again.
+        self.c.request = "the next day"
+        with mock.patch("quality.scan", wraps=quality.scan) as looks:
+            self.c.call("project.refresh", dict(project="shop", expected=self.p["rev"]))
+        self.assertEqual((looks.call_count, allowed()), (1, 1))
+
+    def test_one_that_could_not_be_read_at_first_did_not_join_later(self):
+        """It was part of the project from the start, so there is no commit that it joined with."""
+        late = self.root / "late"
+        self.c.call("project.adopt", dict(id="two", repos={"web": str(self.root / "web"), "late": str(late)},
+                                          policy=dict(static_only=True, quality=dict(packs=["python"]))))
+        p = lambda: self.c.need("project", "two")
+        refresh = lambda: self.c.call("project.refresh", dict(project="two", expected=p()["rev"]))
+        self.assertEqual((list(p()["gaps"]), list(p()["mirrors"])), (["late"], ["web"]))
+        repo(late, {"page": "one\n", "old.py": "def f(x=[]):\n    return x\n"})
+        # Something else fails after it was copied. The next try starts over and is not stopped by that copy.
+        self.c.commit()
+        with mock.patch("knowledge.index", side_effect=OSError("the disk is full")), self.assertRaises(OSError):
+            refresh()
+        self.c.db.rollback()
+        self.c.lock()
+        mirror = self.c.home / "repos/two/late.git"
+        self.assertEqual((list(p()["gaps"]), mirror.is_dir()), (["late"], True))
+        # A folder of somebody else at that place stays, as it does when a repository joins.
+        git(mirror, "config", "remote.origin.url", str(self.root / "web"))
+        with self.assertRaises(Error) as found:
+            refresh()
+        self.assertEqual((found.exception.code, mirror.is_dir()), ("existing_mirror", True))
+        git(mirror, "config", "remote.origin.url", str(late.resolve()))
+        refresh()
+        self.assertEqual((p()["gaps"], "joined" in p(), p()["inventory"]["late"]["head"]), ({}, False, git(late, "rev-parse", "HEAD")))
+        self.assertEqual(sum(self.c.need("quality_baseline", "two")["allowances"].values()), 1)
+        self.assertEqual([x.name for x in (self.c.home / "repos").glob(".join-*")], [])
+        self.c.request = "the next day"
+        refresh()
 
     def test_a_request_that_was_cut_off_can_be_sent_again(self):
         asked = self.extend()["approve"]
