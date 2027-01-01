@@ -59,3 +59,21 @@ Compare the five preview digests to trusted inputs before approval. The 90-secon
 `execution.compare` takes `{"verification":"RUN","check":"content","challenger":"firecracker","seconds":120}`. Use the `run` ID of a passing local proof. Both adapters must be eligible and the named check must have an uncached, exact set of successful observations. Preview and approve. The time budget covers four commands in two pairs. The first order is randomized and the second reversed. Each arm uses the same artifact and per-command cap. A changed case, interruption, cleanup failure or changed authority prevents a favorable result. One source tree counts once per comparison group, excluding release metadata.
 
 Read `execution_trial` and `execution_study` records via `record` or `list`. The [paired scorer](improvement.md) requires at least four distinct trees, two pairs each, a lower gain estimate of at least 5% and no higher worker seconds per accepted check. This is a **shadow recommendation** based on previously observed results. The evidence is marked `held_out=false` so it cannot count as independent validation. It never changes live routing. Before a live experiment, independently test withheld faults on target hardware and measure all-in cost, retries, capacity, cleanup and delayed failures. A live canary would need its own authorization, expiry, drift checks and rollback.
+
+## Several tickets at once
+
+An autonomous factory works on as many tickets at once as it has slots. With one slot it finishes a ticket before it starts the next one.
+
+Set the number with `configure '{"expected":REVISION,"slots":3}'`. When [other machines](worker-capacity.md) take part of the work, `local_slots` says how much of it this machine takes. A new number changes what the worker was qualified for, so pause autonomous work, set the number, run `commission` and turn autonomous work on again.
+
+The number is the most the factory may run, not what it always runs. One ticket always goes on. Before each further one it looks at this machine: a processor and 1 GiB of memory must be free for the new session, with 512 MiB left over. A session that started in the last minute counts in full, because its load does not show yet. A ticket that waits for this has the reason `machine_busy`. Work that runs already is never stopped for it. On a Mac only the processors are looked at.
+
+- **Checks and releases still go one at a time.** A ticket whose work is written waits for its turn. Waiting uses none of its time limit and none of its budget. Both count only the time a ticket is worked on, and so does [`day_seconds`](ticket-start.md#limits).
+- **When another ticket of the project lands first,** the finished draft moves to the new base and is checked there. No new model session is needed and no attempt is used up. Only the factory's own run can do that. A worker on another machine, an assignment and a plain `claim` all start a session, so they need an attempt that is left. For such a ticket `explain` and `status` answer `next: run` with `next_reason: finished_draft`, and a `claim` that is refused names `run` too.
+- **When both changed the same file,** the ticket starts again from what landed. That is an ordinary attempt. When none is left, the ticket is suspended with the reason `attempt_limit` instead, and its draft stays in its history. The same goes for a ticket that was changed after its draft was finished. Tickets whose scopes overlap never run together, so this is rare.
+- **When one process dies,** the others go on. The ticket it worked on is recovered as usual.
+- **A long ticket holds up nothing else.** Every ticket has a process of its own, also with one slot. Recovery, signals and the other housekeeping go on meanwhile.
+
+More slots help while writing takes longer than checking. Once finished tickets are waiting for their checks, another slot adds cost and no speed.
+
+**Going back to 1.40.54 or earlier.** There, a finished draft may start a session that this version would move without one, and every attempt counts toward the limit. Let finished drafts land before you roll back, and do not raise a ticket's attempt limit to force a move there.

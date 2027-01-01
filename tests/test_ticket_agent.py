@@ -193,6 +193,7 @@ class Agents(Case):
         with patch.object(agents, "qualified"), patch.object(signals, "http", side_effect=self.reply):
             for _ in range(2):
                 self.c.call("tick", {})
+                self.assertEqual(self.c.call("dispatch", {})["state"], "idle")  # The service works on tickets here.
         self.assertEqual((self.of("1")["state"], self.of("1")["tries"], self.c.all("attempt")), ("refined", 0, []))
         self.assertEqual(self.who(), ["no_agent"])
         with self.as_far():

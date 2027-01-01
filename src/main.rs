@@ -161,7 +161,19 @@ fn serve() -> Result<()> {
             let reply = root().and_then(|r| engine::serve(&q, &r, &home(), true, &mut once));
             poll = Value::Null;
             match reply {
-                Ok(r) if r["ok"] == true => poll = r["result"]["poll"].clone(),
+                Ok(r) if r["ok"] == true => {
+                    poll = r["result"]["poll"].clone();
+                    if r["result"]["start"] == true {
+                        // A ticket can take an hour. Everything else goes on meanwhile.
+                        thread::spawn(|| {
+                            match local(&json!({"schema":1,"op":"dispatch","args":{}}), false) {
+                                Ok(r) if r["ok"] == true => {}
+                                Ok(r) => eprintln!("dispatch: {}", r["reason"]),
+                                Err(e) => eprintln!("{e}"),
+                            }
+                        });
+                    }
+                }
                 Ok(r) => eprintln!("tick: {}", r["reason"]),
                 Err(e) => eprintln!("{e}"),
             }
