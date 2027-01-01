@@ -13,7 +13,8 @@ from delivery_checks import cmd
 CHECK = """
 let stage='launch', failed=false;
 // On Linux, D-Bus messages that arrive while the browser starts can crash it. Starting containers sends such messages.
-const env=process.platform==='linux' ? {...process.env,DBUS_SESSION_BUS_ADDRESS:'disabled:',DBUS_SYSTEM_BUS_ADDRESS:'disabled:'} : process.env;
+// It also tries every graphics driver of the machine, and a faulty one can hold it up. It draws with its own, which it names here itself.
+const env=process.platform==='linux' ? {...process.env,DBUS_SESSION_BUS_ADDRESS:'disabled:',DBUS_SYSTEM_BUS_ADDRESS:'disabled:',VK_ICD_FILENAMES:'/nonexistent'} : process.env;
 function crash(error){
  // Only the name of a known signal leaves the browser's log. A browser stopped for taking too long did not crash.
  if(error?.name==='TimeoutError') return;
