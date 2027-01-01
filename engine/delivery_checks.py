@@ -2,6 +2,7 @@
 
 import ast
 import base64
+from collections import Counter
 from contextlib import nullcontext
 import functools
 import hashlib
@@ -231,6 +232,39 @@ def scan(files, policy):
         "imports": imports,
         "files": len(files),
     }
+
+
+# What somebody wrote long ago. Private material, size and what the owner's policy names stop a change however old they are.
+OLD = {"conflict", "format", "manifest", "syntax", "type"}
+UNREAD = {"manifest", "syntax"}  # Nobody can tell what else is wrong in such a file.
+NAMED = ("advisories", "allowed_licenses", "banned_licenses", "banned_packages", "dependency_pins", "exact_dependencies")
+
+
+def stops(files, findings, before, known, policy):
+    """The findings that stop a change. `before` are the files it began with, and `known` is what was found in those.
+
+    What was there already stays visible, but does not count. A line that moved is still the old one. A copy of it is new.
+    A file that could not be read has to be right once somebody changes it.
+    """
+    def keys(source):
+        read = functools.cache(lambda path: source[path][1].splitlines())
+
+        def key(f):
+            lines = read(f["path"])
+            return f["path"], f["rule"], f["observed"], lines[f["line"] - 1].strip() if 0 < f["line"] <= len(lines) else b""
+        return key
+
+    old = OLD - {"manifest"} if any(policy.get(k) for k in NAMED) else OLD
+    left, key = Counter(map(keys(before), (f for f in known if f["rule"] in old - UNREAD))), keys(files)
+    found = []
+    for f in findings:
+        if f["rule"] in old & UNREAD and before.get(f["path"], (0, None))[1] == files[f["path"]][1]:
+            continue
+        if f["rule"] in old - UNREAD and left[k := key(f)]:
+            left[k] -= 1
+            continue
+        found.append(f)
+    return found
 
 
 def image(policy):

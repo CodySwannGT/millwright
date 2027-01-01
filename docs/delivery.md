@@ -122,6 +122,18 @@ Required unittest cases must detect a fault in the exercised behavior. See [test
 
 An attempt suspended during a check records an interrupted, non-passing run. A late verifier cannot overwrite it. Refresh the stale input or resolve the hold before retrying through normal admission. For older unfinished checks, explicit `recover` can reconcile a suspended local attempt when the driver has exited and the ticket still identifies the same candidate and attempt. A live driver or ambiguous ownership leaves the check untouched.
 
+### What was wrong before the ticket
+
+Before any check of yours runs, the factory looks at the whole source itself. It does not hold a ticket to what was there before:
+
+| Finding | There before | New |
+|---|---|---|
+| `format`, `conflict`, `type` | Stays visible, does not count. A line that only moved is still the old one, a copy is new | Stops the ticket |
+| `syntax`, `manifest` (a file nobody can read) | Does not count as long as nobody changes the file | Stops the ticket |
+| `credentials`, `size`, and what your policy names, such as `advisories` or `forbidden_imports` | Stops every ticket | Stops the ticket |
+
+If the policy names anything about dependencies, a `manifest` nobody can read stops every ticket too. Old findings are under `inherited`, in the result of `check.edit` and in each verification: the first 40, and how many there are under `inherited_count`. `check.baseline` lists the first 40 of all findings under `findings`, with their number under `finding_count`. `stops` counts those that would stop a ticket.
+
 ## Independent product review
 
 For local feedback call `check.edit` with the attempt ID and a `stage` of `edit`, `staged` or `push`. These scan the working files, Git index or committed HEAD respectively. None dispatch remote jobs. Review inherited agent settings, repository hooks, client entry points and CI workflows in `check.plan`. Register additional customer-facing entry points in `policy.client_entries`. An inherited client without local browser verification needs an independent signed check for its version control and history.
