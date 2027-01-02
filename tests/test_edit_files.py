@@ -198,6 +198,10 @@ class EditFiles(unittest.TestCase):
                         c.call(op, args)
                     self.assertEqual(refused.exception.code, "DENIED", op)
         c.role = "owner"
+        # At submit and revise nothing of the file is kept.
+        with mock.patch.object(agents, "edit_file", wraps=agents.edit_file) as checked:
+            c.call("ticket.submit", dict(project="docs", title="By the owner", scope=["app/readme"], edits=[{"app": edit}]))
+        self.assertEqual(checked.call_args_list, [mock.call(edit, keep=False)])
         self.assertEqual(c.call("ticket.revise", dict(ticket=t["id"], expected=c.need("ticket", t["id"])["rev"],
                                                      changes=dict(edits=[{"app": edit}])))["edits"], [{"app": edit}])
 
