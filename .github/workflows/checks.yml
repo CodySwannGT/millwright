@@ -35,16 +35,89 @@ jobs:
         env:
           OLD: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
         run: python3 -IB .github/secret_check.py --seconds 120 commits "$OLD" HEAD
+  kept:
+    name: Kept tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Earlier versions and their tags.
+          persist-credentials: false
+      - name: Prove that a lost test is stopped
+        run: python3 -IB .github/test_kept_tests.py -v
+      - name: Require every test that an earlier version had
+        run: python3 -IB .github/kept_tests.py
+  source:
+    name: Source check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check source and locked dependencies
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          python3 -m compileall -q engine scripts tests examples
+      - name: Verify optional infrastructure template offline after dependency installation
+        working-directory: scripts/aws
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+      - name: Check archive upload requests against the pinned AWS SDK model
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sdk"
+          "$RUNNER_TEMP/sdk/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \
+            -r .github/sdk-requirements.txt
+          "$RUNNER_TEMP/sdk/bin/python" -m pip check
+          cd tests && "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v sdk_requests
+  rust:
+    name: Rust tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prove that a failed test program is noticed
+        run: python3 -IB .github/test_rust_tests.py -v
+      - name: Run the tests of every Rust package, side by side
+        run: python3 -IB .github/rust_tests.py
+  package:
+    # Built once. Every part of the tests installs these files, as people install a release.
+    name: Package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build a disposable local package
+        run: |
+          cargo fetch --locked
+          make build NPM_CACHE_MODE=--prefer-offline
+      - name: Hand it to the tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: dist
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0 # It is compressed already.
+          retention-days: 7 # So that one failed part can still be repeated alone.
   tests:
     # Each part runs its share of the one list below. To get faster, add a number to `part`. Part 1 also runs every
     # step that is needed once. Keep the name's beginning: the release finds the parts by it to measure their time.
     name: Tests, part ${{ matrix.part }}
+    needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Record the runner's Chrome before using the checkout
         id: browser
@@ -54,21 +127,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check source and locked dependencies
-        if: matrix.part == 1
-        run: |
-          cargo fmt --check
-          cargo test --locked
-          cargo clippy --locked --all-targets -- -D warnings
-          python3 -m compileall -q engine scripts tests examples
-      - name: Build and install a disposable local package
-        run: |
-          cargo fetch --locked
-          make build NPM_CACHE_MODE=--prefer-offline
-          python3 -B scripts/release.py install --prefix "$RUNNER_TEMP/platform" --feed "$PWD/dist" --trust "$PWD/dist/trust.pem"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: dist
+      - name: Install the package
+        run: python3 -B scripts/release.py install --prefix "$RUNNER_TEMP/platform" --feed "$PWD/dist" --trust "$PWD/dist/trust.pem"
       - name: Prepare the worker image and check the runner's sandboxed Chrome
         run: |
           make worker-image
+          cd "$RUNNER_TEMP/platform/current" # The package brings Playwright.
           node -e 'const {chromium} = require("playwright")
             chromium.launch({channel: "chrome", chromiumSandbox: true}).then(async browser => {
               console.log(browser.version())
@@ -89,7 +157,7 @@ jobs:
           MW_CHECK_CHROME_SHA256: ${{ steps.browser.outputs.sha256 }}
           MW_SMOKE_PART: ${{ matrix.part }}/${{ strategy.job-total }}
           MW_SMOKE_TIMES: ${{ github.workspace }}/.github/smoke_times.json
-          MW_SMOKE_EXTRA: 80 # Seconds that only part 1 needs, for the steps that run once.
+          MW_SMOKE_EXTRA: 70 # Seconds that only part 1 needs, for the steps that run once.
           MW_SMOKE_REPORT: ${{ runner.temp }}/smoke-part-${{ matrix.part }}.json
         working-directory: ${{ runner.temp }}/platform/current
         run: |
@@ -193,35 +261,21 @@ jobs:
           for tool in age age-keygen bws docker git node; do test ! -e "$bin/$tool"; done
           env -i PATH="$bin" HOME="$(mktemp -d)" MW_BIN="$PWD/bin/millwright" PYTHONPATH="$PWD/tests" \
             python3 -B -m unittest -v test_operator_agent test_factory_access
-      - name: Verify optional infrastructure template offline after dependency installation
-        if: matrix.part == 1
-        working-directory: scripts/aws
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm test
-      - name: Check archive upload requests against the pinned AWS SDK model
-        if: matrix.part == 1
-        run: |
-          python3 -m venv "$RUNNER_TEMP/sdk"
-          "$RUNNER_TEMP/sdk/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \
-            -r .github/sdk-requirements.txt
-          "$RUNNER_TEMP/sdk/bin/python" -m pip check
-          cd tests && "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v sdk_requests
   verify:
-    # main requires this name. It must also run, and fail, when a part failed, was cancelled or never ran:
+    # main requires this name. It must also run, and fail, when a job it needs failed, was cancelled or never ran:
     # GitHub counts a required check that was skipped as passed.
     name: Build and smoke test
-    needs: tests
+    needs: [kept, source, rust, package, tests]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require that every part has passed
+      - name: Require that every job it needs has passed
         env:
-          RESULT: ${{ needs.tests.result }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "All parts together: $RESULT"
-          test "$RESULT" = success
+          jq -r 'to_entries[] | .key + ": " + .value.result' <<<"$NEEDS"
+          jq -e 'all(.[]; .result == "success")' <<<"$NEEDS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
