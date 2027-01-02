@@ -233,8 +233,8 @@ def _withhold(folder, skipped):
     return skipped
 
 
-def export(p, pins, root):
-    """Write the source an agent may read. Say which files were left out and which repositories cannot be read."""
+def export(p, pins, root, most=20):
+    """Write the source an agent may read. Say which files were left out, by name up to `most`, and which repositories cannot be read."""
     import intake
 
     left_out, unread = {}, {}
@@ -250,7 +250,7 @@ def export(p, pins, root):
             unread[repo] = getattr(e, "code", "source_unavailable")
             continue
         if skipped:
-            left_out[repo] = dict(count=len(skipped), names=sorted(skipped)[:20])
+            left_out[repo] = dict(count=len(skipped), names=sorted(skipped)[:most])
     require(len(unread) < len(p["mirrors"]), "source_unavailable", "None of this project's source can be read.")
     return left_out, unread
 

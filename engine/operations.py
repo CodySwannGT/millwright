@@ -426,10 +426,10 @@ PROJECT_EXTEND = {
 }
 
 TICKET_START = {
-    "start.show": "Read which tickets may start without their own approval, the limits, what the others wait for, how often people were needed and what another agent found in finished changes {project}",
+    "start.show": "Read which tickets may start without their own approval, the limits, what the others wait for, how often people were needed, what another agent found in finished changes and which checks were made faster {project}",
     "start.set": "Preview or approve one standing yes for a project's tickets {project,expected,tickets:everything|chosen|ask,"
                  "limits?:{ticket_seconds,ticket_cash,day_tickets,day_seconds,day_cash,chain},ready?:[status or label],"
-                 "hold?:[status or label],authors?:[login],agent?:{profile,revision,until,seconds},look?:true|false,tell?:{ask,open:true|{private_lists:[ID]},working,person,done},waiting?:leave|include,approve?}",
+                 "hold?:[status or label],authors?:[login],agent?:{profile,revision,until,seconds},look?:true|false,faster_checks?:true|false,tell?:{ask,open:true|{private_lists:[ID]},working,person,done},waiting?:leave|include,approve?}",
 }
 
 LANES = {

@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.71", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-452", "title": "A badly made report on a ticket goes back to the agent once", "body": "A good ticket used to come to nothing over the form of its report, for example one entry that was too long. Now such a report goes back to the agent once, with what was wrong, and the limit of three tries stays. Everything else that is refused still goes to a person at once. A check by text can now also say that a text has to be gone, together with one that is there afterwards."},
+        {"id": "pr-455", "title": "The factory can keep a project's checks fast by itself", "body": "It picks only offers that cost nothing and keep every check, one at a time, and another agent has to find that as much is checked as before. It drops what would need somebody and later looks whether it was worth it. An existing factory gets none of this until its owner approves start.set once more. At the level regulated it picks nothing."}
+      ]
+    },
+    {
       "version":"1.40.70", "date":"2027-01-02",
       "audience":"operators",
       "changes":[

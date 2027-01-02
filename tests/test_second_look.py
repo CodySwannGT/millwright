@@ -16,6 +16,7 @@ sys.path.insert(0, str(shared.Path(__file__).resolve().parents[1] / "engine"))
 try:
     import agent_limit
     import delivery
+    import intake
     import second_look
     import standing
     import ticket_prepare
@@ -234,6 +235,18 @@ class Looks(Case):
         self.plan([dict(broken="cannot_tell")])
         self.assertEqual((self.go()["state"], getattr(self, "error", None)), ("completed", None))
         self.assertEqual((self.last()["state"], self.last()["answers"]["broken"], self.shown()["results"]), ("cannot_tell", "cannot_tell", dict(cannot_tell=1)))
+
+    def test_what_is_missing_to_tell_can_be_said(self):
+        t, gap = dict(id="MW-1"), dict(question="broken", what="The browser tests are not in the source.")
+        report = dict(ticket="MW-1", asked="fine", broken="cannot_tell", extra="fine", findings=[gap])
+        read = lambda **more: second_look.read(t, json.dumps({**report, **more}))
+        self.assertEqual((read()["state"], read()["findings"]), ("cannot_tell", [gap]))
+        self.assertEqual(read(findings=[])["findings"], [])
+        both = [gap, dict(question="asked", what="Sunday is missing.")]
+        self.assertEqual((read(asked="wrong", findings=both)["state"], len(read(asked="wrong", findings=both)["findings"])), ("wrong", 2))
+        for wrong in (dict(findings=both), dict(asked="wrong"), dict(broken="fine"), dict(asked="wrong", findings=[gap]), dict(extra="wrong", findings=both)):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(core.Error, "invalid_report"):
+                read(**wrong)
 
     def test_a_look_that_did_not_happen_is_counted_and_holds_nothing_up(self):
         for n, (looks, why, starts) in enumerate((
@@ -610,6 +623,21 @@ class Words(Case):
             self.assertEqual((self.go()["state"], getattr(self, "error", None)), ("completed", None))
         self.assertEqual((self.read("saw")[0]["text_unread"], self.last()["state"]), ("http_503", "fine"))
 
+    def test_what_was_not_shown_is_kept_and_does_not_stop_an_ordinary_change(self):
+        with patch.object(second_look, "ONE", 10):
+            self.assertEqual(self.go()["state"], "completed")
+        self.assertEqual((self.last()["state"], [x.rpartition(": ")[2] for x in self.last()["not_shown"]]), ("fine", ["too long"]))
+
+    def test_whoever_looks_gets_the_name_of_every_file_that_was_left_out(self):
+        """The change can reach one of them without its name."""
+        real = intake._export
+        more = [*(f"a/{n:02}.png" for n in range(30)), "zoo/one.sh"]
+        self.plan(works=["Friday 9-17\nSaturday 9-13\nsh zoo/*\n"])
+        with patch.object(intake, "_export", lambda *a: [*real(*a), *more]):
+            self.assertEqual((self.go()["state"], getattr(self, "error", None)), ("completed", None))
+        left = self.read("saw")[0]["left_out"]["site"]
+        self.assertEqual((left["names"][0], set(more) - set(left["names"]), left["count"]), ("zoo/one.sh", set(), len(left["names"])))
+
     def test_the_change_is_shown_without_keys_and_without_what_is_too_long(self):
         root = Path(self.enterContext(shared.shared.tempfile.TemporaryDirectory()))
         git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=a", "-c", "user.email=a@example.invalid", *a],
@@ -617,6 +645,8 @@ class Words(Case):
         git("init", "-qb", "main")
         for name, text in (("a b.txt", "x\n" * 30), ("key.txt", "AKIA" + "ABCDEFGHIJKLMNOP\n"), ("lock.txt", "1\n"), ("old.bin", "\0a")):
             (root / name).write_text(text)
+        (root / "deep").mkdir()
+        (root / "deep/odd [1.txt").write_text("1\n")
         git("add", "-A"), git("commit", "-qm", "1")
         first = git("rev-parse", "HEAD")
 
@@ -631,6 +661,41 @@ class Words(Case):
         self.assertIn(b"+  y\n", shown)
         self.assertNotIn(b"AKIA", shown)
         self.assertEqual(hidden, [dict(file="site/key.txt", why="may hold a credential"), dict(file="site/lock.txt", why="too long")])
+        source = root / ".git/source"
+        unseen = lambda changed=("a b.txt",), diff=shown, unread=(): second_look._unseen(
+            p, dict(cand, changed={"site": list(changed)}), diff, hidden, dict.fromkeys(unread, "source_unavailable"), source)
+        known = ["site/key.txt: may hold a credential", "site/lock.txt: too long"]
+        self.assertEqual(unseen(), [*known, "site/old.bin: not shown as text", "site/a b.txt: not in the source that could be read"])
+        self.assertEqual(unseen(unread=["site"]), [*known, "site/old.bin: not shown as text", "site: this repository cannot be read"])
+        (source / "site").mkdir(parents=True)
+        (source / "site/a b.txt").write_text("x\n")
+        # Every left-out file is named to whoever looks. Where there is no room for all, those that the change may reach come first.
+        many = [f"a/{i:05}.png" for i in range(9000)]
+        names = lambda added, files: second_look._names({"site": dict(count=len(files), names=files)}, added)["site"]
+        self.assertEqual(names("", ["b.key", "a.png"]), dict(count=2, names=["a.png", "b.key"]))
+        for added in ("for f in z/parts/*; do sh $f; done", "run-parts z/parts", "sh *.sh"):
+            got = names(added, [*many, "z/parts/one.sh"])
+            self.assertEqual((got["names"][0], got["count"]), ("z/parts/one.sh", 9001), added)
+            self.assertLess(len(json.dumps(got)), 70 << 10)
+            self.assertGreater(len(got["names"]), 2000)
+        self.assertEqual(names("sh other.sh", [*many, "z/parts/one.sh"])["names"][0], "a/00000.png")
+        two = second_look._names({"a": dict(count=9000, names=many), "b": dict(count=1, names=["x.key"])}, "")
+        self.assertEqual(two["b"]["names"], ["x.key"])
+        # A file that is left out counts once the change names it. Before that, and in a line that was there already, it does not.
+        left = "site/lock.txt: not in the source that could be read"
+        hidden[:] = []
+        known = []
+        for line, found in ((b"+run: sh ./lock.txt\n", [left]), (b'+["lock.txt"]', [left]), (b"+lock.txt", [left]), (b" run: sh ./lock.txt\n+x", []), (b"-sh lock.txt", []),
+                            (b"+sh padlock.txt", []), (b"+sh lock.txt-old", []), (b"+sh my-lock.txt", []), (b"+++ after/site/b.txt\n+lock", [])):
+            self.assertEqual(unseen(diff=line), found, line)
+        self.assertEqual(unseen([], b"+sh lock.txt"), [left])
+        self.assertEqual(unseen([], b"+sh 'odd [1.txt'"), ["site/deep/odd [1.txt: not in the source that could be read"])
+        # One that only got another name has no line of its own.
+        self.assertEqual(unseen(["lock.txt"], b"rename from a\nrename to lock.txt\n"), [left])
+        # A file that the change took away is not missing. A picture that it took away was not shown.
+        self.assertEqual(unseen(["a b.txt", "gone.txt"], b"Binary files before/site/a.png and /dev/null differ\n"), [*known, "site/a.png: not shown as text"])
+        self.assertEqual(unseen(diff=b"Binary files before/site/a.png and after/site/b.png differ\n"), [*known, "site/b.png: not shown as text"])
+        self.assertEqual(unseen(diff=b"+Binary files a and b differ\n"), known)
         self.c.put("project", "other", dict(p, id="other", policy={}))
         t = dict(title="T", project="other")
         key = lambda cand, **more: second_look._key(self.c, dict(t, **more), cand)
