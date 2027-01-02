@@ -15,7 +15,7 @@
     "engine-rs/mw-engine/vectors/(casefold|corpus|gen|generate|pylib|printable|tables)\\.py",
     "engine-rs/mw-engine/vectors/text\\.json",
     "engine-rs/mw-engine/tests/vectors/(common|unicode|unicode_tables)\\.py",
-    "engine-rs/(PORTING\\.md|ported\\.json|routed\\.json)|Cargo\\.toml|Cargo\\.lock|\\.gitignore|src/.*|tests/engine_switch\\.rs|tests/helper\\.py",
+    "engine-rs/(PORTING\\.md|ported\\.json|routed\\.json)|Cargo\\.toml|Cargo\\.lock|THIRD_PARTY\\.md|\\.gitignore|src/.*|tests/engine_switch\\.rs|tests/helper\\.py",
     "\\.github/.*",
     "docs/changelog\\.json",
     "engine-rs/mw-engine/tests/sources\\.rs",

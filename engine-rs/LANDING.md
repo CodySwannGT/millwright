@@ -110,7 +110,8 @@ release N it is stages 1 to N. For each stage:
   suite runs every test file it has: the others assert what the Rust does. stages.py fails a release's
   tree that carries one early;
 - each entry point the stage leaves off, against the published binary with stub `python3` and `ssh`:
-  the same output, the same arguments, input and umask handed to Python, the same files, and no record.
+  the same output and exit status, the same arguments, input and umask handed to Python, the same files,
+  and no record. The stub exits 1 or 2 in some invocations, so a changed exit status shows.
   An older command that is off has no Rust to compare, so this is its check, with real arguments as
   well as `--help`;
 - in the operations stage, an archive made by that stage restored by the stage before, and the reverse.
@@ -163,8 +164,9 @@ Operations that no release serves in Rust, with the reason (landing.json `unowne
 ### 1. Foundation
 
 **Contents:** the workspace, mw-core, mw-store, mw-shadow and mw-oracle; pylib and `py`, with the text
-vectors; the twin kit and the shadow runner; `tools/` with pin-sources, landing and stages;
+vectors; the twin kit and the shadow runner; `tools/` with pin-sources, landing, stages and notices;
 `tests/sources.rs`, `ported.json` and `routed.json`; PORTING.md, LANDING.md, landing.json and the stage;
+THIRD_PARTY.md, with the notices of every package the binary links;
 all engine code, without its tests; all of `src/`; the engine setting and docs/engine.md; the
 differentials of `metrics page`, `review` and `quality-gate`; the docs and README that name the new local commands; Checks with
 the stage runs.

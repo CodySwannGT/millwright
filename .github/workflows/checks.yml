@@ -68,6 +68,10 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo clippy --locked -p mw-core -p mw-oracle -p mw-store -p mw-engine -p mw-shadow --all-targets -- -D warnings
           python3 -m compileall -q engine scripts tests examples
+      - name: Require the notices of every package the binary links
+        run: |
+          cargo fetch --locked # Every target's packages, for their license files.
+          python3 -IB engine-rs/tools/notices.py --check
       - name: Verify optional infrastructure template offline after dependency installation
         working-directory: scripts/aws
         run: |
