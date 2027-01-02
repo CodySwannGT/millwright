@@ -226,6 +226,17 @@ def edit_file(ref, keep=True):
     require(utf8, "invalid_edit_file", "The file of an edit is not UTF-8")
 
 
+def assignment(spec, provider):
+    """What a child reads on stdin. The offline agent reads UTF-8, so a patch is not sent as \\u escapes, up to three times
+    its size. Text that cannot be UTF-8 (a lone surrogate) keeps the escapes, as every other agent's assignment does."""
+    if provider == "offline":
+        try:
+            return json.dumps(spec, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode()
+        except UnicodeEncodeError:
+            pass
+    return canonical(spec).encode()
+
+
 def inspect(provider):
     if provider == "offline":
         return dict(
@@ -494,16 +505,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
                 )
         require(not x.get("launching") and not x.get("launched"), "launch_reconcile")
         spec["budget"] = launch_budget(c, x, spec)
-        payload = None
-        if provider == "offline":
-            # It reads UTF-8, so a patch is not sent as \u escapes, up to three times its size. Text that cannot be
-            # UTF-8 (a lone surrogate from a request) keeps the escapes.
-            try:
-                payload = json.dumps(spec, sort_keys=True, separators=(",", ":"), allow_nan=False,
-                                     ensure_ascii=False).encode()
-            except UnicodeEncodeError:
-                pass
-        payload = payload or canonical(spec).encode()
+        payload = assignment(spec, provider)
         x = c.put("attempt", x["id"], dict(x, launching=True, container=None if x.get("place") else name, guidance_selection=selection,
                                            launch_budget=spec["budget"], assignment=digest(payload)))
         c.unlock()

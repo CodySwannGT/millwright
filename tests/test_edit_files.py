@@ -253,6 +253,52 @@ class EditFiles(unittest.TestCase):
         self.assertEqual(len(sent), 1)
         self.assertLess(sent[0], len(edit.encode()) + len(json.dumps(edit)) // 4)
 
+    def test_a_character_across_pieces_is_text_and_one_cut_short_is_not(self):
+        agents, _ = engine(self)
+        from core import Error
+
+        for wide in ("é", "😀"):
+            for before in range(1, len(wide.encode())):
+                text = "x" * (agents.PIECE - before) + wide + "\n"  # The character's bytes fall in two pieces.
+                with self.subTest(wide=wide, before=before):
+                    edit = self.write("across.patch", text)
+                    self.assertIsNone(agents.edit_file(edit, False))
+                    self.assertEqual(agents.edit_file(edit, True), text)
+        for cut in ("é".encode()[:1], "😀".encode()[:3]):
+            data = b"x" * 10 + cut  # Ends inside a character: only the decoder's last step sees it.
+            path = self.f.home / "cut.patch"
+            path.write_bytes(data)
+            edit = dict(file=str(path), sha256=hashlib.sha256(data).hexdigest())
+            for keep in (False, True):
+                with self.subTest(cut=cut, keep=keep), self.assertRaises(Error) as refused:
+                    agents.edit_file(edit, keep)
+                self.assertEqual(refused.exception.code, "invalid_edit_file")
+
+    def test_a_read_that_fails_is_refused_and_let_go(self):
+        agents, _ = engine(self)
+        from core import Error
+
+        edit = self.write("small.patch", patch("readme", "one\n", "two\n"))
+        before = sorted(os.listdir("/dev/fd"))
+        for keep in (False, True):
+            with mock.patch.object(agents.os, "read", side_effect=OSError(5, "Input/output error")), \
+                    self.subTest(keep=keep), self.assertRaises(Error) as refused:
+                agents.edit_file(edit, keep)
+            self.assertEqual(refused.exception.code, "invalid_edit_file")
+        self.assertEqual(sorted(os.listdir("/dev/fd")), before)
+
+    def test_text_that_cannot_be_utf8_keeps_its_escapes(self):
+        agents, _ = engine(self)
+        from core import canonical
+
+        wide = dict(patches={"app": "я\n"})
+        self.assertEqual(agents.assignment(wide, "offline"), '{"patches":{"app":"я\\n"}}'.encode())
+        lone = dict(patches={"app": "\ud800\n"})  # A lone surrogate has no UTF-8.
+        self.assertEqual(agents.assignment(lone, "offline"), canonical(lone).encode())
+        self.assertEqual(json.loads(agents.assignment(lone, "offline")), lone)
+        # Every other agent reads the escapes, as before.
+        self.assertEqual(agents.assignment(wide, "claude"), canonical(wide).encode())
+
     def test_a_file_that_is_not_text_is_refused(self):
         path = self.f.home / "binary.patch"
         path.write_bytes(b"\xff\xfe")
