@@ -73,6 +73,8 @@ The same happens when something the work must keep to changes meanwhile: somebod
 | `day_cash` | 0 | Money in any 24 hours, counted in full while any part of the work falls into them |
 | `chain` | 3 | How many tickets may come out of one another |
 
+**A fifth of each day is kept for errors that a tool reports**, in tickets, time and money, and at least enough for one of them. Otherwise an error would wait until tomorrow when other work has used up the day. It is part of your limits and never comes on top: with 20 tickets for a day, 16 are for everything else. The first other ticket of a day always finds room. Nothing is kept in a project for which no tool reports errors.
+
 A ticket above a limit, or with a risk other than `routine`, waits for its own approval. The setting only stands in for that approval. Missing details, open questions, checks, budgets, allowed paths, credentials and the rules for production stay as they are.
 
 ## Whose tickets start
@@ -100,6 +102,7 @@ Use the `hold` status, `ticket.hold`, or `ticket.revise` with `"authorized":fals
 
 If the project maps an alert to one known outcome (`review.signals` in its policy, see [ticket refinement](ticket-refinement.md)), the factory fills in that outcome, its check and its paths, and starts. An alert without such a mapping waits for somebody, or the agent below, to say what fixing it means.
 
+- **It goes first** as soon as a place is free, and [a part of each day](#limits) is kept for it. To keep a place free as well, let the factory work on two tickets or more at once and set `incident_reserve`: `millwright configure '{"expected":REVISION,"incident_reserve":1}'`.
 - **However often it is reported, it is one ticket.** Only reports that stand for different outcomes wait for somebody to decide.
 - **An alert that stops, or comes and goes, changes nothing about its ticket,** because its cause is usually still there. This holds with `everything`. With `ask` and `chosen`, such a ticket waits for another look.
 - **An error that is still reported a day after its fix was finished gets another ticket.** It names the first one and asks why that was not enough. `chain` limits how often this happens by itself. Two cases get none: a report that names a `release`, because the next release has an alert of its own, and an alert that is reported only once and never again.
