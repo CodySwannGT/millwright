@@ -3091,15 +3091,46 @@ fn platform_action(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     for v in &args {
         cmd.push(argument(v)?);
     }
-    let Some((rc, stdout)) = run(&cmd, 180.0, false)? else {
-        return Err(Error::raised("TimeoutExpired"));
+    // Longer than release.py can take for its repeated full checks.
+    let Some((rc, stdout)) = run(&cmd, 360.0, false)? else {
+        return Err(
+            Error::new("UPDATE_HELD", "installer_cut_off: no answer in 360 seconds")
+                .with_next("Run recovery.py recover, then read platform status."),
+        );
     };
-    require(
-        rc == 0,
-        "UPDATE_HELD",
-        "inspect independent recovery.py status and verify signed feed",
-    )?;
-    loads_output(&stdout, op == "platform.status")
+    if rc == 0 {
+        return loads_output(&stdout, op == "platform.status");
+    }
+    Err(held(&stdout).unwrap_or_else(|| {
+        Error::new(
+            "UPDATE_HELD",
+            "unexpected: the installer ended without a reason",
+        )
+        .with_next("Read platform status, then run recovery.py install to see its own message.")
+    }))
+}
+
+/// Why the installer held an update: `json.loads(stdout)["held"]`, and its cause, detail and
+/// next step. `None` where Python meets KeyError, TypeError or ValueError, and so the same
+/// `unexpected` answer; and for output Rust cannot hold exactly (PORTING.md).
+fn held(stdout: &[u8]) -> Option<Error> {
+    let answer = py::json::loads(stdout).ok()?;
+    let why = answer.as_object()?.get("held")?.as_object()?;
+    let (Value::String(cause), Value::String(detail)) = (why.get("cause")?, why.get("detail")?)
+    else {
+        return None;
+    };
+    let e = Error::new("UPDATE_HELD", format!("{cause}: {detail}"));
+    // The answer says `e.next or` its own default: an empty next is no next.
+    Some(match why.get("next")? {
+        Value::String(next) if !next.is_empty() => e.with_next(next.as_str()),
+        Value::String(_) | Value::Null | Value::Bool(false) => e,
+        Value::Number(n) if n.as_f64() == Some(0.0) => e,
+        Value::Array(v) if v.is_empty() => e,
+        Value::Object(m) if m.is_empty() => e,
+        // A next that is not text: Rust's Error holds text only (PORTING.md).
+        other => e.with_next(other.to_string()),
+    })
 }
 
 /// `provision`: reconcile the installation through the installed provisioning helper.
@@ -3180,6 +3211,45 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
 mod tests {
     use super::*;
     use crate::ops::testkit::{check, vectors};
+
+    /// Why an update was held, as Python 3.14 answers each installer output (computed with the
+    /// 1.40.67 `platform_action`): the message and next step, or `None` for its `unexpected`.
+    #[test]
+    fn a_held_update_says_why() {
+        type Case = (&'static [u8], Option<(&'static str, Option<&'static str>)>);
+        let cases: [Case; 12] = [
+            (
+                br#"{"held":{"cause":"c","detail":"d","next":"n"}}"#,
+                Some(("c: d", Some("n"))),
+            ),
+            (
+                br#"{"held":{"cause":"c","detail":"d","next":""}}"#,
+                Some(("c: d", None)),
+            ),
+            (
+                br#"{"held":{"cause":"c","detail":"d","next":null}}"#,
+                Some(("c: d", None)),
+            ),
+            (
+                br#"{"held":{"cause":"c","detail":"d","next":0}}"#,
+                Some(("c: d", None)),
+            ),
+            (br#"{"held":{"cause":"c","detail":"d"}}"#, None),
+            (br#"{"held":{"cause":1,"detail":"d","next":"n"}}"#, None),
+            (b"[1]", None),
+            (br#""x""#, None),
+            (b"not json", None),
+            (br#"{"held":"x"}"#, None),
+            (b"{}", None),
+            (b"\xff", None),
+        ];
+        for (stdout, want) in cases {
+            let got =
+                held(stdout).map(|e| (e.message.clone(), e.next.as_deref().map(str::to_string)));
+            let want = want.map(|(m, n)| (m.to_string(), n.map(str::to_string)));
+            assert_eq!(got, want, "{}", String::from_utf8_lossy(stdout));
+        }
+    }
 
     #[test]
     fn matches_python_vectors() {

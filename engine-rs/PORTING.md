@@ -372,3 +372,9 @@ that removes the Python engine. That release's entry must tell auditors and oper
   `ticket_start.steady` for a ticket with an episode, which reads `t["role"]`. `work.submit` always
   sets a role, so only malformed tickets fail there (`KeyError`, in both engines). The vectors
   keep those cases and add the same tickets with a role.
+- **Why an update is held (1.40.67, #432, `ops.platform_action`):** the installer may take 360
+  seconds, a cut-off installer says `installer_cut_off`, and a held install gives the installer's
+  own `held` cause, detail and next step, else `unexpected`. Two answers Rust cannot give exactly,
+  because the install has already run and cannot go to Python: installer output that Rust cannot
+  hold exactly (a number past its range) reads as `unexpected`, and a `next` that is not text
+  (which release.py never writes) is given as its JSON text.
