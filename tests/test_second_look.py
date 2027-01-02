@@ -285,6 +285,15 @@ class Looks(Case):
         t = self.go(key)
         self.assertEqual((t["state"], t["cause"], self.last(key).get("state")), ("completed", "release active", "fine"), getattr(self, "error", None))
 
+    def test_a_limit_that_was_lowered_during_the_day_takes_no_look_away(self):
+        for n in (1, 2):
+            self.assertEqual(self.go(str(n) if n == 1 else self.another(n))["state"], "completed")
+        self.set(limits=dict(day_tickets=1))
+        key = self.another(3)
+        self.assertEqual(work.blockers(self.c, self.of(key)), ["authorization", "start_day"])
+        self.c.call("ticket.revise", dict(ticket=self.of(key)["id"], expected=self.of(key)["rev"], changes=dict(authorized=True, profile="writer")))
+        self.assertEqual((self.go(key)["state"], self.last(key).get("state"), self.last(key).get("why")), ("completed", "fine", None))
+
     def test_an_agent_that_the_owner_took_back_is_not_asked(self):
         p = self.c.need("profile", "reader")
         self.c.put("profile", "reader", dict(p, enabled=False))
