@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.75", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-479", "title": "A lowered day limit or a slow reader no longer takes away the look at a finished change", "body": "When an owner lowered day_tickets or day_cash below what the day had already used, or money ran over, finished changes went out without a look by another agent until the next day. A look is no further ticket and costs no money, so now only its time counts. An agent that needs longer to read a ticket than the ticket's own time no longer runs into the time kept for reported errors. Whoever looks at a change now gets the name of every file it was not shown."}
+      ]
+    },
+    {
       "version":"1.40.74", "date":"2027-01-02",
       "audience":"operators",
       "changes":[
