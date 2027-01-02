@@ -174,7 +174,8 @@ class Prepare(Case):
         self.new()
         t = self.of("1")
         self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(scope=["site/about.html"])))
-        self.insist(dict(fill=FILL))
+        self.answers = [dict(fill=FILL)]
+        self.turn()
         self.assertNotIn("scope", self.packets[0]["fill_in"])
         self.assertEqual(self.packets[0]["known"]["scope"], ["site/about.html"])
         self.assertEqual(self.of("1")["scope"], ["site/about.html"])
@@ -191,7 +192,13 @@ class Prepare(Case):
                 ("invalid_risk", dict(fill=dict(FILL, risk="none"))), ("too_many_questions", dict(fill={}, ask=many)),
                 ("report_holds_credential", dict(fill=dict(FILL, instructions=token)))), 1):
             self.new(str(n), title=f"Saturday hours {n}")
-            self.insist(answer, str(n))
+            # Saying it better settles a badly made report. Everything else is for a person at once.
+            if code in ("written_by_a_person", "report_holds_credential"):
+                self.answers = [answer, dict(fill=FILL)]
+                self.turn()
+                self.assertEqual(self.answers, [dict(fill=FILL)])
+            else:
+                self.insist(answer, str(n))
             self.assertEqual((self.row(str(n))["state"], self.row(str(n)).get("why")), ("failed", code))
             self.assertEqual(self.of(str(n))["scope"], [])
         self.assertEqual(self.c.all("question"), [])
@@ -205,7 +212,10 @@ class Prepare(Case):
                 (dict(fill=dict(FILL, acceptance=DONE)), "invalid_acceptance", "a list of at most 20 texts"),
                 (dict(fill=dict(FILL, scope=["site/*"])), "scope_too_wide", "site/*"),
                 (dict(fill=dict(FILL, scope=["site//hours.html"])), "still_incomplete", "invalid_scope"),
-                (dict(fill=dict(FILL, verification={})), "still_incomplete", "unverified_acceptance"),
+                (dict(fill=dict(FILL, verification={})), "still_incomplete", "unverified_acceptance (result number 1: no_verifier)"),
+                (dict(fill=dict(FILL, verification={DONE: dict(path="site/about.html", contains="Sunday")})), "still_incomplete", "(result number 1: assertion_outside_scope)"),
+                (dict(fill=dict(FILL, verification={DONE: dict(path="site/hours.html", contains="Friday")})), "nothing_would_change", "Name one that is not there yet"),
+                (dict(fill=dict(FILL, verification={DONE: dict(path="site/hours.html", lacks="Sunday")})), "nothing_would_change", "with lacks one that has to go"),
                 ("not json", "invalid_report", "")), 1):
             with self.subTest(why=why, detail=detail):
                 self.new(str(n), title=f"Saturday hours {n}")
@@ -222,11 +232,6 @@ class Prepare(Case):
 
     def test_what_was_wrong_is_told_without_secrets_and_paths(self):
         token = "gh" + "p_" + "a" * 36
-        self.new()
-        self.answers = [dict(fill=dict(FILL, scope=[f"{token}/a"])), dict(fill=FILL)]
-        self.turn()
-        self.assertEqual(self.row()["refused"], dict(why="report_holds_credential", detail="report_holds_credential", again=True))
-        self.turn()
         # Wherever a message gets its words from, a key in it goes to no agent.
         self.new("3", title="A third")
         with patch.object(ticket_prepare, "record", side_effect=core.Error("scope_too_wide", "Not " + token)):
@@ -238,6 +243,43 @@ class Prepare(Case):
         with patch.object(agents, "launch", lambda c, t, workspace, slot: (launch(c, t, workspace, slot), Path(workspace["paths"]["prepare"], "report.json").unlink())):
             self.turn()
         self.assertEqual(self.row("2")["refused"], dict(why="invalid_report", detail="", again=True))
+
+    def test_a_first_refusal_in_the_last_try_is_the_end(self):
+        self.new()
+        self.turn()
+        self.mine()
+        self.new(body="Show Sunday instead of Saturday.")
+        self.answers = ["broken"] * 9
+        self.c.put("ticket_fill", self.of("1")["id"], dict(self.row(), runs=ticket_prepare.RUNS - 1, key=None, text=ticket_start.text(self.of("1"))))
+        before = len(self.packets)
+        for _ in range(3):
+            self.turn()
+        self.assertEqual((self.row()["state"], self.row()["why"], len(self.packets) - before), ("failed", "invalid_report", 1))
+
+    def test_what_is_refused_for_safety_goes_to_a_person_at_once(self):
+        """A clean second report would hide that a password stands somewhere, or that an agent wanted more than it may."""
+        token = "gh" + "p_" + "a" * 36
+        p = self.c.need("project", "shop2")
+        self.c.put("project", "shop2", dict(p, policy=dict(p["policy"], allowed_scope=["site/hours.html"])))
+        for n, (code, bad) in enumerate((("report_holds_credential", dict(fill=dict(FILL, instructions=token))),
+                                         ("question_cannot_be_sent", dict(fill={}, ask=[dict(question="Is this the Password: 1234?", recommendation="Yes")])),
+                                         ("scope_denied", dict(fill=dict(FILL, scope=["site/about.html"]))),
+                                         ("written_by_a_person", dict(fill=dict(FILL, budget=dict(cash=9))))), 1):
+            with self.subTest(code=code):
+                self.new(str(n), title=f"Saturday hours {n}")
+                before = len(self.packets)
+                self.answers = [bad, dict(fill=FILL)]
+                for _ in range(3):
+                    self.turn()
+                self.assertEqual((len(self.packets) - before, self.answers), (1, [dict(fill=FILL)]))
+                self.assertEqual((self.row(str(n))["state"], self.row(str(n))["why"], "refused" in self.row(str(n))), ("failed", code, False))
+                self.assertIn(dict(ticket=self.of(str(n))["id"], why=code, tries=1), self.c.call("start.show", dict(project="shop2"))["filling"]["need_a_person"])
+                self.assertEqual(self.of(str(n))["scope"], [])
+        # So is a reason that nobody has thought of yet.
+        self.new("9", title="Another one")
+        with patch.object(ticket_prepare, "record", side_effect=core.Error("something_new")):
+            self.turn()
+        self.assertEqual((self.row("9")["state"], self.row("9")["why"]), ("failed", "something_new"))
 
     def test_another_text_is_a_new_start(self):
         self.new()
@@ -271,6 +313,32 @@ class Prepare(Case):
         self.assertEqual((self.turn(), self.packets[1]["missing"]), (2, ["invalid_scope"]))
         self.assertEqual((self.of("1")["scope"], self.gaps()), (["site/images/*", "site/hours.html"], []))
 
+    def test_one_text_that_shows_the_change_is_enough(self):
+        kept = "Friday stays"
+        for n, how in enumerate((dict(path="site/hours.html", lacks="Friday 9-17"), dict(path="site/hours.html", contains="Saturday"),
+                                 dict(path="site/new.html", lacks="Anything")), 1):
+            with self.subTest(how=how):
+                self.answers = [dict(fill=dict(FILL, scope=["site/hours.html", "site/new.html"], acceptance=[kept, DONE],
+                                               verification={kept: dict(path="site/hours.html", contains="Friday"), DONE: how}))]
+                self.new(str(n), title=f"Saturday hours {n}")
+                self.turn()
+                self.assertEqual((self.row(str(n))["state"], self.gaps(str(n))), ("filled", []))
+
+    def test_what_a_person_named_as_the_check_is_theirs_to_judge(self):
+        """Every text is there already. Nobody wants it from the agent again, and a linked example may still show the change."""
+        import ticket_refinement
+        self.new()
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(
+            acceptance=[DONE], scope=["site/hours.html"], verification={DONE: dict(path="site/hours.html", contains="Friday")})))
+        t, p = self.of("1"), self.c.need("project", "shop2")
+        self.assertTrue(ticket_refinement.nothing_new(self.c, p, t))
+        ticket_prepare._whole(self.c, t, dict(value="Customers see it"))
+        with patch.object(ticket_refinement, "plan", return_value=dict(criteria=[dict(index=0, path="site/hours.html"), dict(index=0, link={})])):
+            self.assertFalse(ticket_refinement.nothing_new(self.c, p, t))
+        with patch("delivery.heads", side_effect=core.Error("unavailable")):
+            self.assertFalse(ticket_refinement.nothing_new(self.c, p, t))
+
     def told(self):
         import knowledge
         return knowledge.brief(self.c, self.of("1"), "implementation").get("looked_for")
@@ -284,7 +352,7 @@ class Prepare(Case):
         self.turn()
         self.assertEqual(self.told()["texts"], [dict(index=0, path="site/about.html", equals="Closed\n"),
                                                 dict(index=1, **FILL["verification"][DONE])])
-        self.assertIn("Never put one in just to be found", self.told()["meaning"])
+        self.assertIn("Never put one in, or write one differently, just for the check", self.told()["meaning"])
         # Only the names of checks: nothing that somebody would have to guess.
         self.c.put("ticket", self.of("1")["id"], dict(self.of("1"), verification={DONE: dict(path="site/hours.html", exists=True), fact: ["a-check"]}))
         self.c.put("ticket_fill", self.of("1")["id"], dict(self.row(), words=core.digest(self.of("1")["verification"])))
@@ -309,8 +377,42 @@ class Prepare(Case):
         ticket_prepare.schedule(self.c)
         self.assertEqual((self.row()["state"], self.told()["texts"][0]["contains"]), ("queued", "Sunday"))
 
+    def test_what_an_agent_only_copied_from_a_person_stays_out_too(self):
+        """It sees the person's words under `known`, and a yes to all of them makes them no less private."""
+        self.changed(dict(fill=dict(acceptance=[self.MINE, "Sunday shows"], verification={
+            self.MINE: dict(path="site/hours.html", contains="Saturday 9-14"), "Sunday shows": dict(path="site/hours.html", contains="Sunday")})))
+        self.says("Yes")
+        self.assertEqual(self.told()["texts"], [dict(index=1, path="site/hours.html", contains="Sunday")])
+        self.new(body="Show Monday as well.")
+        self.answers = [dict(fill=dict(acceptance=["Monday shows", "Sunday shows", self.MINE], verification={
+            "Monday shows": dict(path="site/hours.html", contains="Monday"), "Sunday shows": dict(path="site/hours.html", contains="Sunday"), self.MINE: dict(path="site/hours.html", contains="Saturday 9-14")}))]
+        self.turn()
+        self.says("Yes")
+        # Its own words stay its own, also those that somebody has said yes to since.
+        self.assertEqual(self.told()["texts"], [dict(index=0, path="site/hours.html", contains="Monday"), dict(index=1, path="site/hours.html", contains="Sunday")])
+
+    def test_filling_in_something_else_does_not_make_the_check_the_agents(self):
+        self.new()
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(
+            acceptance=[DONE], verification={DONE: dict(path="site/hours.html", contains="Saturday 9-13")}, scope=["site/hours.html"], value=" ")))
+        self.c.put("ticket", t["id"], dict(self.of("1"), scope=[], value=None))
+        self.answers = [dict(fill=dict(value="Customers see it", scope=["site/hours.html"]))]
+        self.turn()
+        self.assertEqual((self.row()["state"], self.told(), "words" in self.row()), ("filled", None, False))
+
+    def test_a_ticket_that_an_older_version_got_ready_shows_its_texts_as_well(self):
+        self.new()
+        self.turn()
+        self.c.put("ticket_fill", self.of("1")["id"], {k: v for k, v in self.row().items() if k not in ("rev", "words")})
+        self.assertIn("Saturday 9-13", str(self.told()))
+        self.new(body="Say on the hours page that we open on Saturday.")
+        self.answers = [dict(fill=FILL)]
+        self.turn()
+        self.assertEqual((self.row()["state"], self.told()["texts"]), ("filled", [dict(index=0, **FILL["verification"][DONE])]))
+
     def test_the_guide_names_the_limits(self):
-        for words in ("Never several lines", "at most 20 entries with at most 250 characters each", "`site/images/*`", "`refused` says why"):
+        for words in ("short, on one line", "it is gone afterwards", "has to show the change", "at most 20 entries with at most 250 characters each", "`site/images/*`", "`refused` says why"):
             self.assertIn(words, ticket_prepare.GUIDE)
         self.assertNotIn("@", ticket_prepare.GUIDE)
 
@@ -498,7 +600,8 @@ class Prepare(Case):
 
     def test_a_question_that_nothing_would_send_goes_to_a_person(self):
         self.new()
-        self.insist(dict(fill={}, ask=[dict(question="Should it say Password: here?", recommendation="Yes")]))
+        self.answers = [dict(fill={}, ask=[dict(question="Should it say Password: here?", recommendation="Yes")])]
+        self.turn()
         self.assertEqual((self.row()["state"], self.row()["why"], self.c.all("question")), ("failed", "question_cannot_be_sent", []))
 
     def test_a_no_keeps_what_a_person_wrote(self):
@@ -513,9 +616,7 @@ class Prepare(Case):
 
     def test_an_agent_that_does_not_take_a_no_goes_to_a_person(self):
         self.changed()
-        self.says("No! Saturday stays, only add a line.", *[dict(fill=self.shows("Sunday"))] * 2)
-        self.assertEqual(self.shown()[:2], ("queued", [self.MINE]))
-        self.turn()
+        self.says("No! Saturday stays, only add a line.", dict(fill=self.shows("Sunday")))
         self.assertEqual((self.shown()[:2], self.row()["why"]), (("failed", [self.MINE]), "written_by_a_person"))
 
     def test_an_answer_that_is_neither_leads_to_another_question(self):
@@ -562,7 +663,12 @@ class Prepare(Case):
                           (dict(verification={"The hours page shows Sunday": ["no-such-check"]}), "still_incomplete")):
             with self.subTest(fill=str(fill)[:50]):
                 self.new(body="Another text " + str(self.offset))
-                self.insist(dict(fill=dict(self.shows("Sunday"), **fill)))
+                answer = dict(fill=dict(self.shows("Sunday"), **fill))
+                if why == "still_incomplete":
+                    self.insist(answer)
+                else:
+                    self.answers = [answer]
+                    self.turn()
                 self.assertEqual((self.shown()[:2], self.row()["why"], self.c.all("question")), (("failed", [self.MINE]), why, []))
 
     def test_chat_shows_the_whole_question_with_its_number(self):

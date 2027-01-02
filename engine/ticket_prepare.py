@@ -26,6 +26,11 @@ FIELDS = ("value", "scope", "acceptance", "verification", "instructions", "risk"
 # Another one suspends it at the agent's limit and says "quota". Here it waits instead.
 CHANGED = {None, "prepare_not_approved", "ticket_changed", "ineligible", "stale_intent", "stale_policy", "profile_changed", "scope", "quota"}
 PASSING = {"unavailable", "agent_failed", "driver_lost", "launch_reconcile", "stale_attempt", "budget_exhausted", "CREDENTIAL_SCOPE"}
+# Only these go back to the agent, once: the report is badly made, and saying it better settles that. Whatever else is refused,
+# a person hears of it at once. Another try could hide a password that stands somewhere, or a wish to go beyond what is allowed.
+FORM = {"invalid_report", "invalid_assumptions", "too_many_questions", "invalid_question", "invalid_value", "invalid_scope",
+        "invalid_acceptance", "invalid_instructions", "invalid_risk", "invalid_verification", "invalid_verification_path",
+        "scope_too_wide", "still_incomplete", "nothing_would_change"}
 RUNS, QUESTIONS, ASSUMPTIONS, PATHS, REPORT = 3, 3, 10, 20, 256 << 10
 LONG, TOLD = 300, 250  # An entry may be this long. Agents count badly, so the guide asks for less.
 # Only this puts in what the factory showed. Whatever else somebody answers is for the agent to read.
@@ -35,9 +40,10 @@ NO = {"no", "nope", "keep"}
 WHAT = dict(value="what this is for", scope="which files may change", acceptance="the result",
             verification="how to check the result", instructions="how to do it")
 SHOWN = 3500
-LOOKED_FOR = ("The factory looks for exactly these texts in these files, each for the result with that index. They must be there "
-              "because the work is done that way. Never put one in just to be found, for example in a comment. "
-              "If one does not fit good work, say so and leave it out.")
+TEXTS = ("contains", "lacks", "equals")
+LOOKED_FOR = ("The factory looks for exactly these texts in these files, each for the result with that index. `contains` has to be there "
+              "and `lacks` has to be gone because the work is done that way. Never put one in, or write one differently, just for the "
+              "check, for example in a comment. If one does not fit good work, say so and leave it as it is.")
 AGENT = dict(revision=2**53, until=2**53, seconds=7200)
 
 GUIDE = """\
@@ -79,10 +85,16 @@ Write `report.json` in this folder and change nothing else:
 - `scope` lists the files that may change, each starting with the repository's folder name. Name files, or a narrow
   folder as `site/images/*`, never a whole repository.
 - Each entry of `acceptance` is one result that somebody can see. `verification` says for each how to tell: a list of
-  names from `checks`, or `{"check": "NAME", "cases": ["..."]}`, or a file with `contains` or `equals`. Prefer a check
-  when it is about behavior. Text in a file proves only that the text is there. Whoever does the work has to hit it
-  sign by sign. So choose one that every good solution contains, as short as it can be: a setting, a number, a name that
-  is there already. Never several lines, and no name that somebody has yet to choose.
+  names from `checks`, or `{"check": "NAME", "cases": ["..."]}`, or a file and one text. Prefer a check when it is about
+  behavior. A text proves only that it is there or gone:
+  - `{"path": "...", "contains": "..."}`: it is there afterwards. Whoever does the work has to hit it sign by sign. So
+    choose one that every good solution has: short, on one line, and no name that somebody has yet to choose.
+  - `{"path": "...", "lacks": "..."}`: it is gone afterwards. This fits whatever is removed or replaced. Copy it from the
+    source as it stands there now, with as much around it as it takes to mean only this place.
+  - `{"path": "...", "equals": "..."}`: the whole file.
+  The file has to be in `scope`. What nobody is to touch needs no entry of its own.
+- At least one of these texts has to show the change: a `contains` that is not there now, or a `lacks` that is. Otherwise
+  the finished work looks the same as today's source, and nobody can tell that it was done.
 - `scope` and `acceptance` have at most @PATHS@ entries with at most @TOLD@ characters each. What needs more words belongs in
   `instructions`. When `instructions` is not in `fill_in`, leave it out: then it is written already.
 - `instructions` has at most 4000 characters. Leave out names of people, credentials and private details.
@@ -199,8 +211,8 @@ def _next(c, project, rule):
 
 
 def _failed(c, given, why):
-    """Something else changed: no try is used up. A fault that can pass: try again later. A bad report: say what was wrong
-    with it, once. After that it is for a person."""
+    """Something else changed: no try is used up. A fault that can pass: try again later. A badly made report: say what was
+    wrong with it, once. Everything else is for a person."""
     row = c.get(KIND, given["prepares"])
     if not row or row["key"] != given["key"] or row["state"] != "queued":
         return
@@ -249,7 +261,7 @@ def _start(c, p, rule):
         c.put(KIND, t["id"], dict(project=p["id"], key=key, text=ticket_start.text(t), state="queued", task=task["id"],
                                   runs=(row["runs"] if same else 0) + 1, gaps=sorted(gaps), filled=row.get("filled", {}),
                                   assumptions=row.get("assumptions", []), at=now(),
-                                  **{k: row[k] for k in ("replace", "words") if row.get(k)},
+                                  **{k: row[k] for k in ("replace", "words", "private") if row.get(k)},
                                   **({"refused": row["refused"]} if same and row.get("refused") else {})))
         return
 
@@ -317,6 +329,8 @@ def prepare(c, t, slot):
             result = record(c, c.need("project", p["id"]), c.need("ticket", target["id"]),
                             intake._load(str(root / "report.json"), REPORT, "invalid_report"))
         except Error as e:
+            if e.code not in FORM:
+                raise
             detail = "" if folder in e.message or not _clean(e.message) else e.message[:500]
             c.put(KIND, target["id"], dict(c.need(KIND, target["id"]), refused=dict(
                 why=e.code, detail=detail, again=bool(row.get("refused")))))
@@ -411,13 +425,22 @@ def _whole(c, t, changes):
     preview = dict(t)
     ticket_refinement.amend(c, preview, dict(kept, **changes))
     left = set(work.blockers(c, preview, False)) & (GAPS | {"invalid_scope"})
-    require(not left, "still_incomplete", ", ".join(sorted(left)))
+    p = c.need("project", t["project"])
+    which = [f"number {row['index'] + 1} in {row['field']}: {row['reason']}" if "field" in row else f"result number {row['index'] + 1}: {row['reason']}"
+             for row in ticket_refinement.plan(c, p, preview)["unresolved"] if "index" in row] if "unverified_acceptance" in left else []
+    require(not left, "still_incomplete", ", ".join(sorted(left)) + (" (" + ", ".join(which[:5]) + ")" if which else ""))
+    require("verification" not in changes or not ticket_refinement.nothing_new(c, p, preview),
+            "nothing_would_change", "Every text in verification is true of the source as it is now. So nobody could tell that the work was "
+            "done. Name one that is not there yet, or with lacks one that has to go.")
     return dict(kept, **changes)
 
 
 def _fill(c, t, row, changes, whole, agreed=(), **more):
     """Put it in. What a person said yes to is theirs from then on, as if they had written it."""
     saved = c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=whole))
+    old = t.get("verification") or {}
+    if old and "verification" not in _by_agent(t, row) and row.get("words") != digest(old):  # A person's. The agent saw it.
+        row = dict(row, private=sorted({digest(how[k]) for how in old.values() if isinstance(how, dict) for k in TEXTS if k in how}))
     c.put(KIND, t["id"], dict(row, **more, state="filled", revision=saved["rev"], at=now(), filled={
         **row["filled"], **{k: None if k in agreed else digest(saved.get(k)) for k in changes}},
         **({"words": digest(saved["verification"])} if "verification" in changes else {})))
@@ -524,12 +547,15 @@ def notes(c, t):
     row = c.get(KIND, t["id"], {})
     mine = _by_agent(t, row)
     told = dict(filled_in_by_agent=dict(fields=mine, assumptions=row["assumptions"])) if mine else {}
-    # What a person expects may be private, so a brief has only its fingerprint. These words are from an agent that saw no
-    # more than the ticket and the source, also when somebody said yes to them. Nobody can guess them sign by sign.
+    # What a person expects may be private, so a brief has only its fingerprint. An agent's words are for whoever does the
+    # work, also when somebody said yes to them: nobody can guess them sign by sign. That agent saw the person's words as
+    # well, so what it only copied from there stays out.
     how = t.get("verification") or {}
     if "verification" in mine or how and row.get("words") == digest(how):
-        texts = [dict(index=n, **{k: how[claim][k] for k in ("path", "contains", "equals") if k in how[claim]})
-                 for n, claim in enumerate(t["acceptance"]) if isinstance(how.get(claim), dict) and {"contains", "equals"} & set(how[claim])]
+        private = row.get("private", ())
+        texts = [dict(index=n, **{k: how[claim][k] for k in ("path", *TEXTS) if k in how[claim]})
+                 for n, claim in enumerate(t["acceptance"]) if isinstance(how.get(claim), dict) and set(TEXTS) & set(how[claim])
+                 and not {digest(how[claim][k]) for k in TEXTS if k in how[claim]} & set(private)]
         if texts:
             told["looked_for"] = dict(texts=texts, meaning=LOOKED_FOR)
     return told

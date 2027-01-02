@@ -668,7 +668,8 @@ class Voice(Case):
         t = self.of(self.KEY)
         self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(instructions="By hand.")))
         self.new(self.KEY, body="Another text")
-        self.insist(dict(fill=dict(instructions="Say Password: there")), self.KEY)
+        self.answers = [dict(fill=dict(instructions="Say Password: there"))]
+        self.turn()
         self.speak(later=200)
         note, = self.notes[self.KEY]
         self.assertIn("(`question_cannot_be_sent`). Somebody who runs the factory has to look at it.", note["text"])
