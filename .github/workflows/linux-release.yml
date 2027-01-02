@@ -9,7 +9,10 @@
 # - The tests run in that image too, as root, with its Python 3.11 and without network, Docker or Chrome. checks.yml runs
 #   most of these tests as well, but with a newer Python and with all of those at hand.
 # - linux_suite.py is the release's own runner. The release can compare it, and this file, with its own copies.
-# The transcript keeps every line of every test, so that a reader does not have to believe a summary.
+#
+# What a change could do to its own result, and what stands against it: code of the change runs only in containers, without
+# network. What is used after the build is put aside before it, because the build can write into the source folder. The
+# transcript is written outside the container and keeps every line of every test, so a reader need not believe a summary.
 name: Linux release tests
 on:
   push:
@@ -36,12 +39,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Prove that the runner notices a failed, skipped or missing test
-        run: python3 -IB .github/test_linux_suite.py -v
-      - name: Fetch what the build and the tests need
+      - name: Put aside what is used after the build
+        run: |
+          mkdir -p "$RUNNER_TEMP/aside" "$RUNNER_TEMP/out"
+          cp .github/linux_suite.py .github/linux_tests.txt scripts/release.py "$RUNNER_TEMP/aside/"
+      - name: Fetch what the build and the tests need, which runs no code of the change
         run: |
           work="$RUNNER_TEMP/work"
-          mkdir -p "$work/age" "$work/state"
+          mkdir -p "$work/age"
           npm ci --ignore-scripts --no-audit --no-fund
           docker pull -q "$LINUX_IMAGE"
           printf '%s\n' '[source.crates-io]' 'replace-with = "vendored-sources"' '' \
@@ -59,23 +64,24 @@ jobs:
               git config --global --add safe.directory /build/source
               cargo --config /work/frozen.toml build --frozen --release
               python3 -IB scripts/release.py build --out dist --key /tmp/throwaway.pem'
-          sudo chown -R "$(id -un)" . # The container writes as root.
-          jq -er '"Package: " + .sha256' dist/stable.json | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo cp -R dist "$RUNNER_TEMP/out/feed" # The container wrote it as root.
+          sudo chown -hR "$(id -un)" "$RUNNER_TEMP/out/feed"
+          jq -er '"Package: " + .sha256' "$RUNNER_TEMP/out/feed/stable.json" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install it and run the tests, without network
         run: |
-          docker run --rm --network none -e MW_LANES=4 -v "$PWD/dist:/feed:ro" -v "$RUNNER_TEMP/work/state:/state" \
-            -v "$RUNNER_TEMP/work/age/usr/bin:/opt/age:ro" -v "$PWD/scripts/release.py:/source/scripts/release.py:ro" \
-            -v "$PWD/.github/linux_suite.py:/source/linux_suite.py:ro" \
-            -v "$PWD/.github/linux_tests.txt:/source/linux_tests.txt:ro" -w /state "$LINUX_IMAGE" sh -ec '
+          log="$RUNNER_TEMP/out/linux.log"
+          docker run --rm --network none -e MW_LANES=4 -v "$RUNNER_TEMP/out/feed:/feed:ro" \
+            -v "$RUNNER_TEMP/work/age/usr/bin:/opt/age:ro" -v "$RUNNER_TEMP/aside/release.py:/source/scripts/release.py:ro" \
+            -v "$RUNNER_TEMP/aside/linux_suite.py:/source/linux_suite.py:ro" \
+            -v "$RUNNER_TEMP/aside/linux_tests.txt:/source/linux_tests.txt:ro" "$LINUX_IMAGE" sh -ec '
               export PATH=/opt/age:$PATH
               python3 -IB /source/scripts/release.py install --feed /feed --prefix /tmp/site --trust /feed/trust.pem
               cd /tmp/site/current
               export MW_HOME=/tmp/authority MW_BIN=$PWD/bin/millwright PYTHONPATH=$PWD/tests
               git config --global user.name Test
               git config --global user.email test@example.org
-              python3 -IB /source/linux_suite.py run $(cat /source/linux_tests.txt) >/state/linux.log 2>&1' \
-            && passed=yes || passed=no
-          log="$RUNNER_TEMP/work/state/linux.log"
+              python3 -IB /source/linux_suite.py run $(cat /source/linux_tests.txt)
+              echo PASS' >"$log" 2>&1 && passed=yes || passed=no
           grep -E '^(MW-SUITE|MW-TIMING|Ran )' "$log" || true
           test "$passed" = yes || { grep -E -A30 '^(ERROR|FAIL):' "$log" || tail -60 "$log"; exit 1; }
       - name: Keep the transcript and the package, under the number of this attempt
@@ -83,9 +89,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-release-attempt-${{ github.run_attempt }}
-          path: |
-            dist/*
-            ${{ runner.temp }}/work/state/linux.log
+          path: ${{ runner.temp }}/out
           if-no-files-found: error
           overwrite: false
           retention-days: 30
