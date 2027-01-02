@@ -309,6 +309,21 @@ would ship almost all of them in release 2, because of the cycle. Instead:
   including the fallbacks while OWNERS is partial.
 - **Going back** is `millwright engine --set python`, at any time, or the previous version.
 
+## Open before a release
+
+What has to be done before the release that needs it is cut. Remove an entry when it is done, with
+the evidence in its pull request.
+
+- **Before release 2 (platform), which serves `machine_room`:** the macOS path of
+  `machine_room.service` and `renewal` is covered only by Rust unit tests with Python's inputs
+  (`machine_room.rs`), not by a two-engine twin: Python's tests patch `sys.platform` and
+  `subprocess`, which a Linux runner cannot give Rust. Run that twin on a Mac, with a real
+  throwaway service as test_machine_room's `test_the_limit_is_seen_from_where_the_controller_runs`
+  does, and compare both engines' `health` machine reports.
+- **Before release 2 (platform):** a test that reaches `fallback_after_effect` (`dispatch` in
+  `mw-engine/src/lib.rs`): an operation that commits and then hands over to Python has to fail
+  instead of running twice.
+
 ## Cutting a release
 
 1. Merge main into `rust/scripts`, port what changed, and wait for a green Checks run with every stage.
