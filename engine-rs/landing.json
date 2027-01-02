@@ -20,7 +20,7 @@
     "docs/changelog\\.json",
     "engine-rs/mw-engine/tests/sources\\.rs",
     "engine-rs/(LANDING\\.md|landing\\.json|stage)|engine-rs/mw-engine/build\\.rs|docs/engine\\.md",
-    "tests/(test_[a-z_]+_engines|checkout_ci_collect_engines)\\.py|tests/preview_tunnel\\.rs|tests/test_code_review\\.py|docs/(code-review|feedback|guidance-facts|quality)\\.md|README\\.md"
+    "tests/(test_[a-z_]+_engines|checkout_ci_collect_engines)\\.py|tests/test_code_review\\.py|docs/(code-review|feedback|guidance-facts|quality)\\.md|README\\.md"
    ]
   },
   {
@@ -188,7 +188,9 @@
   {
    "name": "commands",
    "modules": [],
-   "files": [],
+   "files": [
+    "tests/preview_tunnel\\.rs"
+   ],
    "entries": [
     "tunnel",
     "metrics_page",

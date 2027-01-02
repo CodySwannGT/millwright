@@ -163,7 +163,7 @@ Operations that no release serves in Rust, with the reason (landing.json `unowne
 vectors; the twin kit and the shadow runner; `tools/` with pin-sources, landing and stages;
 `tests/sources.rs`, `ported.json` and `routed.json`; PORTING.md, LANDING.md, landing.json and the stage;
 all engine code, without its tests; all of `src/`; the engine setting and docs/engine.md; the
-differentials and `preview_tunnel`; the docs and README that name the new local commands; Checks with
+differentials; the docs and README that name the new local commands; Checks with
 the stage runs.
 
 **For operators:** nothing changes. Every request, `embed` and `--host ALIAS preview` run on Python
@@ -235,7 +235,8 @@ improvement, intake, intent, missions, the ontology, projects and quality.
 in the same process instead of starting Python. Each hands a command line it cannot reproduce to its
 script, before any effect. `ci history` stays a script until `scripts/ci_history.py` is ported.
 
-This release changes only the stage: the commands' code, tests and docs came with the foundation. In
+This release changes the stage and adds `tests/preview_tunnel.rs`, which runs only against a Rust tunnel: the
+commands' code, their other tests and docs came with the foundation. In
 every stage before it, the new commands' differentials compared the binary with their scripts, and
 each older command's hand-off to its script was compared with the published binary's. Its Checks runs
 every differential against the Rust.
