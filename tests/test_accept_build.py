@@ -98,6 +98,8 @@ class InstalledScheduling(unittest.TestCase):
 
         def install(cmd, **kwargs):
             self.assertFalse(invalid, "invalid settings reached installation")
+            time.sleep(0.05)
+            self.installed_at = time.time()
             self.assertEqual(cmd[2:4], [str(script.with_name("release.py")), "install"])
             tests = prefix / "current" / "tests"
             tests.mkdir(parents=True)
@@ -111,6 +113,7 @@ class InstalledScheduling(unittest.TestCase):
                     "            print(os.getpid(), file=out)\n"
                     "        self.assertNotIn('MW_PARENT_ONLY', os.environ)\n"
                     "        self.assertNotIn('MW_ACCEPT_EXCLUSIVE_AFTER', os.environ)\n"
+                    "        self.assertNotIn('MW_ACCEPT_ANCHOR', os.environ)\n"
                     f"        self.assertFalse({fail and name == 'alpha'})\n")
             # When named: a module that writes no trace, and one that holds no test at all.
             if "test_quiet" in (only or []):
@@ -145,8 +148,15 @@ class InstalledScheduling(unittest.TestCase):
 
     def test_exclusive_marker_reaches_the_suite_but_not_its_modules(self):
         marker = dict(MW_ACCEPT_EXCLUSIVE_AFTER="/nonexistent/linux-done")
+        before = time.time()
         result, _ = self.launch("2", "99", extra=marker)
         self.assertEqual(result["passed"], 2)
+        # The launcher hands the suite its own start, the anchor of the exclusive wait (#477); no module sees it.
+        self.assertLessEqual(before, result["execution"]["anchor"])
+        self.assertLessEqual(result["execution"]["anchor"], time.time())
+        self.assertLessEqual(abs(result["execution"]["anchor"] - result["start"]), 1.0)
+        # Taken before installation: not the time of the launch, after the install and the preflight wait.
+        self.assertLess(result["execution"]["anchor"], self.installed_at)
         # A serial run cannot hold exclusive modules back, so the launcher refuses before installing.
         with self.assertRaisesRegex(ValueError, "MW_ACCEPT_JOBS of at least 2"):
             self.launch("1", "99", extra=marker, invalid=True)
@@ -490,30 +500,42 @@ class ParallelCases(unittest.TestCase):
                 self.assertLessEqual(first["end_ns"], second["start_ns"])
                 self.assertLessEqual(second["end_ns"], pool[0]["start_ns"])
 
-    def test_exclusive_modules_wait_for_concurrent_work_and_run_last(self):
+    def exclusive_run(self, anchor_behind=None):
+        """Run a pool module that writes the marker, backdated 7 s, and an exclusive module that records its own start."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         marker = Path(tmp.name) / "linux-done"
+        started = Path(tmp.name) / "exclusive-started"
         extra = {
             # Other host work finishes while the pool runs; the exclusive module must see its marker.
             # Stands in for host work outside the suite. The release's own variable never reaches a module.
             "test_epsilon": "import os, time, unittest\n"
                             "assert 'MW_ACCEPT_EXCLUSIVE_AFTER' not in os.environ, 'marker visible at import'\n"
                             "assert 'MW_ACCEPT_EXCLUSIVE_PATIENCE' not in os.environ, 'patience visible at import'\n"
+                            "assert 'MW_ACCEPT_ANCHOR' not in os.environ, 'anchor visible at import'\n"
                             "class Other(unittest.TestCase):\n"
                             "    def test_other(self):\n"
                             "        self.assertNotIn('MW_ACCEPT_EXCLUSIVE_AFTER', os.environ)\n"
                             "        time.sleep(1)\n"
-                            "        open(os.environ['TEST_ONLY_MARKER'], 'w').close()\n",
-            "test_gamma": "import os, unittest\nclass Live(unittest.TestCase):\n"
+                            "        path = os.environ['TEST_ONLY_MARKER']\n"
+                            "        open(path, 'w').close()\n"
+                            "        aged = time.time() - 7\n"
+                            "        os.utime(path, (aged, aged))\n",
+            "test_gamma": "import os, time, unittest\nclass Live(unittest.TestCase):\n"
                           "    requires_exclusive_executor = True\n"
                           "    def test_live(self):\n"
+                          "        now = time.time()\n"
                           "        self.assertNotIn('MW_ACCEPT_EXCLUSIVE_PATIENCE', os.environ)\n"
-                          "        self.assertTrue(os.path.exists(os.environ['TEST_ONLY_MARKER']))\n",
+                          "        self.assertNotIn('MW_ACCEPT_ANCHOR', os.environ)\n"
+                          "        self.assertTrue(os.path.exists(os.environ['TEST_ONLY_MARKER']))\n"
+                          "        open(os.environ['TEST_ONLY_STARTED'], 'w').write(repr(now))\n",
         }
         timing = {}
-        with mock.patch.dict(os.environ, MW_ACCEPT_EXCLUSIVE_AFTER=str(marker), TEST_ONLY_MARKER=str(marker),
-                             MW_ACCEPT_EXCLUSIVE_PATIENCE="60"):
+        settings = dict(MW_ACCEPT_EXCLUSIVE_AFTER=str(marker), TEST_ONLY_MARKER=str(marker),
+                        TEST_ONLY_STARTED=str(started), MW_ACCEPT_EXCLUSIVE_PATIENCE="60")
+        if anchor_behind is not None:
+            settings["MW_ACCEPT_ANCHOR"] = repr(time.time() - anchor_behind)
+        with mock.patch.dict(os.environ, settings):
             proc, report, trace = self.run_suite(4, extra, execution=timing)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(len(report["passed"]), 5)
@@ -524,6 +546,74 @@ class ParallelCases(unittest.TestCase):
         self.assertEqual(timing["exclusive"]["after"], str(marker))
         self.assertEqual(timing["exclusive"]["modules"], ["test_gamma"])
         self.assertLessEqual(timing["exclusive"]["marker_mtime"], timing["exclusive"]["started_at"])
+        # The exclusive module's own clock, not the runner's record (#435, #477).
+        return float(started.read_text()) - marker.stat().st_mtime
+
+    def test_exclusive_modules_wait_for_concurrent_work_and_run_last(self):
+        # Without an anchor the runner waits until the marker is SETTLE_S old, also for a marker seen already aged.
+        self.assertGreaterEqual(self.exclusive_run(), suite.SETTLE_S)
+
+    def test_exclusive_wait_is_measured_on_the_release_s_terms(self):
+        """#477: the release dates a module as the anchor plus the module clock. Setup before that clock starts
+        (install, discovery, a load wait) is added to the wait, so the release's figure is still SETTLE_S late."""
+        self.assertGreaterEqual(self.exclusive_run(anchor_behind=4.0), suite.SETTLE_S + 4.0 - 0.5)
+
+    def test_exclusive_modules_wait_until_the_marker_is_settled(self):
+        """#435: the release proves the order from file times with a few seconds of slack, so the wait is pinned."""
+        self.assertEqual(suite.SETTLE_S, 10.0)
+        for mtime, start, expected in ((100.0, 100.0, [10.0]), (100.0, 104.0, [6.0]), (100.0, 110.0, []),
+                                       (100.0, 250.0, []), (500.0, 100.0, [10.0])):
+            with self.subTest(mtime=mtime, start=start):
+                clock, slept = [start], []
+                def sleep(s):
+                    slept.append(s)
+                    clock[0] += s
+                suite.settle(mtime, now=lambda: clock[0], sleep=sleep)
+                self.assertEqual(slept, expected)
+        # A sleep that wakes early is continued until the marker is old enough.
+        clock, slept = [100.0], []
+        def short(s):
+            slept.append(s)
+            clock[0] += s / 2
+        suite.settle(100.0, now=lambda: clock[0], sleep=short)
+        self.assertGreaterEqual(clock[0], 110.0 - 1e-9)
+        self.assertEqual(slept[:2], [10.0, 5.0])
+
+    def test_the_wait_on_the_release_s_terms(self):
+        """settle_on_proof: anchor + module clock must reach the marker + SETTLE_S; only a future date is capped."""
+        self.assertEqual(suite.PROOF_WAIT_MAX_S, 60.0)
+        origin = 5 * 10**9
+        # (anchor, seconds of module clock so far, wall clock now, marker mtime, expected sleeps)
+        for anchor, ran, wall, mtime, expected in (
+                (1000.0, 20.0, 1020.0, 1020.0, [10.0]),     # marker just now on the proof's terms
+                (1000.0, 20.0, 1020.0, 1016.0, [6.0]),      # marker aged 4 s
+                (1000.0, 20.0, 1020.0, 1005.0, []),         # old enough
+                (985.0, 20.0, 1020.0, 1020.0, [25.0]),      # 15 s of setup the proof does not see
+                (1000.0, 20.0, 1090.0, 1090.0, [80.0]),     # a 70 s preflight wait: waited out in full, not capped
+                (1000.0, 20.0, 1620.0, 1620.0, [610.0]),    # the longest preflight wait, 600 s
+                (1000.0, 20.0, 1020.0, 1500.0, [70.0])):    # dated far ahead: capped 60 s past the settle
+            with self.subTest(anchor=anchor, wall=wall, mtime=mtime):
+                mono, slept = [origin + int(ran * 1e9)], []
+                def sleep(s):
+                    slept.append(s)
+                    mono[0] += int(s * 1e9)
+                suite.settle_on_proof(anchor, origin, mtime, mono_ns=lambda: mono[0], sleep=sleep, now=lambda: wall)
+                self.assertEqual([round(s, 6) for s in slept], expected)
+        # A sleep that wakes early is continued.
+        mono, slept = [origin + 20 * 10**9], []
+        def short(s):
+            # The first sleep wakes halfway; later ones sleep in full.
+            slept.append(s)
+            mono[0] += int(s * 1e9 / (2 if len(slept) == 1 else 1))
+        suite.settle_on_proof(1000.0, origin, 1020.0, mono_ns=lambda: mono[0], sleep=short, now=lambda: 1020.0)
+        self.assertGreaterEqual(1000.0 + (mono[0] - origin) / 1e9, 1030.0 - 1e-6)
+        self.assertEqual([round(s, 6) for s in slept], [10.0, 5.0])
+
+    def test_the_anchor_is_checked(self):
+        for bad in ("nan", "inf", "-1", "0", "soon"):
+            with self.subTest(bad=bad), mock.patch.dict(os.environ, MW_ACCEPT_ANCHOR=bad, MW_ACCEPT_JOBS="2"):
+                with self.assertRaisesRegex(ValueError, "MW_ACCEPT_ANCHOR|could not convert"):
+                    suite.main(os.devnull, "local", ["--execution", os.devnull])
 
     def test_only_a_regular_file_seen_before_the_deadline_is_a_marker(self):
         tmp = tempfile.TemporaryDirectory()
