@@ -13,12 +13,14 @@ import platform
 import random
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from time import monotonic
 
@@ -28,6 +30,7 @@ CHANNELS = ["stable", "canary", "early", "conservative"]
 MAX = 256 * 1024**2
 TRIES = 3  # Full checks of one version in a row, and only after one that was cut off.
 PATIENCE = 150  # Seconds after which no further full check begins, so an answer comes within the caller's limit.
+SAVING = 5  # Seconds to wait while a new version saves an answer.
 CUT_OFF = ("executor_unavailable", "service_unavailable", "budget_exhausted")
 # The three practice checks of `commission`, and the answer each must get.
 PRACTICE = (("invalid syntax", "failed", "static_failure"), ("a failing test", "failed", None),
@@ -43,6 +46,7 @@ CAUSES = {
     "older_release": "Check that the feed is current. To go back on purpose, use platform rollback.",
     "practice_check_failed": "Keep the running version. The new one gave a wrong answer. Report it and use the next release.",
     "practice_check_cut_off": "Check the load of this machine and that Docker answers. Then run the update again.",
+    "practice_check_unclear": "Check the load of this machine and that Docker answers. Then run the update again.",
     "version_failed": "Keep the running version. The new one does not work here. Report it and use the next release.",
     "installation": "Read platform status and the installer's own message, then repair this installation.",
     "unexpected": "Read the installer's own message where it runs, for example with recovery.py install.",
@@ -250,10 +254,52 @@ def word(value):
     return value if isinstance(value, str) and re.fullmatch("[A-Za-z_]{1,60}", value) else "unknown"
 
 
-def practice(answer):
+def compare(rows):
+    """Return which practice answers are wrong and which never came."""
+    wrong, missing = [], []
+    for (name, state, reason), (got, why) in zip(PRACTICE, rows, strict=False):
+        if (got, why) != (state, reason):
+            text = f"{name}: expected {reason or state}, got {word(got)}" + (f" ({word(why)})" if why else "")
+            (missing if got == "unavailable" and why in CUT_OFF else wrong).append(text)
+    return wrong, missing
+
+
+def stored(home):
+    """Return the practice answers that a new version has saved, in order. Nothing if they cannot be read for certain."""
+    try:
+        with closing(sqlite3.connect((home / "state.db").as_uri() + "?mode=rw", uri=True, timeout=SAVING,
+                                     isolation_level=None)) as db:
+            # An answer is decided and saved under this lock. Without it, one could be on its way and missing here.
+            db.execute("BEGIN IMMEDIATE")
+            rows = {}
+            for (data,) in db.execute("SELECT data FROM events WHERE kind='proof' ORDER BY seq"):
+                row = json.loads(data)["body"]
+                rows[row["id"]] = (row["state"], row.get("reason"))
+            return list(rows.values())
+    except (sqlite3.Error, AttributeError, KeyError, TypeError, ValueError):
+        return []
+
+
+def unanswered(home, detail, *, ended):
+    """Hold the new version after a full check without a result. Any wrong answer it saved before still counts.
+
+    A program that ended by itself has all three answers saved, or one may be lost. One that reached the time limit can
+    still be at its last check. That one has no answer yet.
+    """
+    rows = stored(home)
+    answers = rows[:-1] if rows and rows[-1][0] == "running" else rows
+    wrong, _ = compare(answers)
+    if wrong:
+        raise Held("practice_check_failed", "; ".join(wrong))
+    if not (len(answers) == len(PRACTICE) if ended else 0 < len(rows) <= len(PRACTICE)):
+        raise Held("practice_check_unclear", detail + ", and what they had answered is not certain")
+    raise Held("practice_check_cut_off", detail)
+
+
+def practice(answer, home):
     """Hold the new version after a failed `commission`. An answer that never came is not a wrong one."""
     if answer.get("reason") == "operation_failed" and answer.get("message") == "TimeoutExpired":
-        raise Held("practice_check_cut_off", "the practice checks were cut off")
+        unanswered(home, "the practice checks were cut off", ended=True)
     if answer.get("reason") != "qualification_failed":
         raise Held("practice_check_failed", "the practice checks ended with " + word(answer.get("reason")))
     try:
@@ -262,11 +308,7 @@ def practice(answer):
         rows = []
     if len(rows) != len(PRACTICE):
         raise Held("practice_check_failed", "the practice checks gave no readable answer")
-    wrong, missing = [], []
-    for (name, state, reason), (got, why) in zip(PRACTICE, rows, strict=True):
-        if (got, why) != (state, reason):
-            text = f"{name}: expected {reason or state}, got {word(got)}" + (f" ({word(why)})" if why else "")
-            (missing if got == "unavailable" and why in CUT_OFF else wrong).append(text)
+    wrong, missing = compare(rows)
     if missing and not wrong:
         raise Held("practice_check_cut_off", "; ".join(missing))
     raise Held("practice_check_failed", "; ".join(wrong) or "the answers were right, their saved proof or review was not")
@@ -306,19 +348,25 @@ def probe(root, m, *, commission=False):
 
         def invoke(op, **params):
             full = op == "commission"
+            with subprocess.Popen([exe, op, json.dumps(params)], env=env, cwd=tmp,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as candidate:
+                try:
+                    output = candidate.communicate(timeout=120)[0]
+                except subprocess.TimeoutExpired as e:
+                    detail = op + " gave no answer in 120 seconds"
+                    if full:
+                        # Before it is stopped. An answer that it is just saving would be lost otherwise.
+                        unanswered(Path(env["MW_HOME"]), "the practice checks gave no result in 120 seconds", ended=False)
+                    raise Held("version_failed", detail) from e
+                finally:
+                    candidate.kill()
             try:
-                candidate = subprocess.run([exe, op, json.dumps(params)], env=env, cwd=tmp,
-                                           capture_output=True, timeout=120)
-            except subprocess.TimeoutExpired as e:
-                raise Held("practice_check_cut_off" if full else "version_failed",
-                           op + " gave no answer in 120 seconds") from e
-            try:
-                answer = json.loads(candidate.stdout)
+                answer = json.loads(output)
                 good = answer["ok"]
             except (KeyError, TypeError, ValueError) as e:
                 raise Held("version_failed", op + " gave no readable answer") from e
             if full and not good:
-                practice(answer)
+                practice(answer, Path(env["MW_HOME"]))
             require(good, "candidate failed " + op + " " + word(answer.get("reason")), "version_failed")
             return answer["result"]
 

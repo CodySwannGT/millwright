@@ -3,6 +3,7 @@
 import http.cookiejar
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -10,6 +11,9 @@ import urllib.request
 from pathlib import Path
 
 from helper import BIN, ROOT, Factory
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import release
 
 IMAGE = "python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
 
@@ -165,6 +169,8 @@ class Runtime(unittest.TestCase):
         f = self.f
         initial = f("commission")
         self.assertTrue(initial["qualified"])
+        # The installer reads these answers itself when a new version is cut off before it can hand them over.
+        self.assertEqual(release.stored(f.home), [(state, reason) for _, state, reason in release.PRACTICE])
         f("configure", expected=1, autonomous=True)
         f("pause")
 

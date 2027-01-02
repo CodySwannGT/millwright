@@ -302,13 +302,14 @@ When an update is held, the answer is `UPDATE_HELD`. Its message starts with one
 | `untrusted_signer`, `bad_signature` | The signing key is not trusted, or the signature does not belong to this release. |
 | `expired_release`, `older_release`, `wrong_platform` | The release is past its date, older than one seen before, or made for another machine, channel or database. |
 | `practice_check_failed` | The new version gave a wrong answer in one of its three practice checks. The message says what was expected and what came. It is refused at once. |
-| `practice_check_cut_off` | A practice check could not finish, because Docker did not answer or the machine was too slow. The full check ran up to three times from its start. |
+| `practice_check_cut_off` | A practice check could not finish, because Docker did not answer or the machine was too slow. The full check ran up to three times from its start. None of the answers that were saved before was wrong. |
+| `practice_check_unclear` | The practice checks were cut off, and it is not certain what they had answered by then. So the check was not repeated. |
 | `version_failed` | The new version does not start or work on this machine. |
 | `installation` | This installation needs repair first, or a setting is missing. |
 | `installer_cut_off` | The installer itself did not finish in time. |
 | `unexpected` | None of these. Read the installer's own message. |
 
-One wrong answer always refuses a version, also after a check that was cut off.
+One wrong answer always refuses a version, also when the check was cut off afterwards. Before it repeats anything, the installer reads the answers that the new version had already saved.
 
 For a manual rollback, turn off automatic updates and let any active check finish. Verify the previous build is still trusted, then run `millwright platform rollback --prefix "$prefix"`. Confirm the pinned digest and service health before resuming work.
 

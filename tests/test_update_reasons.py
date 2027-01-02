@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -25,9 +26,11 @@ PRIVATE = "PRIVATE-VALUE-17"
 RIGHT = [("failed", "static_failure"), ("failed", None), ("passed", None)]
 CUT_OFF = [*RIGHT[:2], ("unavailable", "executor_unavailable")]
 WRONG = [RIGHT[0], ("passed", None), RIGHT[2]]
+RUNNING = ("running", None)
 # Answers like a new version of Millwright, and takes the result of each full check from a list.
+# It saves its practice answers like the engine. `late` means that it ends with a timeout before it hands them over.
 PROGRAM = '''#!{python}
-import json, os, sys
+import json, os, sqlite3, sys
 from pathlib import Path
 op, plan = sys.argv[1], Path({plan!r})
 if op == "--version":
@@ -44,15 +47,29 @@ if op == "health":
 if op == "commission":
     first, *rest = json.loads(plan.read_text())
     plan.write_text(json.dumps(rest))
-    rows = [dict(state=s, reason=r, message="{private}") for s, r in first]
+    rows = [dict(state=s, reason=r, message="{private}") for s, r in first["rows"]]
+    if first["saved"]:
+        with sqlite3.connect(home / "state.db") as db:
+            db.executescript(Path({schema!r}).read_text())
+            for number, row in enumerate(rows):
+                for state in (dict(state="running"), row):
+                    db.execute("insert into events(kind,id,data) values('proof',?,?)",
+                               (str(number), json.dumps(dict(body=dict(state, id=str(number))))))
     result.update(qualified=True, fingerprint="f", proofs=rows)
-    if first != {right}: ok, reason, message = False, "qualification_failed", json.dumps(rows)
+    if first["rows"] != {right}: ok, reason, message = False, "qualification_failed", json.dumps(rows)
+    if first["late"]: ok, reason, message = False, "operation_failed", "TimeoutExpired"
 print(json.dumps(dict(ok=ok, reason=reason, message=message, result=result)))
 raise SystemExit(not ok)
 '''
 
 
-class Reasons(unittest.TestCase):
+def check(rows, *, late=False, saved=True):
+    return dict(rows=rows, late=late, saved=saved)
+
+
+class Version(unittest.TestCase):
+    """An installation with one small version, and a feed for the next."""
+
     def setUp(self):
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / PRIVATE
         self.feed, self.prefix, self.plan = (self.path / name for name in ("feed", "platform", "plan.json"))
@@ -72,9 +89,10 @@ class Reasons(unittest.TestCase):
 
     def offer(self, sequence, *plan, **change):
         """Publish a signed version. `plan` has the practice answers of each full check, in order."""
-        self.plan.write_text(json.dumps(plan))
+        self.plan.write_text(json.dumps([step if isinstance(step, dict) else check(step) for step in plan]))
         files = {"bin/millwright": PROGRAM.format(python=sys.executable, plan=str(self.plan), version=sequence,
-                                                  private=PRIVATE, right=[list(row) for row in RIGHT]),
+                                                  private=PRIVATE, right=[list(row) for row in RIGHT],
+                                                  schema=str(ROOT / "engine/schema.sql")),
                  "scripts/supervise.py": ""}
         data, rows = io.BytesIO(), {}
         with gzip.GzipFile(fileobj=data, mode="wb", mtime=0) as z, tarfile.open(fileobj=z, mode="w|") as tf:
@@ -111,6 +129,8 @@ class Reasons(unittest.TestCase):
     def left(self):
         return len(json.loads(self.plan.read_text()))
 
+
+class Reasons(Version):
     def test_a_missing_feed_is_named(self):
         self.held("feed_unreachable", "stable.json could not be read: FileNotFoundError", self.path / "gone")
 
@@ -178,6 +198,86 @@ class Reasons(unittest.TestCase):
                                             "(full checks: 3)")
         self.assertEqual(self.left(), 1)
 
+    def test_a_wrong_answer_before_a_timeout_refuses_the_version(self):
+        self.offer(2, check(WRONG, late=True), RIGHT)
+        self.held("practice_check_failed", "a failing test: expected failed, got passed")
+        self.assertEqual(self.left(), 1)
+
+    def test_a_timeout_after_three_right_answers_is_repeated(self):
+        digest = self.offer(2, check(RIGHT, late=True), check(CUT_OFF, late=True), RIGHT)
+        state = self.f("update", prefix=str(self.prefix), feed=str(self.feed))
+        self.assertEqual((state["active"], state["validation"][digest]["tries"], self.left()), (digest, 3, 0))
+
+    def test_a_timeout_with_an_answer_that_may_be_lost_is_not_repeated(self):
+        for first in (check(RIGHT, late=True, saved=False), check([], late=True), check(RIGHT[:2], late=True),
+                      check([*RIGHT[:2], RUNNING], late=True), check([*RIGHT, RIGHT[2]], late=True)):
+            with self.subTest(first=first):
+                self.offer(2, first, RIGHT)
+                self.held("practice_check_unclear",
+                          "the practice checks were cut off, and what they had answered is not certain")
+                self.assertEqual(self.left(), 1)
+
+
+class TimeLimit(Version):
+    """The installer stops a new version that gives no answer in time."""
+
+    def stopped(self, op, *plan, before=lambda home: None):
+        """Let the version do this step to its end, then take its answer away as if the time were over."""
+        digest, reached = self.offer(2, *plan), []
+        root = self.path / digest
+        if not root.exists():
+            with tarfile.open(self.feed / (digest + ".tar.gz")) as tf:
+                tf.extractall(root, filter="data")
+
+        class Late(subprocess.Popen):
+            def __init__(self, args, **options):
+                self.home = (options.get("env") or {}).get("MW_HOME")
+                super().__init__(args, **options)
+
+            def communicate(self, input=None, timeout=None):
+                answer = super().communicate(input, 60)
+                if self.args[1] != op:
+                    return answer
+                reached.append(timeout)
+                before(Path(self.home))
+                raise subprocess.TimeoutExpired(self.args, timeout)
+        manifest = json.loads((self.feed / "stable.json").read_bytes())
+        with patch.object(release.subprocess, "Popen", Late), self.assertRaises(release.Held) as caught:
+            release.probe(root, manifest, commission=True)
+        self.assertEqual(reached, [120])
+        return caught.exception.cause, str(caught.exception)
+
+    def test_a_wrong_answer_before_the_limit_refuses_the_version(self):
+        for rows in ([*WRONG[:2], RUNNING], WRONG):
+            with self.subTest(rows=rows):
+                self.assertEqual(self.stopped("commission", rows),
+                                 ("practice_check_failed", "a failing test: expected failed, got passed"))
+
+    def test_a_check_that_was_still_running_at_the_limit_counts_as_cut_off(self):
+        for rows in ([RUNNING], [RIGHT[0], RUNNING], [*RIGHT[:2], RUNNING], RIGHT, CUT_OFF):
+            with self.subTest(rows=rows):
+                self.assertEqual(self.stopped("commission", rows),
+                                 ("practice_check_cut_off", "the practice checks gave no result in 120 seconds"))
+
+    def test_answers_that_are_not_certain_at_the_limit_are_not_repeated(self):
+        unclear = ("practice_check_unclear",
+                   "the practice checks gave no result in 120 seconds, and what they had answered is not certain")
+        for first in (check(RIGHT, saved=False), []):
+            with self.subTest(first=first):
+                self.assertEqual(self.stopped("commission", first), unclear)
+
+        def saving(home):
+            db = sqlite3.connect(home / "state.db", isolation_level=None)
+            self.addCleanup(db.close)
+            db.execute("BEGIN IMMEDIATE")
+        with patch.object(release, "SAVING", 0):
+            self.assertEqual(self.stopped("commission", [*RIGHT[:2], RUNNING], before=saving), unclear)
+
+    def test_any_other_step_without_an_answer_refuses_the_version(self):
+        for op in ("setup", "status", "schedule.record", "health", "tick", "audit.verify"):
+            with self.subTest(op=op):
+                self.assertEqual(self.stopped(op, RIGHT), ("version_failed", op + " gave no answer in 120 seconds"))
+
 
 class Limits(unittest.TestCase):
     def full_checks(self, *ends):
@@ -212,7 +312,7 @@ class Limits(unittest.TestCase):
 class Practice(unittest.TestCase):
     def cause(self, **answer):
         with self.assertRaises(release.Held) as caught:
-            release.practice(dict(ok=False, **answer))
+            release.practice(dict(ok=False, **answer), Path("/nowhere"))
         self.assertNotIn(PRIVATE, str(caught.exception))
         return caught.exception.cause
 
@@ -228,7 +328,7 @@ class Practice(unittest.TestCase):
                                ("no list " + PRIVATE, failed), (None, failed)):
             with self.subTest(message=message):
                 self.assertEqual(self.cause(reason="qualification_failed", message=message), cause)
-        self.assertEqual(self.cause(reason="operation_failed", message="TimeoutExpired"), cut)
+        self.assertEqual(self.cause(reason="operation_failed", message="TimeoutExpired"), "practice_check_unclear")
         self.assertEqual(self.cause(reason="operation_failed", message="KeyError"), failed)
         self.assertEqual(self.cause(reason=PRIVATE), failed)
 
@@ -255,13 +355,19 @@ class Automatic(UpdateFixture):
         self.assertEqual((ready, reason, extra["why"]), (False, "release_refused", why))
         self.assertIn("factory updates site", step)
 
-    def test_a_wrong_answer_is_tried_once_a_day_and_says_why(self):
-        why = dict(cause="practice_check_failed", detail="a failing test: expected failed, got passed", next="Wait.")
+    def once_a_day(self, why):
         self.refuse(dict(held=why))
         with self.published():
             self.assertEqual([self.outcome() for _ in range(3)], ["release_refused"] * 3)
         self.assertEqual(self.calls(), ["new"])
         self.assertEqual(host.history(self.prefix)["refused"]["why"], why)
+
+    def test_a_wrong_answer_is_tried_once_a_day_and_says_why(self):
+        self.once_a_day(dict(cause="practice_check_failed", detail="a failing test: expected failed, got passed",
+                             next="Wait."))
+
+    def test_answers_that_are_not_certain_are_tried_once_a_day(self):
+        self.once_a_day(dict(cause="practice_check_unclear", detail="cut off", next="Check the load."))
 
     def test_an_installer_without_a_reason_works_as_before(self):
         self.refuse("no reason")
