@@ -81,6 +81,26 @@ class EditFiles(unittest.TestCase):
                 self.assertEqual(self.f.fail("ticket.submit", project="docs", title="Wrong file", scope=["site/readme"],
                                              edits=[{"site": wrong}]), "invalid_edit_file")
 
+    def test_a_folder_is_refused_and_let_go(self):
+        import sys
+        from helper import ROOT
+
+        sys.path.insert(0, str(ROOT / "engine"))
+        self.addCleanup(sys.path.pop, 0)
+        import agents
+        from core import Error
+
+        folder = dict(file=str(self.f.home), sha256="0" * 64)
+        before = sorted(os.listdir("/dev/fd"))
+        for _ in range(3):
+            with self.assertRaises(Error) as refused:
+                agents.edit_file(folder)
+            self.assertEqual(refused.exception.code, "invalid_edit_file")
+        # Nothing it opened is left open.
+        self.assertEqual(sorted(os.listdir("/dev/fd")), before)
+        self.assertEqual(self.f.fail("ticket.submit", project="docs", title="A folder", scope=["site/readme"],
+                                     edits=[{"site": folder}]), "invalid_edit_file")
+
     def test_a_file_that_is_not_text_is_refused(self):
         path = self.f.home / "binary.patch"
         path.write_bytes(b"\xff\xfe")
