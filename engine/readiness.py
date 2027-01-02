@@ -2,8 +2,11 @@
 
 from collections import Counter
 
+import blind_checks
 import delivery_readiness
+import guardrail_outcome
 import knowledge
+import machine_room
 import standing
 from core import Error, canonical, digest, now, require, safe, uid
 from operations import READINESS as OPS
@@ -250,6 +253,11 @@ def report(c, p, selected=None, observations=None, only=None):
                     import guardrails
                     covered = covered or guardrails.coverage(c, p)
                     cache[key] = guardrails.mission(covered, need["id"])
+                elif need["kind"] == "discovery" and guardrail_outcome.asked(c, p):
+                    import guardrails
+                    covered = covered or guardrails.coverage(c, p)
+                    found = guardrail_outcome.mission(covered)
+                    cache[key] = [found] if found else assess(c, p, need, observations)
                 else:
                     cache[key] = assess(c, p, need, observations)
             for observation in cache[key]:
@@ -302,6 +310,8 @@ def report(c, p, selected=None, observations=None, only=None):
                   agent=[x for x in actions.values() if x["owner"] == "agent"])
     if only is None:
         result["environment"] = cache[canonical(env)][0]
+        if blind := blind_checks.of(p["policy"]):
+            result["never_pass"] = blind
     return result, actions, references
 
 
@@ -483,6 +493,7 @@ def handle(c, op, a):
         result = report(c, p, safe(a["id"]) if "id" in a else None)[0]
         if "id" not in a:
             result["announcement_readbacks"] = announcement_readbacks(c, project)
+            result.update(machine_room.pointer(c))
         if a.get("guardrails"):
             import guardrails
             result["guardrails"] = guardrails.report(c, p)

@@ -39,6 +39,49 @@ To change the approval, send it again with `expected` set to the current revisio
 
 `examination` in the report says how many questions wait for a look, when an agent last reported, whether a look can start by itself, how many are left and, under `problem`, why one could not start or finish. `waits_until` is there while the agent rests at its limit, and says when it is tried again. With no approval, tell the owner a look is due or do one yourself with `guardrail.look`.
 
+**How much to check before a release.** `recommended_level` suggests one of the [assurance tiers](assurance.md) and says why. The owner chooses. Choosing nothing changes nothing, and then every check runs before a release.
+
+| What is known | Recommended |
+| --- | --- |
+| The project handles money or health records, or has to prove its checks to somebody outside | `regulated` |
+| Errors would be noticed, their cause could be found and undoing a release has really been tried, and the project keeps personal details or decides who gets in | `standard` |
+| The same three hold and none of these risks applies | `prototype` |
+| One of the three is not shown, or nobody has said what the project handles | No tier. `missing` and `not_examined` say what is needed first |
+
+The examining agent says in `handles` what the project handles and cites the source. A word in a file name can suggest money. It only makes the advice stricter, is marked as a guess and ends when an agent has looked. A written plan to undo a release does not count as a try, and neither does a vendor saying that its product can do it. A result, a release that the factory withdrew or a person's word does. `preview` is a ready `assurance.configure` request that only previews. `looser_than_recommended` marks a choice below the advice. A stricter choice is left alone. The tier covers the checks that the factory runs. The project's own pipeline changes only through a ticket, as described next.
+
+For a project that was examined earlier, use `guardrail.look` with `all` once if `not_examined` stays filled.
+
+**Changing the project's own pipeline.** For slow checks or checks that nobody acts on, the examining agent can offer up to five `options`. Each says in `effect` what happens to the checks before a release: `same` keeps them all, `later` moves one to after the release and `fewer` runs one less often or not at all. The owner picks one with `guardrail.choose`. That opens a ticket that waits for approval, and nothing changes before that. `later` and `fewer` need a chosen tier of `prototype` or `standard`. Without a choice, or with `regulated`, they are refused with `level_keeps_every_check`. So is an offer that an older version recorded without an `effect`. A strict tier does not have to be slow: splitting a run or not testing the same commit twice is `same`.
+
+The agent that makes an offer also names its `effect`, and it can be wrong. So the level is part of the work itself. Without a choice, or with `regulated`, every ticket that `guardrail.choose` opens, for any question, has to show that no check which ran before a release was removed, runs later or runs less often. The factory does not read the pipeline files to find out by itself. It relies on that proof and on your approval of the ticket. When the code host does not let the factory change pipeline files, the ticket says to hand the change to a person.
+
+**How credentials are looked after.** Two questions under `secrets` ask whether a leaked credential would be caught. A third asks whether anyone knows where each credential is kept, who or what can use it, and how to replace it. A project can stop every leak and still share one key between its pipeline and its agents that never ends and that nobody knows how to replace. No product is required. A vault, a gateway or access that ends by itself can each be enough. Much of this leaves no trace in the source, so expect one plain question for a person. The report never holds a credential, its name or its address.
+
+**How the project's own checks really ran.** The source shows which checks exist. It does not show that one takes hours, or that one has failed for weeks while changes kept merging. Two questions ask about that: whether the checks finish quickly enough to keep up with the work, and whether somebody acts when one fails. Without a result to go by, both stay `unknown`.
+
+When the project's [GitHub App](operator.md) may already read checks, the factory reads the last eight weeks by itself before an examination, at most once a day. `guardrail.history` does it now. Otherwise use your own GitHub login. The command shows the summary first and keeps it only with `--record`:
+
+```sh
+millwright guardrail.history '{"project":"portal"}'
+millwright ci history --project portal
+millwright ci history --project portal --record
+```
+
+`check_history` in the report says for each repository when it was read, how long a change waited for its checks and what stood out under `noticed`:
+
+| `noticed` | It means |
+| --- | --- |
+| `slower` | A check, or the whole wait, takes at least half as long again as it did in the first weeks. A check has to be a large part of the wait to be listed. |
+| `waiting_for_machines` | A large part of the wait is for a free machine. |
+| `not_waiting_for_machines` | Something got slower and machines were free, so more of them would not help. |
+| `merged_while_failing` | Changes were merged while this check failed on them. |
+| `keeps_failing` | The check has failed for days, on the main branch or on a schedule, without passing once. |
+
+An empty list is not a verdict. A check that always took two hours did not get slower. The examining agent gets the whole summary in `check_history.json` and judges it for this project. No number of minutes is too long everywhere. Only `shipping.keeps-up`, `shipping.acted-on` and a question of your own in the place of one of them can cite it. It does not say whether anything else works, such as undoing a release.
+
+The reader looks at up to ten merged changes and ten commits on the main branch from each week, so it says little about rare events. It sees the last result of a check on each commit, so a failure that was started again until it passed counts as passed. `enough` is false when there is too little to see a trend. `not_read` names what is missing, such as scheduled runs and the wait for a machine when access to Actions is missing. A history that cannot be read, or was read more than 30 days ago, is `unreadable` and says why. The summary keeps names of checks and leaves out names of branches and people and numbers of changes. Reading never starts a check or changes anything on GitHub.
+
 To record one answer, use `guardrail.assess`. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
 
 ```sh
@@ -96,6 +139,8 @@ Cite one as `{"kind":"host","repo":"web","setting":"merge.checks","value":["buil
 
 An answer that cites a setting is looked at again when the setting changes, and so is one that did not know of a setting when it is switched on. A report is held against what its look showed: an answer that cites a setting which changed in between is refused (`stale_source`). A reading counts for seven days. After that, or when the connection may not see a setting, it is `unreadable` with the reason, never off. On GitHub the connection needs `contents` to read, which `checks` and `fetch` include. It sees the required checks. It sees who can skip them, and how many must approve, except where GitHub shows those only to administrators. GitHub also shows the last three settings only to administrators. The factory does not take that access, so for these look yourself or ask the client. Alerts and their content are never read.
 
+When the project takes in another repository, every answer is looked at again with the reason `new_repository`. What was `covered` is `partial` until then, because nobody has looked there yet.
+
 Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record what they say with `guardrail.correct`.
 
 The factory adds what it does itself, such as the credential scan on every candidate, a bound [independent review](code-review.md), controls that caught a planted fault and new sessions that finished [intake](intake.md) cleanly. These cover only changes the factory delivers, so on their own they make an answer `partial`.
@@ -130,7 +175,7 @@ Version 1.40.46 and older do not know corrections. When an update is rolled back
 
 **Report.** Lead with the gaps that matter to this project. Say what is covered and whether anyone has seen it work. Do not read the client the whole list. Formal verification can suit a payments ledger and waste money on a brochure site.
 
-**Offer.** For a gap the client cares about, record up to five `options` with the next `guardrail.assess`. Each has an `id`, `title`, `tradeoffs` and `spending` (`none`, `required` or `unknown`). Then record the client's pick:
+**Offer.** For a gap the client cares about, record up to five `options` with the next `guardrail.assess`. Each has an `id`, `title`, `tradeoffs` (at most 600 characters) and `spending` (`none`, `required` or `unknown`). Then record the client's pick:
 
 ```sh
 millwright guardrail.choose '{"project":"portal","question":"load.capacity","option":"nightly","expected":2,"respondent_kind":"human"}'
@@ -139,6 +184,33 @@ millwright guardrail.choose '{"project":"portal","question":"load.capacity","opt
 A pick opens one unapproved ticket. `next` shows `approve` until someone authorizes or cancels it, then `wait`. Recording the pick does not approve the work, change policy or permit spending. Use `none` when the client declines. The gap stays visible and stops asking for attention. Low-importance gaps are counted and stay out of `next` unless the client picks an option.
 
 Looking again keeps the client's decision. An open ticket stays attached until it closes, even if the options are reworded or the question is replaced. A decline lasts until the client picks something else, the need is covered or the project takes on a new risk that bears on it.
+
+### Would we know if a change made things better?
+
+A project can have every safeguard and still nothing to improve against. `running.outcome` asks whether anyone would notice that a change made the product better or worse for the people who use it. Product analytics, support requests, sales or a regular survey can all answer it.
+
+The agent looks first and does the work. It says what is measured already, and proposes one to three measures that fit what the product is for. A number that is only collected, with nothing to compare it with or nobody looking, is `partial`. `not_needed` is a fine answer, for example for a tool that three colleagues use.
+
+A proposal is one of the `options` and also has a `measure`:
+
+```json
+{"id":"finished-bookings","title":"More people finish the booking they started",
+ "tradeoffs":"Fits what the product is for. The events exist since May.","spending":"none",
+ "measure":{"metric":"booked","denominator":"started","cohort":"web","source":"events table, src/track.py",
+  "window":86400,"min_sample":200,"baseline":0.31,"guardrails":{"cancelled":20},
+  "privacy":"Counts only, no names","stop":"More cancellations than allowed"}}
+```
+
+`guardrails` is the counterweight: what must not get worse meanwhile. A measure without one is refused, because one number alone can always be made to look good. The limit is a number of counted cases and not a share, so it has to fit `min_sample`. `baseline` is today's value. The agent leaves it out when it could not read it.
+
+The owner only says which measure matters, with `guardrail.choose`:
+
+- **With a baseline,** the measure becomes the [objective](economy.md#objectives-and-local-feedback) `PROJECT-ID`, for example `portal-finished-bookings`. Nobody enters it again. Change it later with `objective.set`.
+- **Without one,** the pick opens a ticket to find today's value first.
+
+From then on the objective answers the question: `partial` while there are too few numbers, and `covered` once it is measured, also when the result is worse than wanted. `mission status` says the same and names what is still missing. If the project already has an objective that says how people are doing, list its ID in `objectives` with the answer. One about the code or its checks does not count.
+
+None of this lets anyone read a client's numbers or add tracking to a product. That needs the client's permission.
 
 ### Questions are open
 

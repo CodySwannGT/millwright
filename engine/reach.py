@@ -43,10 +43,18 @@ def takes(c, place, profile):
 
 def free(c, p, t, profiles, active):
     """The machine that takes this ticket now. Only an owner says whose code a machine may see: `policy.workers`."""
-    allowed = p["policy"].get("workers", [])
-    if t["role"] != "implementation":
-        return None
-    return next((x for x in _open(c, active) if x["id"] in allowed and any(takes(c, x, name) for name in profiles)), None)
+    return next((x for x in _open(c, active) if _may(c, x, p, t, profiles)), None)
+
+
+def _may(c, place, p, t, profiles):
+    return (t["role"] == "implementation" and place["id"] in p["policy"].get("workers", [])
+            and any(takes(c, place, name) for name in profiles))
+
+
+def again(c, p, t, profiles):
+    """When the first pause ends of a machine that could take this ticket. None when there is no such pause."""
+    return min((x["away"] for x in c.all("reach")
+                if x["enabled"] and x.get("away", 0) > now() and _may(c, x, p, t, profiles)), default=None)
 
 
 def waiting(c, active):

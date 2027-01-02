@@ -2,6 +2,7 @@
 
 import ast
 import base64
+from collections import Counter
 from contextlib import nullcontext
 import functools
 import hashlib
@@ -233,6 +234,51 @@ def scan(files, policy):
     }
 
 
+# What somebody wrote long ago. Private material, size and what the owner's policy names stop a change however old they are.
+OLD = {"conflict", "format", "manifest", "syntax", "type"}
+UNREAD = {"manifest", "syntax"}  # Nobody can tell what else is wrong in such a file.
+BROKEN = UNREAD | {"conflict"}  # Such a file cannot do its work. The rest of `OLD` is about how a line is written.
+NAMED = ("advisories", "allowed_licenses", "banned_licenses", "banned_packages", "dependency_pins", "exact_dependencies")
+
+
+def stops(files, findings, before, known, policy):
+    """The findings that stop a change. `before` are the files it began with, and `known` is what was found in those.
+
+    What was there already stays visible, but does not count. A line that moved is still the old one. A copy of it is new.
+    A file that could not be read has to be right once somebody changes it.
+    """
+    @functools.cache
+    def lines(now, path):
+        return (files if now else before).get(path, (0, b""))[1].splitlines()
+
+    def key(f, now=True):
+        text = lines(now, f["path"])
+        return f["path"], f["rule"], f["observed"], text[f["line"] - 1].strip() if 0 < f["line"] <= len(text) else b""
+
+    @functools.cache
+    def last(path):
+        """The last line that changed in this file. What comes after it is still in its place."""
+        a, b = lines(False, path), lines(True, path)
+        same = lambda rows: next((n for n, (x, y) in enumerate(rows) if x != y), min(len(a), len(b)))
+        return len(b) - min(same(zip(reversed(a), reversed(b))), min(len(a), len(b)) - same(zip(a, b)))
+
+    def asked(f):
+        """Whether the policy asks for something that nobody can tell about a file like this one."""
+        if f["rule"] == "manifest":
+            return any(policy.get(k) for k in NAMED)
+        return any(names and f["path"].startswith(prefix) for prefix, names in policy.get("forbidden_imports", {}).items())
+
+    left = Counter(key(f, False) for f in known if f["rule"] in OLD - UNREAD)
+    old = {id(f) for f in findings if f["rule"] in UNREAD and not asked(f)
+           and before.get(f["path"], (0, None))[1] == files[f["path"]][1]}
+    # A copy can stand above the old line. So the lines that are still in their place are matched first.
+    for f in sorted((f for f in findings if f["rule"] in OLD - UNREAD), key=lambda f: f["line"] <= last(f["path"])):
+        if left[k := key(f)]:
+            left[k] -= 1
+            old.add(id(f))
+    return [f for f in findings if id(f) not in old]
+
+
 def image(policy):
     value = policy.get("image", PYTHON)
     require(
@@ -397,23 +443,30 @@ def observations(mode, payloads, rc):
     return empty
 
 
+def adapter(argv):
+    """How the cases of this command are seen. None when they cannot be."""
+    if argv and argv[0] in ("python3", "python"):
+        if argv[1:] in (["-m", "unittest", "-v"], ["-m", "unittest"]):
+            return "unittest"
+        if len(argv) >= 3 and argv[1] in ("-c", "-ISc", "-Ic"):
+            return "inline"
+    return None
+
+
 def test_command(artifact, policy, spec, *, executor=None):
     start = time.monotonic()
     name, marker = "mw-" + uid(), "mw-results-" + uid() + ":"
     argv = spec["argv"]
-    command, mode = argv, None
-    if argv and argv[0] in ("python3", "python"):
-        if argv[1:] in (["-m", "unittest", "-v"], ["-m", "unittest"]):
-            mode = "unittest"
-            faults = PRODUCT_FAULTS if policy.get("product") and spec["id"] == "product" else {}
-            command = [argv[0], "-IBc", (ROOT / "delivery_unittest.py").read_text(), marker,
-                       canonical(faults), str(int("compare_paths" in spec))]
-        elif len(argv) >= 3 and argv[1] in ("-c", "-ISc", "-Ic"):
-            mode = "inline"
-            flag = "-ISBc" if "S" in argv[1] else "-IBc"
-            command = [argv[0], flag, (ROOT / "delivery_inline.py").read_text(), marker,
-                       (ROOT / "delivery_unittest.py").read_text(), argv[2],
-                       str(int("I" in argv[1])), *argv[3:]]
+    command, mode = argv, adapter(argv)
+    if mode == "unittest":
+        faults = PRODUCT_FAULTS if policy.get("product") and spec["id"] == "product" else {}
+        command = [argv[0], "-IBc", (ROOT / "delivery_unittest.py").read_text(), marker,
+                   canonical(faults), str(int("compare_paths" in spec))]
+    elif mode == "inline":
+        flag = "-ISBc" if "S" in argv[1] else "-IBc"
+        command = [argv[0], flag, (ROOT / "delivery_inline.py").read_text(), marker,
+                   (ROOT / "delivery_unittest.py").read_text(), argv[2],
+                   str(int("I" in argv[1])), *argv[3:]]
     import delivery_readiness
     command, token = delivery_readiness.wrap(artifact, policy, command, driver=bool(mode))
     if executor is not None:

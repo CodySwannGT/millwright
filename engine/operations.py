@@ -35,7 +35,7 @@ ECONOMY_LEARN = {
     "learning.register": "id,kind,baseline,candidate,metric,cases,until — authorize protected executable holdouts",
     "learning.run": "id — execute both arms of an approved local evaluation suite",
     "objective.set": "id,project,baseline,metric,cohort,denominator,source,window,min_sample,guardrails,privacy,stop,[grant,standing,target]",
-    "objective.record": "id,revision,events — idempotent minimized backend observations",
+    "objective.record": "id,revision,events,[observation] — idempotent minimized backend observations, and how reading the source went",
     "objective.result": "id,[revision,history] — current evidence, optional cumulative comparison",
     "experiment.start": "id (objective),parameter,value,revision — authorized scoped intervention",
     "experiment.evaluate": "id (experiment),pairs — controlled paired trial with independent evidence",
@@ -276,7 +276,7 @@ DELIVERY = {
     "check.run": "candidate[,fresh] • independently package and verify",
     "check.exception": "candidate,reason,expires • record an exception without granting promotion",
     "check.show": "candidate • protected report and check history",
-    "release.history": "project,baseline • inspect the measured upstream range for a local source archive",
+    "release.history": "project,baseline[,accept=paths] • inspect the measured upstream range for a local source archive, and name what in it is broken on purpose",
     "release.request": "project,expected,pins,authorized,[history] • queue a release of the exact current heads without edits",
     "release.run": "candidate • promote verified artifact",
     "check.post_deploy": "release • verify one outstanding canary check against its signed deployment",
@@ -305,13 +305,17 @@ GUARDRAILS = {
     "guardrail.look": "Write a folder an agent can examine the project from: questions, what is known and the source "
                       "{project,output,all?}",
     "guardrail.record": "Record that agent's report. Keeps each answer that holds up {project,report}",
+    "guardrail.history": "Read how the project's own checks really ran, with the access its GitHub App has, or record "
+                         "what millwright ci history found {project,repositories?}",
     "guardrail.watch": "Let an approved agent examine the project by itself, within limits "
                        "{project,profile,revision,until,limit,seconds,expected?} or {project,stop:true}",
     "guardrail.assess": "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,"
-                        "ask_client?,ask?,replaces?,respondent_kind?,expected?}",
+                        "objectives?,ask_client?,ask?,replaces?,respondent_kind?,expected?}",
     "guardrail.correct": "Record what a person said about an answer. A later look cannot replace it "
                          "{project,question,state,said,look_for?:[name],shared?,until?,expected?}",
-    "guardrail.choose": "Record the client's pick or none. Opens unapproved work only "
+    "guardrail.choose": "Record the client's pick or none. A measure with a baseline becomes an objective. Anything else "
+                        "opens unapproved work only. A pick that lets a pipeline check wait needs a chosen level that "
+                        "allows it "
                         "{project,question,option,expected,why?,respondent_kind?}",
 }
 
@@ -416,6 +420,11 @@ CODE_REVIEW = {
     "review.record": "Verify and retain one signed review {candidate,data,signature}",
 }
 
+PROJECT_EXTEND = {
+    "project.extend": "Add one repository to a project. Without approve it only shows what will happen "
+                      "{project,expected,name,path?,source?,policy?,approve?}",
+}
+
 TICKET_START = {
     "start.show": "Read which tickets may start without their own approval, the limits, what the others wait for and how often people were needed {project}",
     "start.set": "Preview or approve one standing yes for a project's tickets {project,expected,tickets:everything|chosen|ask,"
@@ -438,6 +447,7 @@ LANES = {
 
 
 HANDLERS = {
+    "project_extend": PROJECT_EXTEND,
     "ticket_start": TICKET_START,
     "lanes": LANES,
     "assurance": ASSURANCE,

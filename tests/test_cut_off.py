@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import test_commission_inventory
+from test_control import repo
 import test_ticket_agent as shared
 from test_ticket_agent import agents, core, work
 from test_ticket_start import ticket_start
@@ -72,11 +73,13 @@ class Case(shared.Case):
 
 
 class Brief(worker_io.selectors.SelectSelector):
-    """Looks at the clock often, as after waking up."""
-    pause = .1
+    """Looks at the clock often, as after waking up. The machine sleeps at the first wait in which nothing comes."""
+    pause, slept = .1, False
 
     def select(self, timeout=None):
-        return super().select(min(timeout, self.pause))
+        ready = super().select(min(timeout, self.pause))
+        Brief.slept = Brief.slept or not ready
+        return ready
 
 
 class Going(Case):
@@ -107,6 +110,72 @@ class Going(Case):
         self.assertEqual((first["reason"], first["launching"]), ("launch_reconcile", False))
         self.assertEqual(list((home / "pulse").iterdir()), [])
 
+    def test_a_program_whose_time_was_over_ends_before_the_ticket_goes_on(self):
+        self.enterContext(patch.object(agents, "native", lambda *_: ([sys.executable, "-ISc", SLOW, str(self.started)], None)))
+        home, ident, ticket = self.c.home, self.c.instance, self.of("1")["id"]
+        self.c.close()
+        child = os.fork()
+        if not child:
+            try:
+                os.setsid()
+                work.run(core.Context(home, ident, True), dict(ticket=ticket))
+            finally:
+                os._exit(1)
+        self.addCleanup(lambda: child and os.killpg(child, signal.SIGKILL))
+        until = time.monotonic() + 30
+        while not self.starts() and time.monotonic() < until:
+            time.sleep(.05)
+        self.c = core.Context(home, ident, True)
+        slot, = self.c.all("attempt")
+        t = self.tick(5000)  # The machine has just woken up. The program has not noticed yet.
+        self.assertEqual((t["state"], t["cause"], cut_off.why(self.c, t), self.starts()), ("suspended", "stale_attempt", None, 1))
+        self.assertIn("its earlier run has to end first", work.explain(self.c, t)["next"])
+        self.offset += 400
+        self.assertFalse(ticket_voice._stopped(self.c, t))  # Nobody has to look.
+        self.assertEqual(self.tick()["state"], "suspended")
+        os.killpg(child, signal.SIGKILL)
+        os.waitpid(child, 0)
+        child = None
+        self.assertEqual((self.tick()["state"], self.starts()), ("completed", 2))
+        self.assertEqual(list((home / "pulse").iterdir()), [])
+
+    def test_it_does_not_wait_for_a_program_that_never_ends_or_is_not_its_own(self):
+        t = self.cut()
+        sign = self.c.home / "pulse" / t["last_attempt"]
+        sign.parent.mkdir(exist_ok=True)
+        for what, ago, later, state in (("it is still there", 0, 0, "suspended"), ("it hangs", 0, 3700, "ready"),
+                                        ("another program has its number now", 60, 0, "ready")):
+            with self.subTest(what):
+                self.c.db.execute("SAVEPOINT one")
+                sign.write_text(str(time.monotonic_ns() - ago * 10**9))
+                self.offset += later
+                self.c.recheck = float("inf")
+                self.assertEqual(self.again(t)["state"], state)
+                self.assertEqual(sign.exists(), state == "suspended")
+                if state == "suspended":
+                    self.assertLessEqual(self.c.recheck, cut_off.now() + cut_off.BEAT)  # Nothing else says when it has ended.
+                    # Only work that was cut off goes on by itself. For any other, somebody is called at once.
+                    self.assertEqual([cut_off.ending(self.c, dict(t, cause=cause)) for cause in (t["cause"], "checks_failed")], [True, False])
+                self.offset -= later
+                self.c.db.execute("ROLLBACK TO one")
+                self.c.db.execute("RELEASE one")
+
+    def test_an_older_draft_does_not_hide_that_the_newer_one_is_lost(self):
+        real = worker_io.exchange
+
+        def exchange(*a, **k):
+            found = real(*a, **k)
+            self.offset += 5000
+            return found
+        with patch.object(worker_io, "exchange", exchange):
+            first = self.tick()
+            self.assertEqual((first["state"], cut_off.why(self.c, first)), ("suspended", None))
+            with patch.object(agents, "snapshot", side_effect=OSError(28, "No space left on device")):
+                t = self.tick()
+        self.assertEqual((t["state"], t["tries"], t["checkpoint"]), ("suspended", 2, first["checkpoint"]))
+        self.assertIn("its draft could not be saved", work.explain(self.c, t)["next"])
+        self.assertEqual((self.again(t)["state"], cut_off.why(self.c, t)), ("suspended", "draft_not_saved"))
+
     def test_a_laptop_that_slept_past_the_end(self):
         real, naps = worker_io.exchange, [5000]
 
@@ -132,14 +201,27 @@ class Going(Case):
         for jump, left, away, code in ((5000, 20, False, "stale_attempt"), (5000, 20, True, "worker_lost"),
                                        (0, 1, False, "agent_timeout"), (20, 15, False, "agent_timeout"), (5000, .4, False, "agent_timeout")):
             with self.subTest(code, jump=jump, left=left):
-                start = time.monotonic()
-                clock = lambda: real() + (jump if time.monotonic() - start > .3 else 0)
+                clock = lambda: real() + (jump if Brief.slept else 0)
                 budget = dict(expires=real() + left, remaining_seconds=left)
                 with patch.object(worker_io.time, "time", clock), patch.object(worker_io.selectors, "DefaultSelector", Brief), \
-                        patch.object(Brief, "pause", min(left, 1) if left < 1 else .1), \
+                        patch.object(Brief, "pause", left if left < 1 else .1), patch.object(Brief, "slept", False), \
                         self.assertRaises(core.Error) as e:
                     worker_io.exchange(quick, None, dict(os.environ), ".", b"", budget, away=away)
                 self.assertEqual(e.exception.code, code)
+
+    def test_a_run_of_minutes_is_no_sleep_and_a_clock_set_back_gives_no_more_time(self):
+        """Both clocks move at the first wait in which nothing comes: the time of day, and the one that stands still during sleep."""
+        quick = [sys.executable, "-c", "import time; time.sleep(5)"]
+        real, steady = time.time, time.monotonic
+        for what, day, awake, until, left in (("it took its time", 40, 40, 35, 90), ("the clock was set back", -1000, 40, 35, 35)):
+            with self.subTest(what), patch.object(Brief, "slept", False), \
+                    patch.object(worker_io.selectors, "DefaultSelector", Brief):
+                budget = dict(expires=real() + until, remaining_seconds=left)
+                with patch.object(worker_io.time, "time", lambda: real() + day * Brief.slept), \
+                        patch.object(worker_io.time, "monotonic", lambda: steady() + awake * Brief.slept), \
+                        self.assertRaises(core.Error) as e:
+                    worker_io.exchange(quick, None, dict(os.environ), ".", b"", budget)
+                self.assertEqual(e.exception.code, "agent_timeout")
 
     def test_a_step_by_hand_leaves_no_sign_of_life_and_a_strangers_process_counts_as_running(self):
         t = self.of("1")
@@ -264,6 +346,27 @@ class Overtaken(Case):
 
     def test_finished_work_is_only_checked_again_also_on_newer_source(self):
         t = self.goes_on(delivery, "verify", self.read_again, "stale_policy")
+        self.assertEqual(work.counted(t), 1)
+
+    def take_in(self):
+        root = self.c.home / "prices"
+        repo(root, {"list.html": "Bread 3\n"})
+        asked = dict(project="docs", expected=self.c.need("project", "docs")["rev"], name="prices", path=str(root))
+        shown = self.c.call("project.extend", asked)
+        self.assertEqual((shown["tickets"], shown["by_hand"]), ([self.of("1")["id"]], []))
+        self.c.call("project.extend", dict(asked, approve=shown["approve"]))
+
+    def test_a_project_that_took_in_another_repository(self):
+        scope = self.of("1")["scope"]
+        t = self.goes_on(worker_io, "exchange", self.take_in, "stale_policy")
+        first, last = (self.c.need("workspace", a["id"]) for a in self.c.all("attempt") if a["ticket"] == t["id"])
+        self.assertEqual((set(first["paths"]), set(last["paths"])), ({"site"}, {"site", "prices"}))
+        self.assertEqual(t["scope"], scope)
+        sent = self.c.need("release", t["release"])["manifest"]
+        self.assertEqual((set(sent["pins"]), sent["reconciliation"]["material"]), ({"site", "prices"}, ["site/hours.html"]))
+
+    def test_finished_work_is_only_checked_again_when_the_project_took_in_another_repository(self):
+        t = self.goes_on(delivery, "verify", self.take_in, "stale_policy")
         self.assertEqual(work.counted(t), 1)
 
     def test_an_agent_looks_at_finished_work_again_when_a_rule_has_changed(self):

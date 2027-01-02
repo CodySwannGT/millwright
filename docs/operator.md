@@ -40,6 +40,16 @@ For example, a client has a customer service portal and an employee benefits por
 
 Needing to do more work at once is no reason for another factory. Raise the slots of the one you have first. With more than one slot, [that many tickets are worked on at once](execution.md#several-tickets-at-once). [Workers on other machines](worker-capacity.md) can take offline jobs, and the one controller still checks and releases everything.
 
+### Where to put it
+
+1. **A machine of its own** is best.
+2. **On a shared machine, a virtual machine of its own** with reserved processors and memory.
+3. **If neither is possible,** limit the other programs, or give the factory priority over them.
+
+Do not put the factory in a container to give it a steady share. A container's limit holds back the factory and not the others. The factory also starts containers itself. Inside one it would need the Docker of the host, and whoever has that controls the whole machine.
+
+The plan for an existing machine says this under `placement`. Once the factory works, it measures by itself [whether there is enough room](execution.md#is-there-enough-room-on-this-machine).
+
 Decide before you add a project, because adding it copies its Git history to the factory. The [enrollment preview](#enroll-a-workload) helps with this question.
 
 ## Choose an AWS target when placement is open
@@ -223,6 +233,66 @@ Under the controller's private home, `projects/PROJECT/REPO` holds a reference c
 After an interruption, inspect with `--check`. Replaying an identical completed enrollment returns its receipt without a second adoption. For a missing reference, preview again and approve the exact repair. The operator preserves interrupted mirrors under a private `.interrupted-*` directory when their identity matches the pending enrollment. Conflicting content, missing recorded mirrors or edited intelligence require investigation. Restore lost durable state from [recovery evidence](factory-recovery.md). Enrollment never resets a changed branch or follows upstream changes automatically.
 
 Enrollment grants no write access, tracker connection, execution budget or automatic dispatch. Check `millwright mission status --project store` on the controller before assigning work. Use existing adoption below for a trusted checkout already maintained at a custom path.
+
+### Add a repository to a project that is already here
+
+A project can grow. Add one repository at a time, with the same preview and approval as the first enrollment:
+
+```sh
+millwright enroll --add github.com/example/prices --project store --factory forge
+millwright enroll --add github.com/example/prices --project store --factory forge --approve REVIEWED_PLAN_SHA256
+```
+
+Use `NAME=SOURCE` to choose its name in the project. The preview changes nothing. `result.observed` lists the repositories the project has and the `effect` on present work:
+
+| Field | Tickets |
+|---|---|
+| `tickets` | Agents work on them here |
+| `elsewhere` | A worker on another machine has them |
+| `by_hand` | Somebody works on them by hand |
+| `releases` | They ask for a release that has not started |
+
+`open` says whether new tickets may change the new repository. The approval covers `open`, `by_hand` and `releases`. When one of them changes before you approve, read the preview again. Sending the same approval twice adds the repository once. `result.placement` says whether the same people can open it as the rest. `--check` verifies the checkout, the mirror and the index afterwards.
+
+What happens:
+
+* **Everything stays:** written knowledge, decisions, tickets, answers, approvals, settings and releases.
+* **Work in progress** stops once, keeps its draft and goes on by itself. A worker on another machine loses what it did since it last saved. Work by hand has to be started again, and a release that waits has to be asked for again. What a ticket may change stays as it is.
+* **New tickets** can change the new repository too, under the limits that hold now. Where the project has an `allowed_scope`, they cannot until the owner adds it there.
+* **Readiness answers** are looked at again, also the ones that say a need does not exist. [Intake](intake.md) needs clean rounds that had the new repository.
+* **The next release** contains it for the first time. Its manifest names it under `first_release`, with the commit it came with.
+* **Nothing is published** from it, and no issue list is read. Connect its [issue list](factory-github.md#choose-the-work) and its publication like those of the others. Add its checks to the policy.
+* **Findings of the quality rules** in the commit it joins with stay allowed, as at the first look at a project. What comes later is not.
+* **Compacted folders** of finished work are unpacked. An older version could not back up the factory otherwise. Folders from before cannot be compacted afterwards (`older_than_project`). Remove them with `millwright git prune`.
+
+**When it would stop every ticket.** Each ticket works with all repositories of its project. So the factory first looks at the new one the way it looks at a ticket's work. It does that after the approval, because nothing is sent before. If something would fail, it answers `would_stop_every_ticket`, lists what under `stops`, and keeps nothing of the repository.
+
+| `why` | What to do |
+|---|---|
+| `credentials` | Take the private file out of the repository, or name it under [`omit_private`](delivery.md#qualify-an-enrolled-project) |
+| `control_conflict` | Name the hook or workflow under `known_hooks` or `known_controls`. An app or a page needs a verifier for its version and history, or an entry under `non_client_entries` when nobody opens it |
+| `size`, `source_budget`, `unsupported_file` | It is too large for the project's [limits](delivery.md#qualify-an-enrolled-project), or holds links or submodules |
+| `dependency`, `license`, `architecture` and others that your policy names | Correct it in the repository, or change the policy |
+
+Old mistakes in the source, for instance a script nobody can read any more, [do not stop a ticket](delivery.md#what-was-wrong-before-the-ticket). So they come along.
+
+What belongs in the policy can come in the same step, because it may make no sense before the repository is there. Give the whole policy that counts from then on:
+
+```sh
+millwright enroll --add github.com/example/prices --project store --factory forge --policy policy.json
+```
+
+It is refused while a release or a landing is on its way (`pending_release`, `landing_in_progress`). Ask again when that is through. A project with [delivery lanes](delivery-lanes.md) cannot take in another repository yet (`lane_project`). Preserved archives cannot come with it. Removing or renaming a repository is not possible.
+
+Without the operator, for instance for a project that was adopted from a folder on the controller, the owner can use the controller itself. Without `approve` it only shows what will happen and returns the value to approve, or `stops`. It takes a `policy` too:
+
+```sh
+millwright project extend '{"project":"store","expected":4,"name":"prices","path":"/srv/projects/prices"}'
+```
+
+`project.refresh` only fetches the repositories that are there. It refuses anything else by name.
+
+**Going back to an older version.** A version that cannot do this starts nothing in this project: its tickets say `incomplete_inventory`, and the project lists the repository under `gaps` as `needs_a_newer_version`. The other projects work as before, and so does the backup. A ticket that was being worked on at that moment ends as `ineligible` with its draft saved. After the next update the project goes on, and that ticket needs a `ticket.revise`.
 
 ### Preserve reviewed archives in Git
 

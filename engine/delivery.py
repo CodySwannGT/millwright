@@ -20,9 +20,11 @@ import delivery_readiness
 import delivery_review
 import delivery_rollout as rollout
 import code_review
+import faults
 import delivery_scope
 import delivery_stack
 import ticket_refinement
+import project_extend
 import quality
 import quality_assets
 import delivery_transport as transport
@@ -178,7 +180,7 @@ def prune_plan(c, w):
     workspace_storage.settled(c, w)
     project = c.need("project", w["project"])
     pins = c.need("candidate", candidate)["pins"]
-    require(set(pins) == set(w["paths"]) == set(mirrors(project)), "workspace_changed")
+    require(set(pins) == set(w["paths"]) == set(delivery_inputs.spoken(project, pins)), "workspace_changed")
     # A restored controller relocates the checkout links. Validate those afresh above.
     intent = digest([w["id"], w["project"], candidate, pins, w["branch"]])
     require(w.get("pruning", intent) == intent, "workspace_changed")
@@ -626,12 +628,23 @@ def surviving_paths(project, prior, material, contributions):
     return result
 
 
+def since(c, p, previous):
+    """Where the serving release stands in each repository, and which repositories it did not have yet.
+
+    One that joined the project later counts from the state it came with.
+    """
+    if not previous:
+        return {n: i["head"] for n, i in p["inventory"].items()}, []
+    prior = c.need("release", previous)["manifest"]["pins"]
+    first = sorted(p["mirrors"].keys() - delivery_inputs.spoken(p, prior).keys())
+    return dict(prior, **{n: p["joined"][n]["head"] for n in first}), first
+
+
 def reconcile(c, p, candidate, previous, *, review=False):
     """Account for commits since the serving release, including intervening landings."""
     import knowledge
 
-    initial = {n: i["head"] for n, i in p["inventory"].items()}
-    prior = c.need("release", previous)["manifest"]["pins"] if previous else initial
+    prior, first = since(c, p, previous)
     material = set()
     unlinked = {}
     for n, path in mirrors(p).items():
@@ -706,6 +719,9 @@ def reconcile(c, p, candidate, previous, *, review=False):
             grouped[identity]["tickets"].append(task["id"])
             grouped[identity]["after"].extend(task["acceptance"])
     result = dict(material=sorted(material), cancelled=cancelled, companions=records)
+    if first:
+        # The serving release has nothing of these. What they came with goes out for the first time too.
+        result["first_release"] = {n: prior[n] for n in first}
     if not candidate["changed"] and candidate.get("ticket"):
         request = c.get("ticket", candidate["ticket"], {}).get("release_request", {})
         if "history" in request:
@@ -895,7 +911,7 @@ def recipe(c, candidate, p, t, *, review=False):
     from economy_replay import gate
 
     manifest["reproductions"] = gate(c, candidate)
-    if previous and entries and all(v["surface"] == "service" for v in entries):
+    if previous and entries and all(v["surface"] == "service" for v in entries) and "first_release" not in reconciliation:
         # Preserve client identity only for a service-only deployment. A changed
         # client must earn a fresh rendered-verification result as a new build.
         paths = reconciliation["material"]
@@ -904,6 +920,17 @@ def recipe(c, candidate, p, t, *, review=False):
         prior = c.need("release", previous)["manifest"]
         record["client_version"] = manifest["client_version"] = prior.get("client_version", prior["version"])
     return spec, manifest, [record, *history]
+
+
+def inherited(p, files, scan, bases, policy):
+    """Take what was there before out of the findings of this scan, and return it."""
+    found = scan["findings"]
+    if not found:
+        return []
+    before = delivery_inputs.source(p, bases, git, include={f["path"] for f in found})
+    scan["findings"] = checks.stops(files, found, before, checks.scan(before, policy)["findings"], policy)
+    new = {id(f) for f in scan["findings"]}
+    return [f for f in found if id(f) not in new]
 
 
 def request_release(c, a):
@@ -916,7 +943,7 @@ def request_release(c, a):
     p = c.need("project", a["project"])
     require(type(a.get("expected")) is int and p["rev"] == a["expected"], "stale_revision")
     require(not p.get("preserved_assets"), "git_review_only")
-    require(not p["gaps"] and p["mirrors"] and a.get("pins") == heads(p), "stale_base")
+    require(not project_extend.unread(p) and p["mirrors"] and a.get("pins") == heads(p), "stale_base")
     release = dict(pins=a["pins"], revision=p["rev"])
     if "history" in a:
         import delivery_baseline
@@ -1119,11 +1146,10 @@ def verify(c, a):
                 run["findings"] = result["blocking"][:40]
                 raise Error("quality_failure", str(run["findings"][0]))
         scan = checks.scan(files, policy)
+        scan["inherited"] = inherited(p, files, scan, cand["bases"], policy)
         run["evidence"].append(c.blob(canonical(scan).encode()))
-        run["findings"] = scan["findings"][:40]
+        run.update(findings=scan["findings"][:40], inherited=scan["inherited"][:40], inherited_count=len(scan["inherited"]))
         if scan["findings"]:
-            baseline = checks.scan(source(p, cand["bases"]), policy)
-            run["inherited"] = [f for f in scan["findings"] if f in baseline["findings"]][:40]
             raise Error("static_failure", str(run["findings"][0]))
         # Source comparisons must never see candidate-only release history or generated assets.
         compare = any("compare_paths" in cmd for cmd in spec["commands"])
@@ -1889,18 +1915,19 @@ def withdrawn(c, r, previous, reason):
 def expire_flags(c, *, progressive_only=False):
     """Expiration and an interrupted restoration do not depend on worker admission."""
     for rid in rollout.watching(c):
-        release = c.need("release", rid)
-        if progressive_only and "rollout" not in release["manifest"]:
-            continue
-        if not release.get("restoring") and (release["state"] not in ("paused", "canary")
-                or release["flag"]["expires"] > now()):
-            continue
-        try:
-            rollback(c, release, "expired canary")
-        except Error as exc:
-            c.db.rollback()
-            c.lock()
-            c.event("recovery.error", release["id"], dict(reason=exc.code))
+        with faults.apart(c, "release", rid):
+            release = c.need("release", rid)
+            if progressive_only and "rollout" not in release["manifest"]:
+                continue
+            if not release.get("restoring") and (release["state"] not in ("paused", "canary")
+                    or release["flag"]["expires"] > now()):
+                continue
+            try:
+                rollback(c, release, "expired canary")
+            except Error as exc:
+                c.db.rollback()
+                c.lock()
+                c.event("recovery.error", release["id"], dict(reason=exc.code))
 
 
 def observe(c, a):
@@ -2130,8 +2157,9 @@ def handle(c, op, a):
     if op == "release.history":
         import delivery_baseline
 
-        require(c.role == "owner" and set(a) == {"project", "baseline"}, "denied")
-        review = delivery_baseline.archive(c, c.need("project", a["project"]), a["baseline"])
+        require(c.role == "owner" and set(a) - {"accept"} == {"project", "baseline"}, "denied")
+        review = delivery_baseline.archive(c, c.need("project", a["project"]), a["baseline"],
+                                           delivery_baseline.names(a.get("accept", [])))
         delivery_baseline.confirm_heads(c, review)
         return review
     if op == "release.request":
@@ -2171,6 +2199,8 @@ def handle(c, op, a):
                     for n, path in w["paths"].items()}
             files = source(dict(p, mirrors=w["paths"]), pins)
         result = checks.scan(files, p["policy"])
+        old = inherited(p, files, result, w["bases"], p["policy"])
+        result.update(inherited=old[:40], inherited_count=len(old))
         if quality.plan(p)["packs"]:
             result["quality"] = quality.scan(c, p, files, {}, w["bases"], edit=True)
         return dict(result, stage=stage, elapsed=time.monotonic() - started, authority="feedback",

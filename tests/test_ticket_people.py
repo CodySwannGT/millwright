@@ -1,5 +1,6 @@
 """How much of people's time a project's tickets need."""
 import unittest
+from unittest.mock import patch
 
 import test_ticket_start as shared
 from test_ticket_start import core, work
@@ -57,6 +58,22 @@ class People(shared.Local):
         late = self.one("late")
         self.done(late)
         self.assertEqual(self.shown(), dict(expected, finished=1, by_themselves=1, somebody_had_to=dict(questions=0, approvals=0, restarts=0), hours_to_an_answer=None))
+
+    def test_thirty_days_are_counted_to_the_second(self):
+        clock, real = [core.now() + 100], core.Context.event
+
+        def event(c, *a):
+            clock[0] += 1  # A second passes between the ticket and its entry in the log.
+            return real(c, *a)
+        with patch("time.time", side_effect=lambda: clock[0]):
+            t = self.one("edge")
+            with patch.object(core.Context, "event", event):
+                t = self.done(t)
+            at, = self.c.db.execute("select max(at) from events where kind='ticket' and id=?", (t["id"],)).fetchone()
+            self.assertEqual(at, t["updated"] + 1)
+            for days, more, finished in ((29, 0, 1), (30, 0, 1), (30, 1, 0)):
+                clock[0] = at + days * 86400 + more
+                self.assertEqual(self.shown()["finished"], finished, (days, more))
 
 
 def load_tests(*_):

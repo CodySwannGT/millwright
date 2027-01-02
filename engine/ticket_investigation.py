@@ -3,9 +3,12 @@
 import json
 
 import scopes
-from core import require
+import ticket_start
+from core import now, require
 
 LIMIT = 8
+KINDS = 16
+ARRIVED = 86400  # Seconds in which a finished fix reaches the place that an error is reported from.
 FIELDS = ("id", "provider", "route", "at", "state", "service", "environment", "release",
           "trace", "metric", "value", "severity", "advisory", "commit")
 MATCH = {"route", "service", "environment", "metric"}
@@ -24,6 +27,38 @@ def validate(policy):
                 and isinstance(rule["outcome"], str) and rule["outcome"].strip()
                 and isinstance(review.get("bindings", {}).get(rule["outcome"]), list)
                 and review["bindings"][rule["outcome"]], "invalid_signal_review")
+
+
+def remember(c, episode, signal):
+    """Keep every kind of report an alert had. That decides what it means, and only the last few reports are at hand.
+
+    An older version counts on without this. Then it is known only while all the reports are at hand.
+    """
+    known, recent = episode.pop("kinds", {}), episode.get("recent", [])
+    if known.get("count") == episode["count"]:
+        kinds = known["of"]
+    elif len(recent) == episode["count"]:
+        kinds = [_kind(c.get("signal", key, {})) for key in recent]
+    else:
+        return
+    kinds = [k for n, k in enumerate([*kinds, _kind(signal)]) if k not in [*kinds, _kind(signal)][:n]]
+    if len(kinds) <= KINDS:
+        episode["kinds"] = dict(count=episode["count"] + 1, of=kinds)
+
+
+def _kind(signal):
+    return {k: signal[k] for k in sorted(MATCH) if k in signal}
+
+
+def again(c, t, signal):
+    """Whether an error is still reported although its fix was finished and had time to arrive.
+
+    A report that names a release needs no guess: the next release has an alert of its own, and this one is the old version.
+    """
+    if not t or t["state"] != "completed" or signal.get("release") or t.get("depth", 0) >= 6:
+        return False
+    ended = c.get("attempt", t.get("last_attempt") or "", {}).get("ended") or t["updated"]
+    return signal["at"] >= ended + ARRIVED
 
 
 def mapped_outcomes(review, signals):
@@ -79,7 +114,7 @@ def suggest(p, t, signals):
     return proposal
 
 
-def draft(p, t, signals=(), episode=None):
+def draft(p, t, signals=(), episode=None, *, kinds=None, steady=False):
     """Also runs at intake. Never apply proposed changes or open a lease."""
     objective = "Determine the intended outcome and how to disprove it for " + t["title"]
     if signals:
@@ -99,10 +134,10 @@ def draft(p, t, signals=(), episode=None):
     if not t.get("value") or (t.get("episode") and t["value"] == t["title"]):
         gaps.append("value")
     proposal = {}
-    if not blocked and not (t.get("source_changed") or (episode or {}).get("recovered")
-                            or (episode or {}).get("count", 0) > len(signals)
+    if not blocked and not (t.get("source_changed") or not steady and (episode or {}).get("recovered")
+                            or not kinds and (episode or {}).get("count", 0) > len(signals)
                             or t.get("prd") or t.get("instrument") or t.get("consultation") or t.get("release_request")):
-        proposal = suggest(p, t, signals)
+        proposal = suggest(p, t, kinds or signals)
     return dict(ready=not blocked, blockers=blocked, objective=objective,
                 source={k: t[k] for k in ("id", "source", "external", "tracker_revision", "tracker_body_hash") if k in t},
                 scope=dict(project=p["id"], access="local_records_only", policy_revision=p["rev"]),
@@ -175,7 +210,10 @@ def current(c, p, t):
     summary = None
     signals = []
     more = False
+    kinds = None
     if episode:
+        if episode.get("kinds", {}).get("count") == episode["count"]:
+            kinds = episode["kinds"]["of"]
         summary = {k: episode[k] for k in ("id", "rev", "first", "at", "count", "recovered")}
         signals = [c.get("signal", key, {}) for key in episode.get("recent", [])]
         if not signals:  # Pre-upgrade episodes have no bounded list.
@@ -193,7 +231,7 @@ def current(c, p, t):
     elif t.get("external"):
         signals, more = tracker_signals(c, p, t)
     signals = [s for s in signals if s["project"] == p["id"] and s.get("ticket") == t["id"]]
-    result = draft(p, t, signals, summary)
+    result = draft(p, t, signals, summary, kinds=kinds, steady=bool(episode) and ticket_start.steady(c, p, t))
     if episode:
         # Say when the bounded review leaves observations out, instead of implying it is complete.
         result["evidence"] = dict(cited=len(result["signals"]), observed=episode["count"],
