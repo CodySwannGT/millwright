@@ -39,6 +39,7 @@ if first:
 page = pathlib.Path("site/hours.html")
 page.write_text(page.read_text() + "Saturday 9-13\\n")
 print(json.dumps(dict(outcome="edited")))"""
+NATIVE = agents.native
 
 
 class Case(shared.Case):
@@ -508,6 +509,8 @@ write("end")"""
         self.assertLess(len(whole), 65536)
         self.assertEqual(self.heard(whole), ([one, two], end, None))
         self.assertEqual(self.heard(one + mark[:3], mark[3:] + two + mark + end[:700], end[700:]), ([one, two], end, None))
+        long = self.archive("1" * 30000)  # Most of it was there before the read that brings the rest and two marks.
+        self.assertEqual(self.heard(long[:30000], long[30000:] + mark + two + mark + end), ([long, two], end, None))
 
     def test_the_end_waits_for_what_is_just_being_handed_over(self):
         """Otherwise both go into the same stream at once, and neither can be read."""
@@ -570,7 +573,12 @@ print(json.dumps(dict(outcome="edited")))"""
             seen.append(keeps)
             raise core.Error("agent_failed")
         writer = self.c.need("profile", "writer")
-        for changes, agent, keeps in (({}, {}, True), (dict(mandatory=True), {}, False), ({}, dict(response_edits=True), False)):
+        # The program around the agent saves something only if it gets a mark for it.
+        for keeps in (True, False):
+            cmd, name = NATIVE(self.c, dict(provider="codex", image=writer["image"]), {}, "/seed", 1 << 20, keeps)
+            self.assertIn(worker_io.wrapper(name if keeps else ""), cmd)
+        for changes, agent, keeps in (({}, {}, True), (dict(mandatory=True), {}, False), ({}, dict(response_edits=True), False),
+                                      (dict(role="foreman", authorized=True, profile="writer"), dict(roles=["foreman"]), False)):
             with self.subTest([changes, agent]), patch.object(agents, "native", native):
                 self.c.db.execute("SAVEPOINT one")
                 self.c.put("profile", "writer", dict(writer, **agent))
@@ -579,7 +587,8 @@ print(json.dumps(dict(outcome="edited")))"""
                 space = self.c.call("git.prepare", dict(ticket=t["id"], attempt=slot["id"]))
                 with self.assertRaises(core.Error) as caught:
                     agents.launch(self.c, self.of("1"), space, self.c.need("attempt", slot["id"]))
-                self.assertEqual((caught.exception.code, seen.pop()), ("agent_failed", keeps))
+                self.assertEqual((caught.exception.code, seen), ("agent_failed", [keeps]))
+                seen.clear()
                 self.c.db.execute("ROLLBACK TO one")
                 self.c.db.execute("RELEASE one")
 
