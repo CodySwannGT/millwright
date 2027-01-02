@@ -222,7 +222,7 @@ class Usage:
         """Whether the day has no room for this ticket. Some of it is kept for reported errors, which cannot wait until tomorrow.
 
         The first other ticket of a day always finds room, however small the limits are. What is done for a ticket that runs
-        already is no other ticket.
+        already is no other ticket. Then nothing counts but the time, also when the owner has lowered another limit since.
         """
         used = self.of(t["project"])
         errors = self.errors.get(t["project"], dict(tickets=set(), seconds=0, cash=0))
@@ -233,7 +233,7 @@ class Usage:
                 (limits["day_seconds"], used["seconds"], seconds, errors["seconds"], USUAL),
                 (limits["day_cash"], used["cash"], cash, errors["cash"], 0)):
             kept = max(0, max(least, limit / KEPT) - gone) if keeps and more else 0
-            if spent + more > limit - kept:
+            if (starts or more) and spent + more > limit - kept:
                 return True
         return False
 
