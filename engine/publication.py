@@ -9,7 +9,7 @@ from pathlib import Path
 
 import delivery
 import ops
-from core import canonical, digest, require, safe
+from core import Error, canonical, digest, require, safe
 from operations import PUBLICATION as OPS
 
 
@@ -90,6 +90,15 @@ def check_bases(c, remote, branch, candidate, upstream):
             require(head(c, source, seen["ref"]) == seen["pin"], "stale_base")
 
 
+AGAIN = ("The change was checked again after its push. Send it again with git.publish, with the same arguments as before. "
+         "Then the push and the text of the pull request name the check that counts.")
+
+
+def same_proof(proof, push):
+    if proof["run"] != push["proof"]:
+        raise Error("proof_required", next=AGAIN)
+
+
 def check_pull_request(c, effect):
     """A confirmed push can precede the first PR send by an arbitrary interval."""
     remote = c.need("git_remote", effect["remote"])
@@ -98,8 +107,8 @@ def check_pull_request(c, effect):
     candidate = c.need("candidate", effect["candidate"])
     ticket, project, _, manifest, _, key = delivery.preflight(c, candidate, review=True)
     proof = c.need("proof", candidate["id"])
-    require(proof["passed"] and proof["key"] == key and proof["run"] == effect["proof"]
-            and proof["verifier"] == c.instance, "proof_required")
+    require(proof["passed"] and proof["key"] == key and proof["verifier"] == c.instance, "proof_required")
+    same_proof(proof, effect)
     require(head(c, remote, effect["ref"]) == effect["sha"], "stale_remote")
     check_bases(c, remote, project["branch"], candidate, manifest["reconciliation"].get("upstream", {}))
     return ticket, remote["repo"]
@@ -136,11 +145,19 @@ def review_plan(c, a, t, cand, proof, app, eid, body):
     require(t["state"] == "integrating" and t["candidate"] == cand["id"]
             and not proof.get("pending_prd") and proof["plan"].get("review_only"), "review_proof")
     submitted = t.get("review_submission")
+    request = digest([c.instance, a["route"], "pr", eid])
+    if submitted and submitted["proof"] != proof["run"]:
+        # It was approved together with its proof, so another proof needs another approval.
+        # Once a pull request may be out there, it cannot be taken back, and nothing is approved for a second time.
+        if c.get("effect", request, dict(state="retry"))["state"] != "retry":
+            raise Error("review_changed", next="The change was checked again after its pull request was approved and sent. "
+                                               "Settle that pull request by hand.")
+        submitted = None
     plan = dict(instance=c.instance, ticket=t["id"], revision=t["rev"] - int(bool(submitted)),
                 attempt=t["attempt"], candidate=cand["id"], proof=proof["run"], target=t["review_target"],
                 repository=app["repository"], repository_id=app["repository_id"], previous=a.get("previous", ""),
                 head=cand["pins"][app["repo"]], base=cand["bases"][app["repo"]], disclosure=body,
-                publication=eid, pull_request=digest([c.instance, a["route"], "pr", eid]))
+                publication=eid, pull_request=request)
     plan["plan_sha256"] = digest(plan)
     require(not submitted or submitted == plan, "review_changed")
     return plan
@@ -176,6 +193,11 @@ def confirm_review(c, plan, push, pr):
     work.finish(c, work.current(c, ticket["id"]), "observing", "awaiting external review",
                 hold=True, authorized=False, review_handoff=receipt)
     return receipt
+
+
+def requested(c, p, push):
+    """Whether a pull request was sent for this push, through any of the project's routes."""
+    return any(c.get("effect", digest([c.instance, r["id"], "pr", push])) for r in c.all("route") if r["project"] == p["id"])
 
 
 def pull_body(t, p, cand, proof, target):
@@ -277,14 +299,23 @@ def handle(c, op, a):
         plan = review_plan(c, a, t, cand, proof, app, eid, body)
         if "approve" not in a:
             return plan
-        require(a["approve"] == plan["plan_sha256"], "review_approval")
+        if a["approve"] != plan["plan_sha256"]:
+            raise Error("review_approval", next="The approval is for another plan. Repeat the call without `approve` to see "
+                                                "the plan as it is now, and have that one approved.")
         require(bool(effect) == bool(t.get("review_submission")), "effect_conflict")
         if not effect:
             check_bases(c, r, p["branch"], cand, upstream)
             require(head(c, r, target) == prior, "stale_remote")
+        if t.get("review_submission") != plan:
             c.put("ticket", t["id"], dict(t, review_submission=plan), t["rev"])
     if effect:
         require(effect["prior"] == prior, "effect_conflict")
+        if effect["proof"] != proof["run"]:  # The same commit, checked again. The record keeps both.
+            if not a.get("route") and requested(c, p, eid):
+                raise Error("route_required", next="A pull request was opened for this push. Name its `route` as well, "
+                                                   "so that its text names the check that counts.")
+            effect = c.put("git_effect", eid, dict(effect, proof=proof["run"],
+                                                   earlier_proofs=[*effect.get("earlier_proofs", []), effect["proof"]]))
     else:
         effect = c.put(
             "git_effect",
@@ -322,7 +353,12 @@ def handle(c, op, a):
         effect = c.put("git_effect", eid, dict(effect, state="confirmed", receipt=expected))
     if a.get("route"):
         args = dict(route=a["route"], action="pr", key=eid, body=body)
-        result = dict(push=effect, pull_request=c.call("integrations.send", args))
+        sent = c.get("effect", digest([c.instance, a["route"], "pr", eid]))
+        if effect.get("earlier_proofs") and sent and sent["state"] != "retry" and not target_review:
+            import signals
+            result = dict(push=effect, pull_request=signals.reword(c, route, sent, body))
+        else:
+            result = dict(push=effect, pull_request=c.call("integrations.send", args))
         if target_review:
             c.commit()  # Preserve the recipient response even if the independent read fails.
             result["review_handoff"] = confirm_review(c, plan, effect, result["pull_request"])

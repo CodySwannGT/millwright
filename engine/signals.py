@@ -752,7 +752,8 @@ def send(c, r, action, key, b, *, question=None):
     fp = digest(b)
     old = c.get("effect", eid)
     if old:
-        require(fp == old["fingerprint"], "effect_conflict")
+        # A pull request that the provider refused was never opened, so its text may still change.
+        require(fp == old["fingerprint"] or action == "pr" and old["state"] == "retry", "effect_conflict")
         if old["state"] != "retry" or now() < old.get("after", 0):
             return old
     trailer = ""
@@ -807,7 +808,7 @@ def send(c, r, action, key, b, *, question=None):
             result = result["result"]
         receipt = next((result[k] for k in ("id", "key", "message_id", "ts") if k in result), None)
         require(receipt or action == "actions", "ambiguous")
-        if action == "pr" and r.get("github_app") and type(result.get("number")) is int:
+        if action == "pr" and type(result.get("number")) is int:
             intent["number"] = result["number"]
         if action == "issue":  # As the list will call it.
             intent["issue"] = str(result.get("number") or result.get("key") or receipt)
@@ -828,6 +829,35 @@ def send(c, r, action, key, b, *, question=None):
                 reason=code,
             ),
         )
+
+
+def reword(c, r, sent, b):
+    """Bring the factory's own part of a pull request's text up to date. What people wrote around it stays.
+
+    It reads before it writes, and the same text twice changes nothing. So a lost answer needs only another try."""
+    if sent["state"] != "delivered":
+        return sent  # Nobody knows yet whether it was opened.
+    c.commit()  # The push is settled, whatever becomes of the text.
+    try:
+        number = sent.get("number")
+        require(type(number) is int, "number_unknown")
+        path = f"/repos/{r['target']}/pulls/{number}"
+        live = http(c, r, path)
+        text = live["body"] or ""
+        require(live["number"] == number and isinstance(text, str), "invalid_response")
+        end = text.find(" mw-" + sent["id"])
+        start = text.rfind('{"claims":', 0, max(end, 0))
+        try:
+            json.loads(text[start:end])  # Nothing at all, where one of the two marks is missing.
+        except (ValueError, RecursionError):
+            raise Error("changed_by_hand") from None
+        wanted = text[:start] + clean(b["body"], limit=5000) + text[end:]
+        if wanted != text:
+            http(c, r, path, dict(body=wanted), method="PATCH")
+        result = dict({k: v for k, v in sent.items() if k != "reason"}, text="current", fingerprint=digest(b))
+    except (Error, KeyError, TypeError) as e:
+        result = dict(sent, text="outdated", reason=getattr(e, "code", "invalid_response"))
+    return sent if result == sent else c.put("effect", sent["id"], result, sent["rev"])
 
 
 def mapped(provider, x):
