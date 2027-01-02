@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import agent_limit
+import cut_off
 import delivery_checks as checks
 import delivery_inputs
 import economy
@@ -21,6 +22,7 @@ import worker_io
 import reach
 import response_edits
 import scopes
+import spend_cap
 import ticket_notice
 import ticket_start
 from core import Error, canonical, digest, now, require, safe, uid
@@ -199,7 +201,7 @@ def inspect(provider):
     )
 
 
-def native(c, p, spec, tmp, limit=None):
+def native(c, p, spec, tmp, limit=None, keeps=False):
     provider = p["provider"]
     args = []
     if provider == "codex":
@@ -223,10 +225,9 @@ def native(c, p, spec, tmp, limit=None):
         ]
         if p.get("effort"):
             args.extend(["--effort", p["effort"]])
-        if p.get("metered"):
-            args.extend(["--max-budget-usd", str(p["enforced_cash"])])
     else:
         args = list(p["argv"])
+    args.extend(spend_cap.arguments(p))
     if provider != "external" and p.get("model"):
         args.extend(["--model", p["model"]])
     if p.get("resume"):
@@ -279,7 +280,7 @@ def native(c, p, spec, tmp, limit=None):
         cmd += ["-e", "ANTHROPIC_API_KEY" if provider == "claude" else "CODEX_API_KEY"]
     if limit is not None:
         cmd.extend(["--entrypoint", "/bin/sh"])
-        args = ["-c", worker_io.WRAPPER, "millwright", *args]
+        args = ["-c", worker_io.wrapper(name if keeps else ""), "millwright", *args]
     return cmd + [checks.image(p), *args], name
 
 
@@ -365,6 +366,8 @@ def launch_budget(c, x, spec):
     require(booked["status"] == "reserved" and booked["limits"] == route["limits"], "stale_reservation")
     profile = c.need("profile", route["profile"])
     require(profile["rev"] == route["profile_revision"], "profile_changed")
+    # Every agent passes here before it starts. Whatever led to it, nobody spends money that is not booked.
+    require(not profile.get("metered") or booked["debit"]["cash"] >= profile["enforced_cash"], "budget_exhausted")
     # Include attempts persisted by earlier versions, whose leases did not account for profile expiry.
     expires = min(x["expires"], profile.get("expires", x["expires"]))
     stamp = time.time()
@@ -381,6 +384,35 @@ def launch_budget(c, x, spec):
         attempt=x["id"],
         policy=route["policy"],
     )
+
+
+def take(c, t, x):
+    """Bring what an agent had done into the folder of its run, when it did not get to the end.
+
+    It keeps to the rules for finished work, or nothing of it is taken. Once the agent has ended by itself, what is saved
+    is how it left everything (`launch`). So an earlier state never slips in where the last one breaks a rule.
+    """
+    path, w = cut_off.saved(c, x["id"]), c.get("workspace", x["id"])
+    if not w or not path.is_file():
+        return
+    limit = w.get("source_limit", 96 << 20)
+    try:
+        require(c.need("profile", x["route"]["profile"])["rev"] == x["route"]["profile_revision"], "profile_changed")
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {n: str(Path(tmp) / n) for n in w["paths"]}
+            for folder in paths.values():
+                Path(folder).mkdir()
+            worker_io.receive(path.read_bytes(), paths, x["route"]["limits"]["storage"], source_limit=limit)
+            prior, files = workspace_tree(w), tree(paths, limit=limit)
+            changed = sorted(k for k in set(prior) | set(files) if prior.get(k) != files.get(k))
+            require(all(scopes.matches(k, t["scope"]) for k in changed), "scope")
+            sync_files(w["paths"], files, lambda n, h: (Path(tmp) / n).read_bytes(), prior, limit)
+        c.put("attempt", x["id"], dict(c.need("attempt", x["id"]), unfinished=changed[:cut_off.NAMES]))
+    except (Error, OSError, ValueError) as e:
+        code = getattr(e, "code", "unreadable")
+        c.put("attempt", x["id"], dict(c.need("attempt", x["id"]), draft_refused=code))
+        c.event("draft_refused", x["id"], dict(project=t["project"], ticket=t["id"], code=code))
+    path.unlink(missing_ok=True)
 
 
 def launch(c, t, w, x, *, returned=None, expected_tree=None):
@@ -403,7 +435,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
     )
     economy.check_storage(c, x["id"], w["paths"])
     source_limit = w.get("source_limit", 96 << 20)
-    prior = workspace_tree(w)
+    prior, keep = workspace_tree(w), None
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as output:
         paths = {n: str(Path(tmp) / n) for n in w["paths"]}
         for n, path in w["paths"].items():
@@ -425,8 +457,12 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
                 spec["response"] = response_edits.offer(t["scope"], paths, prior)
             elif beside := known.put(c, t["project"], tmp):
                 spec["known"] = beside
-            spec.update(ticket_notice.offer(c, t, edits=bool(p.get("response_edits"))))
-            cmd, name = native(c, p, spec, tmp, limit)
+            spec.update(ticket_notice.offer(c, t, edits=bool(p.get("response_edits"))), **cut_off.notes(c, x))
+            # Only what may be taken over half done is saved on the way. An agent that answers with its edits leaves no files,
+            # and which model worked is only known at the end.
+            if t["role"] == "implementation" and not p.get("response_edits") and not t.get("mandatory"):
+                keep = cut_off.saved(c, x["id"])
+            cmd, name = native(c, p, spec, tmp, limit, bool(keep))
             if x.get("place"):
                 command = cmd[cmd.index(checks.image(p)) + 1:]
                 cmd, env = reach.connection(c, x["place"])
@@ -441,14 +477,21 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         require(not x.get("launching") and not x.get("launched"), "launch_reconcile")
         spec["budget"] = launch_budget(c, x, spec)
         payload = canonical(spec).encode()
-        x = c.put("attempt", x["id"], dict(x, launching=True, container=None if x.get("place") else name, guidance_selection=selection,
+        x = c.put("attempt", x["id"], dict(x, launching=True, goes_on=True, container=None if x.get("place") else name, guidance_selection=selection,
                                            launch_budget=spec["budget"], assignment=digest(payload)))
         c.unlock()
         started = time.monotonic()
         try:
             sent_over = reach.job(provider, command, spec["budget"], limit, tmp, payload) if x.get("place") else payload
-            raw, failure = worker_io.exchange(cmd, name, env, tmp, sent_over, spec["budget"],
-                                               source_limit=source_limit, away=bool(x.get("place")))
+            try:
+                raw, failure = worker_io.exchange(cmd, name, env, tmp, sent_over, spec["budget"],
+                                                   source_limit=source_limit, away=bool(x.get("place")), keep=keep)
+            except Error as e:
+                if keep and e.code in ("invalid_output", "storage_budget"):  # It took more room than it may.
+                    keep.unlink(missing_ok=True)
+                raise
+            if keep:
+                worker_io.store(keep, raw)
             if name:
                 tmp = output
                 paths = {n: str(Path(tmp) / n) for n in w["paths"]}
@@ -488,7 +531,11 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         require(all(scopes.matches(k, t["scope"]) for k in changed), "scope")
         economy.check_storage(c, x["id"], paths)
         sync_files(w["paths"], files, lambda n, h: (Path(tmp) / n).read_bytes(), prior, source_limit)
-        require(not exhausted, "quota")
+        if keep:
+            keep.unlink(missing_ok=True)  # It is in the folder now.
+        if exhausted:
+            c.put("attempt", x["id"], dict(x, unfinished=sorted(changed)[:cut_off.NAMES]))
+            raise Error("quota")
         if provider != "offline":
             guidance_delivery.confirm(c, t, sent, proposed, r.get("guidance_used", []))
             ticket_notice.take(c, t, provider, raw)
@@ -737,6 +784,13 @@ def handle(c, op, a):
                 p["id"],
                 dict(revision=p["rev"], version=version[:100].strip(), available=signed, checked=now()),
             )
+    if op == "profile.enable":
+        p = c.need("profile", a["id"])
+        require(set(a) <= {"id", "enabled", "expected"} and type(a.get("enabled")) is bool, "invalid_profile")
+        require(p["id"] != "offline", "protected")
+        require(not a["enabled"] or p.get("authorized") is True and p["expires"] > now(), "unauthorized")
+        spend_cap.enroll(dict(p, enabled=a["enabled"]))
+        return p if p.get("enabled") is a["enabled"] else c.put("profile", p["id"], dict(p, enabled=a["enabled"]), a.get("expected"))
     if op == "profile.put":
         require(
             a["provider"] in ("codex", "claude", "external")
@@ -746,6 +800,7 @@ def handle(c, op, a):
         )
         require(a["id"] != "offline" and a.get("image"), "protected")
         checks.image(a)
+        spend_cap.enroll(a)
         if a.get("metered"):
             require(
                 a["provider"] in ("codex", "claude")

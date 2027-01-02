@@ -41,7 +41,7 @@ While every machine that may check is full, no new work starts (`ci_backpressure
 
 The machine needs Python 3, Docker, an image with the agent's client and a login of its own. It gets no login to the factory and no access to the code host.
 
-1. **Sign in on that machine.** Use a Docker volume that holds only the login, and a network that reaches only the provider. See [coding profiles](control.md#coding-profiles). Never copy the login of the factory.
+1. **Sign in on that machine.** Use a Docker volume that holds only the login, and a network that reaches only the provider. Sign in with a subscription and not with a key: the factory does not see what a session there costs, and nothing ends it. See [coding profiles](control.md#coding-profiles). Never copy the login of the factory.
 2. **Write the settings there,** in a file that only its account can read:
 
    ```json
