@@ -26,6 +26,11 @@ PATIENCE = "MW_ACCEPT_EXCLUSIVE_PATIENCE"  # seconds to wait for it; if it never
 # After the marker appears, the exclusive modules wait until it is this old (#435). The release proves the order
 # from file times with a few seconds of slack; without the wait a right order could be refused.
 SETTLE_S = 10.0
+# accept.py's own wall-clock start. The release dates each module as accepted.log's birth plus the module clock, so
+# that figure trails the real start by everything before the clock starts (install, discovery, a load wait). The wait
+# is measured on the same terms: anchor plus the module clock (#435, #477).
+ANCHOR = "MW_ACCEPT_ANCHOR"
+PROOF_WAIT_MAX_S = 60.0  # a marker dated further ahead is refused by the release anyway
 
 
 def inventory(test):
@@ -64,6 +69,15 @@ def settle(mtime, now=time.time, sleep=time.sleep):
     deadline = min(mtime, now()) + SETTLE_S
     while (left := deadline - now()) > 0:
         sleep(left)
+
+
+def settle_on_proof(anchor, origin_ns, mtime, mono_ns=time.monotonic_ns, sleep=time.sleep):
+    """Wait until anchor plus the module clock is SETTLE_S past the marker, at most PROOF_WAIT_MAX_S."""
+    def behind():
+        return mtime + SETTLE_S - (anchor + (mono_ns() - origin_ns) / 1e9)
+    limit = mono_ns() + int(PROOF_WAIT_MAX_S * 1e9)
+    while (left := behind()) > 0 and (cap := (limit - mono_ns()) / 1e9) > 0:
+        sleep(min(left, cap))
 
 
 def exclusive_patience(env):
@@ -117,10 +131,10 @@ class Placeholder:
 class Shards(unittest.TestSuite):
     """The selected cases, run as one child process per module."""
 
-    def __init__(self, cases, groups, jobs, limit, env, after=None, patience=None):
+    def __init__(self, cases, groups, jobs, limit, env, after=None, patience=None, anchor=None):
         super().__init__(cases)
         self.groups, self.jobs, self.env = groups, jobs, env
-        self.after, self.patience = after, patience
+        self.after, self.patience, self.anchor = after, patience, anchor
         self.limit, self.peak = limit, 0
         self.exclusive = None
         self.timings = [None] * len(groups)
@@ -209,7 +223,10 @@ class Shards(unittest.TestSuite):
                 seen = marker(after, begun + patience)
                 arrived = seen is not None
                 if arrived:
-                    settle(seen.st_mtime)
+                    if self.anchor is None:
+                        settle(seen.st_mtime)
+                    else:
+                        settle_on_proof(self.anchor, origin, seen.st_mtime)
                 # Wall-clock times let the release check the order independently: the marker, then
                 # the end of its host work (its own logs), then the first exclusive module.
                 self.exclusive = dict(after=after, arrived=arrived, waited_s=round(time.monotonic() - begun, 1),
@@ -313,7 +330,7 @@ def groups(selected, selectors):
 class Runner(unittest.TextTestRunner):
     resultclass = Result
     selectors = ()
-    after = patience = None
+    after = patience = anchor = None
 
     def run(self, test):
         # A suite normally discards each child after use. Capture the exact selection first.
@@ -331,9 +348,11 @@ class Runner(unittest.TextTestRunner):
             # Only the sharded runner can hold the exclusive modules back until the marker appears.
             raise ValueError(AFTER + " needs a sharded run with more than one module")
         if sharded:
-            test = Shards(selected, plan, count, limit, dict(os.environ), self.after, self.patience)
+            test = Shards(selected, plan, count, limit, dict(os.environ), self.after, self.patience, self.anchor)
         result = super().run(test)
         result.execution = dict(jobs=count, ceiling=limit, sharded=sharded, peak=test.peak if sharded else 1)
+        if self.anchor is not None:
+            result.execution["anchor"] = self.anchor  # the start the exclusive wait was measured from (#477)
         if sharded:
             result.execution["modules"] = test.timings
             if test.exclusive is not None:
@@ -402,7 +421,13 @@ def main(output, policy, selectors):
     Runner.selectors = tuple(selectors)
     # The release's marker settings never reach a test module: take them out before discovery imports any.
     after, patience = os.environ.pop(AFTER, None), os.environ.pop(PATIENCE, None)
-    Runner.after = Runner.patience = None  # One-shot: a later call without the setting runs in the old order.
+    anchor = os.environ.pop(ANCHOR, None)
+    Runner.after = Runner.patience = Runner.anchor = None  # One-shot: a later call without the setting runs in the old order.
+    if anchor is not None:
+        value = float(anchor)
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(ANCHOR + " must be a positive wall-clock time")
+        Runner.anchor = value
     if after:
         if not os.path.isabs(after):
             raise ValueError(AFTER + " must be an absolute path")

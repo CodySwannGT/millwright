@@ -207,6 +207,9 @@ def main():
         for name in ("MW_ACCEPT_EXCLUSIVE_AFTER", "MW_ACCEPT_EXCLUSIVE_PATIENCE"):
             if os.environ.get(name):
                 env[name] = os.environ[name]
+        if os.environ.get("MW_ACCEPT_EXCLUSIVE_AFTER"):
+            # The exclusive wait is measured on the release's own terms: this start plus the module clock (#435).
+            env["MW_ACCEPT_ANCHOR"] = repr(wall)
         execution = Path(tmp) / "execution.json"
         cases = evidence / "cases.json"
         if selection:
