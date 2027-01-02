@@ -153,7 +153,8 @@ fn serve() -> Result<()> {
         });
     }
     // The in-process engine needs the controller's process settings before any request thread.
-    if engine::rust_enabled() {
+    // Also when the operator chose Python: the setting is read at each request, and can change.
+    if mw_engine::stage::entry("controller") {
         engine::prepare(&home());
     }
     // Autonomous polling is explicitly enabled by commission and local policy.
@@ -338,12 +339,16 @@ fn run() -> Result<bool> {
             ("ci", Some("history")) => ("ci_history.py", 2),
             _ => ("infrastructure.py", 0),
         };
-        // Ported helpers run in this process unless `MW_ENGINE=python` asks for the scripts.
-        if engine::rust_enabled() {
+        // Ported helpers run in this process once the stage switches them on, unless the operator
+        // chose Python (src/engine.rs).
+        let on = |entry: &str| engine::rust(&home(), entry);
+        {
             match script {
-                "ci_baseline.py" => return Ok(ci::baseline_main(&words[skip..])),
-                "ci_outcomes.py" => return Ok(ci::observe_main(&root()?, &words[skip..])),
-                "ci_collect.py" => {
+                "ci_baseline.py" if on("ci") => return Ok(ci::baseline_main(&words[skip..])),
+                "ci_outcomes.py" if on("ci") => {
+                    return Ok(ci::observe_main(&root()?, &words[skip..]));
+                }
+                "ci_collect.py" if on("ci") => {
                     // Python exits 2 on a refusal, as the script does.
                     let code = ci::collect_main(&root()?, &words[skip..]);
                     if code > 1 {
@@ -353,7 +358,7 @@ fn run() -> Result<bool> {
                     return Ok(code == 0);
                 }
                 // A value Rust cannot hold exactly goes to the script before any effect.
-                "enroll.py" => match enroll::main(&root()?, &words[skip..]) {
+                "enroll.py" if on("enroll") => match enroll::main(&root()?, &words[skip..]) {
                     Ok(code) => {
                         // Python exits 2 on a refusal or a usage error, as the script does.
                         if code > 1 {
@@ -365,18 +370,20 @@ fn run() -> Result<bool> {
                     Err(why) => engine::record(&home(), "enroll", why),
                 },
                 // A command line Rust does not reproduce goes to the script before any effect.
-                "session.py" => match session::main(&words[skip..]) {
+                "session.py" if on("session") => match session::main(&words[skip..]) {
                     Ok(ok) => return Ok(ok),
                     Err(why) => engine::record(&home(), "session", why),
                 },
-                "gateway.py" => match gateway::main(&root()?, &words[skip..]) {
+                "gateway.py" if on("gateway") => match gateway::main(&root()?, &words[skip..]) {
                     Ok(ok) => return Ok(ok),
                     Err(why) => engine::record(&home(), "gateway", why),
                 },
-                "operator_agent.py" => match operator::main(&root()?, &words[skip..]) {
-                    Ok(ok) => return Ok(ok),
-                    Err(why) => engine::record(&home(), "operator_agent", why),
-                },
+                "operator_agent.py" if on("operator") => {
+                    match operator::main(&root()?, &words[skip..]) {
+                        Ok(ok) => return Ok(ok),
+                        Err(why) => engine::record(&home(), "operator_agent", why),
+                    }
+                }
                 _ => {}
             }
         }
@@ -512,7 +519,16 @@ fn run() -> Result<bool> {
         ]);
         let mut response = command(cmd, &engine::sorted(&q))?;
         if q["op"] == "preview" && response["ok"] == true {
-            response["result"] = tunnel::start(&h, &response["result"])?;
+            response["result"] = if engine::rust(&home(), "tunnel") {
+                tunnel::start(&h, &response["result"])?
+            } else {
+                let mut tunnel = Command::new("python3");
+                tunnel
+                    .args(["-I", "-B"])
+                    .arg(root()?.join("engine/ops_tunnel.py"))
+                    .args([&h, "start"]);
+                command(tunnel, &response["result"])?
+            };
         }
         response
     } else {
@@ -533,11 +549,35 @@ fn run() -> Result<bool> {
     }
     Ok(result["ok"] == true)
 }
+/// Run `scripts/SCRIPT` as the Python engine of a local command, named `prog` as the command is, so
+/// its usage and errors read as the Rust command's do. Its exit status is the command's.
+fn script_as(install: &std::path::Path, script: &str, prog: &str, args: &[String]) -> ExitCode {
+    // exec, not runpy: argparse names the program after argv[0] only when __main__ has no spec.
+    const RUN: &str = "import sys; sys.path[:0] = [sys.argv[1], sys.argv[2]]; ref = sys.argv[3]; \
+        sys.argv = [sys.argv[4], *sys.argv[5:]]; \
+        exec(compile(open(ref, 'rb').read(), ref, 'exec'), {'__name__': '__main__', '__file__': ref})";
+    let status = Command::new("python3")
+        .args(["-I", "-B", "-c", RUN])
+        .arg(install.join("scripts"))
+        .arg(install.join("engine"))
+        .arg(install.join("scripts").join(script))
+        .arg(prog)
+        .args(args)
+        .status();
+    match status.map(|s| s.code()) {
+        Ok(Some(code)) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        Ok(None) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("python3: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
 fn main() -> ExitCode {
     // The loopback preview service that `--host ALIAS preview` starts. Internal: stdout carries
     // only its port to the parent.
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.first().is_some_and(|x| x == tunnel::SERVE) {
+    if args.first().is_some_and(|x| x == tunnel::SERVE) && mw_engine::stage::entry("tunnel") {
         return match tunnel::serve_main(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -546,15 +586,49 @@ fn main() -> ExitCode {
             }
         };
     }
-    // Local signers for independent auditors: no controller, home, network or fallback. The
-    // scripts they replace now only run these.
+    // The operator's engine choice (src/engine.rs, docs/engine.md), in every stage.
+    if args.first().is_some_and(|w| w == "engine") {
+        let (out, code) = engine::command(&home(), &args[1..]);
+        println!("{}", engine::sorted(&out));
+        return ExitCode::from(code);
+    }
+    // Local signers for independent auditors: no controller, home, network or fallback. Before
+    // their stage, or when the operator chose Python, they run the scripts they replace, under the
+    // same command name.
+    let python = |entry: &str, words: usize, script: &str, prog: &str| -> Option<ExitCode> {
+        if engine::rust(&home(), entry) {
+            return None;
+        }
+        Some(match root() {
+            Ok(install) => script_as(&install, script, prog, &args[words..]),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        })
+    };
     if args.len() >= 2 && args[0] == "metrics" && args[1] == "page" {
-        return ExitCode::from(evidence::main(&args[2..]) as u8);
+        return python(
+            "metrics_page",
+            2,
+            "evidence_page.py",
+            "millwright metrics page",
+        )
+        .unwrap_or_else(|| ExitCode::from(evidence::main(&args[2..]) as u8));
     }
     if args.len() >= 2 && args[0] == "review" && review::is_command(&args[1]) {
-        return ExitCode::from(review::main(&args[1..]) as u8);
+        return python("review", 1, "reviewer.py", "millwright review")
+            .unwrap_or_else(|| ExitCode::from(review::main(&args[1..]) as u8));
     }
     if args.first().is_some_and(|w| w == "quality-gate") {
+        if let Some(code) = python(
+            "quality_gate",
+            1,
+            "quality_gate.py",
+            "millwright quality-gate",
+        ) {
+            return code;
+        }
         return match root() {
             Ok(install) => ExitCode::from(quality::main(&install, &args[1..]) as u8),
             Err(e) => {

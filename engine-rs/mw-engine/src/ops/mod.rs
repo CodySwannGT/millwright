@@ -204,15 +204,40 @@ pub const OWNERS: &[Owner] = &[
     outside::OWNER,
 ];
 
+/// The handler of `op`, when its owner's group is switched on in this stage.
 pub fn handler(op: &str) -> Option<Handler> {
+    owner(op).map(|o| o.handle)
+}
+
+/// The owner of `op`, when its group is switched on in this stage.
+fn owner(op: &str) -> Option<&'static Owner> {
     OWNERS
         .iter()
         .find(|o| o.ops.contains(&op))
-        .map(|o| o.handle)
+        .filter(|o| crate::stage::module(o.module))
 }
 
-fn owner(op: &str) -> Option<&'static Owner> {
-    OWNERS.iter().find(|o| o.ops.contains(&op))
+/// Whether `op` has a Rust owner, switched on in this stage or not.
+pub fn owned(op: &str) -> bool {
+    OWNERS.iter().any(|o| o.ops.contains(&op))
+}
+
+/// Whether `op` and every operation its owners declare that they call have Rust owners, whatever
+/// the stage: then only the stage keeps it from Rust.
+pub fn owned_closure(op: &str) -> bool {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut stack = vec![op];
+    while let Some(next) = stack.pop() {
+        if seen.contains(&next) {
+            continue;
+        }
+        seen.push(next);
+        match OWNERS.iter().find(|o| o.ops.contains(&next)) {
+            Some(o) => stack.extend(o.calls.iter().copied()),
+            None => return false,
+        }
+    }
+    true
 }
 
 /// Rust serves `op` only if its owner and, transitively, every operation that owner may call are
@@ -236,6 +261,17 @@ pub fn served(op: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_owner_has_a_group() {
+        for o in OWNERS {
+            assert!(
+                crate::stage::MODULES.iter().any(|(m, _)| *m == o.module),
+                "{} is in no group of engine-rs/landing.json",
+                o.module
+            );
+        }
+    }
 
     #[test]
     fn each_operation_has_one_owner() {

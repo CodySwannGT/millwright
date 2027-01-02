@@ -12,12 +12,14 @@
     "engine-rs/shadow/(run\\.sh|python_entry\\.py|record\\.py|opaque\\.py|negative\\.sh)",
     "engine-rs/mw-engine/(Cargo\\.toml|src/(lib|py)\\.rs|src/py/.*|src/pylib/.*|tests/common/.*)",
     "engine-rs/mw-engine/vectors/(casefold|corpus|gen|generate|pylib|printable|tables)\\.py",
-    "engine-rs/mw-engine/vectors/(tarfile|toml|text|fnmatch|worker_io)\\.json|engine-rs/mw-engine/vectors/gen_worker_io\\.py",
+    "engine-rs/mw-engine/vectors/text\\.json",
     "engine-rs/mw-engine/tests/vectors/(common|unicode|unicode_tables)\\.py",
     "engine-rs/(PORTING\\.md|ported\\.json|routed\\.json)|Cargo\\.toml|Cargo\\.lock|\\.gitignore|src/.*|tests/engine_switch\\.rs|tests/helper\\.py",
     "\\.github/.*",
     "docs/changelog\\.json",
-    "engine-rs/mw-engine/tests/sources\\.rs"
+    "engine-rs/mw-engine/tests/sources\\.rs",
+    "engine-rs/(LANDING\\.md|landing\\.json|stage)|engine-rs/mw-engine/build\\.rs|docs/engine\\.md",
+    "tests/(test_[a-z_]+_engines|checkout_ci_collect_engines)\\.py|tests/preview_tunnel\\.rs|tests/test_code_review\\.py|docs/(code-review|feedback|guidance-facts|quality)\\.md|README\\.md"
    ]
   },
   {
@@ -51,7 +53,6 @@
     "publisher_recovery",
     "response_edits",
     "review_protocol",
-    "worker_io",
     "worker_chunks",
     "worker_transfer",
     "worker_capacity",
@@ -62,8 +63,10 @@
     "operations",
     "preview"
    ],
-   "files": [
-    "engine-rs/mw-engine/vectors/(gen_worker_receive\\.py|worker_receive\\.json)"
+   "files": [],
+   "entries": [
+    "controller",
+    "embed"
    ]
   },
   {
@@ -97,11 +100,16 @@
     "enroll_inventory",
     "project_extend",
     "quality_git",
-    "quality_assets"
+    "quality_assets",
+    "worker_io"
    ],
    "files": [
     "engine-rs/mw-engine/vectors/(port_j\\.py|gen_execution_inputs\\.py)",
-    "engine-rs/mw-engine/tests/(context_helpers|port_p_helpers)\\.rs"
+    "engine-rs/mw-engine/tests/(context_helpers|port_p_helpers)\\.rs",
+    "engine-rs/mw-engine/vectors/(gen_worker_receive\\.py|worker_receive\\.json|worker_io\\.json|gen_worker_io\\.py|toml\\.json)"
+   ],
+   "tests": [
+    "engine-rs/mw-engine/src/pylib/toml.rs"
    ]
   },
   {
@@ -168,16 +176,28 @@
     "assurance"
    ],
    "files": [
-    "docs/(feedback|guidance-facts|quality)\\.md|tests/test_feedback\\.py",
-    "engine-rs/mw-engine/vectors/(port_y\\.json|gen_port_y\\.py|gen_intent_cases\\.py)"
+    "tests/test_feedback\\.py",
+    "engine-rs/mw-engine/vectors/(port_y\\.json|gen_port_y\\.py|gen_intent_cases\\.py)",
+    "engine-rs/mw-engine/vectors/fnmatch\\.json"
+   ],
+   "tests": [
+    "engine-rs/mw-engine/src/py/fnmatch.rs"
    ]
   },
   {
    "name": "commands",
    "modules": [],
-   "files": [
-    "tests/(test_[a-z_]+_engines|checkout_ci_collect_engines)\\.py|tests/reference/.*|tests/preview_tunnel\\.rs|scripts/(evidence_page|quality_gate|reviewer)\\.py|tests/test_code_review\\.py|docs/code-review\\.md",
-    "README\\.md"
+   "files": [],
+   "entries": [
+    "tunnel",
+    "metrics_page",
+    "review",
+    "quality_gate",
+    "ci",
+    "enroll",
+    "session",
+    "gateway",
+    "operator"
    ]
   },
   {
@@ -218,7 +238,11 @@
    "files": [
     "engine-rs/mw-engine/vectors/(replay_bundle_base64|replay_bundle_validate)\\.json",
     "engine-rs/mw-engine/vectors/gen_ops\\.py|engine-rs/mw-engine/vectors/ops\\.json",
-    "engine-rs/mw-engine/tests/ops_backup_python\\.rs"
+    "engine-rs/mw-engine/tests/ops_backup_python\\.rs",
+    "engine-rs/mw-engine/vectors/tarfile\\.json"
+   ],
+   "tests": [
+    "engine-rs/mw-engine/src/pylib/tarfile.rs"
    ]
   },
   {
@@ -229,5 +253,9 @@
    ],
    "files": []
   }
- ]
+ ],
+ "unowned": {
+  "lanes\\..*": "Delivery lanes (engine/lanes.py, lane_policy.py, lane_inventory.py) stay Python's until their port (#234 step 5), which comes with the last release.",
+  "guardrail\\.(history|look|record|watch)": "Ported with the last release (guardrail_look, check_history): Python's until then."
+ }
 }

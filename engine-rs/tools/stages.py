@@ -1,0 +1,308 @@
+"""Test the build of each landing stage (engine-rs/LANDING.md), the configurations the releases of the series ship.
+
+Usage:
+  python3 -I -B engine-rs/tools/stages.py list
+      The stages this tree carries, as JSON: every group of engine-rs/landing.json up to engine-rs/stage.
+  python3 -I -B engine-rs/tools/stages.py published FOLDER
+      Install the published release into FOLDER, as .github/previous.py does, and print its binary.
+  python3 -I -B engine-rs/tools/stages.py run STAGE [--published BINARY]
+      Build STAGE (MW_LANDING_STAGE) and run, against that build: every shadow fixture (engine-rs/shadow), the
+      binary's engine_switch and preview_tunnel tests, and the Python differentials of the commands it has. With
+      --published, each entry point that the stage leaves off must hand Python exactly what the published binary
+      hands it. In the stage that switches on the operations group, an archive of each of that stage and the stage
+      before must restore with the other (needs `age`).
+
+Prints, for each shadow fixture, what Rust served and why it declined the rest. Exits 1 if anything failed.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+PLAN = json.loads((ROOT / "engine-rs/landing.json").read_text())
+GROUPS = [g["name"] for g in PLAN["groups"]]
+
+
+def stages():
+    last = (ROOT / "engine-rs/stage").read_text().strip()
+    return GROUPS[:GROUPS.index(last) + 1]
+
+
+def entries(stage):
+    on = GROUPS[:GROUPS.index(stage) + 1]
+    return {e for g in PLAN["groups"] if g["name"] in on for e in g.get("entries", [])}
+
+
+def all_entries():
+    return {e for g in PLAN["groups"] for e in g.get("entries", [])}
+
+
+def step(title, args, env=None, cwd=ROOT, check=False):
+    print(f"::group::{title}", flush=True)
+    done = subprocess.run(args, cwd=cwd, env=env)
+    print("::endgroup::", flush=True)
+    if done.returncode and check:
+        raise SystemExit(f"{title}: exit {done.returncode}")
+    return done.returncode == 0
+
+
+def build(stage, target=None):
+    env = dict(os.environ, MW_LANDING_STAGE=stage)
+    if target:
+        env["CARGO_TARGET_DIR"] = str(target)
+    step(f"Build stage {stage}", ["cargo", "build", "--locked", "-q", "-p", "millwright", "-p", "mw-shadow"], env, check=True)
+    return env
+
+
+def shadows(env):
+    """Every fixture, with the module it belongs to as --owned. The tool fails an owned operation that this stage
+    serves but Rust handed to Python, or one it served before its stage. MW_STAGE_JOBS modules run at once."""
+    from concurrent.futures import ThreadPoolExecutor
+    modules = sorted(p.name for p in (ROOT / "engine-rs/shadow").iterdir() if p.is_dir() and any(p.glob("*.jsonl")))
+    # Built once here, so that the runs do not wait for each other's build.
+    subprocess.run(["cargo", "build", "--locked", "-q", "-p", "mw-shadow"], cwd=ROOT / "engine-rs", env=env, check=True)
+
+    def one(module):
+        started = time.monotonic()
+        done = subprocess.run(["sh", str(ROOT / "engine-rs/shadow/run.sh"), module], cwd=ROOT, env=env,
+                              capture_output=True, text=True)
+        print(f"shadow {module}: {'failed' if done.returncode else 'passed'} in {time.monotonic() - started:.0f} s",
+              flush=True)
+        return module, done
+
+    failed, rows = [], []
+    with ThreadPoolExecutor(max_workers=int(os.environ.get("MW_STAGE_JOBS", "1"))) as pool:
+        results = list(pool.map(one, modules))
+    for module, done in results:
+        for line in done.stdout.splitlines():
+            name, _, report = line.partition(" ")
+            try:
+                rows.append(dict(module=module, fixture=name, **json.loads(report)))
+            except ValueError:
+                print(line)
+        if done.returncode:
+            failed.append(module)
+            print(f"shadow {module} failed:\n{done.stdout[-4000:]}{done.stderr[-4000:]}", flush=True)
+    served = sum(r.get("served_by_rust", 0) for r in rows)
+    declined = {}
+    for r in rows:
+        for code, n in r.get("declined", {}).items():
+            declined[code] = declined.get(code, 0) + n
+    print(f"Shadows: {len(rows)} fixtures, {served} requests served by Rust, declined {json.dumps(declined, sort_keys=True)}")
+    for r in rows:
+        if r.get("fell_back"):
+            print(f"  {r['module']}/{r['fixture']}: to Python {json.dumps(r['fell_back'], sort_keys=True)}, "
+                  f"declined {json.dumps(r.get('declined', {}), sort_keys=True)}")
+    return failed
+
+
+def differentials(env, binary):
+    """Before its stage a command runs its Python script, so each differential compares that with itself."""
+    tests = ROOT / "tests"
+    names = sorted(p.stem for p in [*tests.glob("test_*_engines.py"), *tests.glob("checkout_ci_collect_engines.py")])
+    return step("Differentials", ["python3", "-B", "-m", "unittest", *names],
+                dict(env, MW_BIN=str(binary), PYTHONPATH=str(tests)), cwd=tests)
+
+
+# ---- What an entry point that is off hands Python, against the published binary ----------------------------------
+
+STUB = r'''#!{python} -I
+import json, os, sys
+data = sys.stdin.buffer.read() if not os.isatty(0) else b""
+umask = os.umask(0); os.umask(umask)
+row = dict(program={program!r}, argv=sys.argv[1:], cwd=os.getcwd(), umask=umask, stdin=data.decode(errors="replace"),
+           env={{k: os.environ.get(k) for k in ("MW_HOME", "MW_ENGINE")}})
+with open(os.environ["STUB_LOG"], "a") as log:
+    log.write(json.dumps(row) + "\n")
+words = " ".join(sys.argv)
+if {program!r} == "ssh" or "controller.py" in words or "embedded.py" in words:
+    print(json.dumps(dict(ok=True, schema=1, result=dict(url="http://127.0.0.1:4567/t", expires=1, stub=True))))
+elif "ops_tunnel.py" in words:
+    print(json.dumps(dict(url="http://127.0.0.1:1/", stub=True)))
+else:
+    print("stub")
+'''
+
+# Each invocation: the entry point that decides it, its arguments, and its standard input. `metrics page`, `review` and
+# `quality-gate` are new: before their stage they run the scripts they replace (tests/test_*_engines.py).
+INVOCATIONS = [
+    ("controller", ["rpc"], {"schema": 1, "op": "status", "args": {}}),
+    ("controller", ["rpc"], {"schema": 1, "op": "record", "args": {"kind": "ticket", "id": "x"}, "request": "r-1"}),
+    ("controller", ["rpc"], {"schema": 1, "op": "ticket.submit", "args": {"project": "p", "title": "t"}}),
+    ("controller", ["rpc"], {"schema": 1, "op": "health", "args": {}}),
+    ("controller", ["status"], None),
+    ("controller", ["--pretty", "status"], None),
+    ("embed", ["embed", "status"], None),
+    ("embed", ["embed", "plan"], None),
+    ("tunnel", ["--host", "box", "preview", "--environment", "e", "--generation", "1"], None),
+    ("ci", ["ci", "baseline", "--help"], None),
+    ("enroll", ["enroll", "--help"], None),
+    ("session", ["session", "--help"], None),
+    ("gateway", ["gateway", "--help"], None),
+    ("operator", ["factory", "agent", "--help"], None),
+]
+
+
+def handed(binary, invocation, scratch):
+    """What `binary` does for one invocation with stubs for python3 and ssh: its output, and what the stubs saw."""
+    entry, args, stdin = invocation
+    shutil.rmtree(scratch, ignore_errors=True)
+    stubs, home, work = scratch / "stubs", scratch / "h/.millwright", scratch / "work"
+    for d in (stubs, home, work):
+        d.mkdir(parents=True)
+    for d in (scratch, scratch / "h", home):
+        d.chmod(0o700)
+    subprocess.run(["git", "init", "-q"], cwd=work, check=True)
+    for program in ("python3", "ssh"):
+        path = stubs / program
+        path.write_text(STUB.format(python=sys.executable, program=program))
+        path.chmod(0o755)
+    env = dict(PATH=f"{stubs}:{os.environ['PATH']}", HOME=str(scratch / "h"), MW_HOME=str(home),
+               STUB_LOG=str(scratch / "log"))
+    done = subprocess.run([str(binary), *args], cwd=work, env=env, capture_output=True, timeout=60,
+                          input=json.dumps(stdin).encode() if stdin is not None else b"")
+    root = str(Path(binary).resolve().parents[1])
+    if Path(root).name == "target":
+        root = str(Path(root).parent)
+    log = (scratch / "log").read_text() if (scratch / "log").exists() else ""
+    files = sorted((str(p.relative_to(scratch)), stat.S_IMODE(p.lstat().st_mode)) for p in scratch.rglob("*")
+                   if "/.git" not in str(p) and p.name != "log")
+
+    def plain(text):
+        return text.replace(root, "<root>").replace(str(scratch), "<scratch>")
+
+    return dict(code=done.returncode, stdout=plain(done.stdout.decode(errors="replace")),
+                stderr=plain(done.stderr.decode(errors="replace")), handed=plain(log), files=files)
+
+
+def published_check(stage, candidate, published):
+    off = all_entries() - entries(stage)
+    failed = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for n, invocation in enumerate(INVOCATIONS):
+            if invocation[0] not in off:
+                continue
+            old = handed(published, invocation, Path(tmp) / f"{n}-published")
+            new = handed(candidate, invocation, Path(tmp) / f"{n}-candidate")
+            records = [f for f, _ in new["files"] if "engine-fallbacks" in f]
+            if old != new or records:
+                failed.append(" ".join(invocation[1]))
+                print(f"Differs from the published binary: {invocation[1]}\n published {json.dumps(old)}\n "
+                      f"candidate {json.dumps(new)}", flush=True)
+    checked = sum(1 for i in INVOCATIONS if i[0] in off)
+    print(f"Published comparison: {checked} invocations of entry points this stage leaves off, {len(failed)} differ")
+    return failed
+
+
+# ---- Backups across the stage that switches on the operations group ----------------------------------------------
+
+def rpc(binary, home, op, **args):
+    done = subprocess.run([str(binary), "rpc"], input=json.dumps(dict(schema=1, op=op, args=args)), text=True,
+                          capture_output=True, env=dict(PATH=os.environ["PATH"], HOME=str(home.parent), MW_HOME=str(home)),
+                          cwd=home.parent, timeout=300)
+    reply = json.loads(done.stdout)
+    if reply.get("ok") is not True:
+        raise AssertionError((op, reply))
+    return reply["result"]
+
+
+def rows(home):
+    import sqlite3
+    db = sqlite3.connect(f"file:{home / 'state.db'}?mode=ro", uri=True)
+    try:
+        return sorted(db.execute("select kind, id from records").fetchall())
+    finally:
+        db.close()
+
+
+def home_at(folder):
+    folder.mkdir(parents=True)
+    folder.chmod(0o700)
+    return folder / "home"
+
+
+def backups(stage, current):
+    """An archive of this stage restored by the stage before, and the reverse, into fresh homes."""
+    before = GROUPS[GROUPS.index(stage) - 1]
+    target = ROOT / "target/stage-before"
+    build(before, target)
+    binaries = {stage: current, before: target / "debug/millwright"}
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        key = tmp / "key.txt"
+        subprocess.run(["age-keygen", "-o", key], check=True, capture_output=True)
+        key.chmod(0o600)
+        recipient = subprocess.run(["age-keygen", "-y", key], check=True, capture_output=True, text=True).stdout.strip()
+        for maker, reader in ((stage, before), (before, stage)):
+            source = home_at(tmp / f"{maker}-source")
+            rpc(binaries[maker], source, "setup")
+            rpc(binaries[maker], source, "profile.put", id="kept", provider="external", authorized=True,
+                model="m", expected_cost=0.002, argv=["true"], expires=int(time.time()) + 3600,
+                image="python@sha256:" + "5" * 64)
+            archive = tmp / f"{maker}.age"
+            made = rpc(binaries[maker], source, "backup", recipient=recipient, output=str(archive))
+            fresh = home_at(tmp / f"{maker}-by-{reader}")
+            rpc(binaries[reader], fresh, "setup")
+            rpc(binaries[reader], fresh, "restore", file=str(archive), identity=str(key), sha256=made["sha256"])
+            missing = set(rows(source)) - set(rows(fresh))
+            if missing or ("profile", "kept") not in rows(fresh):
+                raise AssertionError(f"{maker}'s archive restored by {reader} lacks {sorted(missing)}")
+            print(f"An archive of stage {maker} restored with stage {reader}", flush=True)
+
+
+def run(stage, published=None):
+    env = build(stage)
+    binary = ROOT / "target/debug/millwright"
+    failed = [f"shadow {m}" for m in shadows(env)]
+    tests = [t for t in ("engine_switch", "preview_tunnel") if (ROOT / "tests" / f"{t}.rs").exists()]
+    if not step("Binary tests", ["cargo", "test", "--locked", "-q", "-p", "millwright",
+                                 *[a for t in tests for a in ("--test", t)]], env):
+        failed.append("binary tests")
+    if not differentials(env, binary):
+        failed.append("differentials")
+    if published:
+        failed += [f"published {w}" for w in published_check(stage, binary, Path(published))]
+    ops_group = next(g["name"] for g in PLAN["groups"] if "ops" in g["modules"])
+    if stage == ops_group:
+        try:
+            backups(stage, binary)
+        except (AssertionError, subprocess.SubprocessError, ValueError) as error:
+            print(f"Backup across stages: {error}", flush=True)
+            failed.append("backups")
+    print(f"Stage {stage}: {'failed: ' + ', '.join(failed) if failed else 'passed'}", flush=True)
+    return not failed
+
+
+def install_published(folder):
+    sys.path.insert(0, str(ROOT / ".github"))
+    try:
+        import previous
+    finally:
+        sys.path.pop(0)
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    print(previous.previous(folder, previous.selected()))
+
+
+def main(args):
+    if args == ["list"]:
+        print(json.dumps(stages()))
+    elif len(args) == 2 and args[0] == "published":
+        install_published(args[1])
+    elif len(args) in (2, 4) and args[0] == "run" and args[1] in GROUPS:
+        published = args[3] if len(args) == 4 and args[2] == "--published" else None
+        if len(args) == 4 and not published:
+            sys.exit(__doc__)
+        sys.exit(0 if run(args[1], published) else 1)
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

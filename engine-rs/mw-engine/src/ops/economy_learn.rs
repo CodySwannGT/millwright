@@ -312,7 +312,7 @@ fn count(items: impl IntoIterator<Item = bool>) -> Value {
 fn needs(ops: &[&str]) -> Result<(), Error> {
     for op in ops {
         if !super::served(op) {
-            return Err(crate::pending(op));
+            return Err(crate::unserved(op));
         }
     }
     Ok(())

@@ -7,6 +7,42 @@ pub mod ops;
 pub mod py;
 pub mod pylib;
 
+/// The landing stage of this build (engine-rs/LANDING.md): the groups of engine-rs/landing.json that
+/// are switched on. An operation is served only when its owner's group is; an entry point outside
+/// `dispatch` runs Rust only when its group is.
+pub mod stage {
+    include!(concat!(env!("OUT_DIR"), "/stage.rs"));
+
+    /// The name of the last group this build switches on.
+    pub fn name() -> &'static str {
+        GROUPS[STAGE]
+    }
+
+    /// Whether this build serves anything in Rust. The first group carries the code only.
+    pub fn any() -> bool {
+        STAGE > 0
+    }
+
+    fn on(table: &[(&str, usize)], name: &str) -> bool {
+        table.iter().any(|(n, group)| *n == name && *group <= STAGE)
+    }
+
+    /// Whether the engine module `name` is switched on.
+    pub fn module(name: &str) -> bool {
+        on(MODULES, name)
+    }
+
+    /// Whether the entry point `name` (engine-rs/landing.json `entries`) runs Rust.
+    pub fn entry(name: &str) -> bool {
+        on(ENTRIES, name)
+    }
+
+    /// The groups switched on, first to last.
+    pub fn groups() -> &'static [&'static str] {
+        &GROUPS[..=STAGE]
+    }
+}
+
 use mw_core::{canonical, digest};
 use mw_store::{Error, FALLBACK, Open, Store, require, safe, stored, uid};
 use serde_json::{Value, json};
@@ -66,6 +102,18 @@ pub fn pending(what: &str) -> Error {
 
 const PENDING: &str = "not ported yet: ";
 
+/// `op` cannot run here: its owner's group is not switched on in this stage (`HELD`), or it has no
+/// Rust owner at all (`PENDING`). Either way the request goes to Python, before any effect.
+pub fn unserved(op: &str) -> Error {
+    if ops::owned(op) {
+        Error::new(FALLBACK, format!("{HELD}{op}"))
+    } else {
+        pending(op)
+    }
+}
+
+const HELD: &str = "held for a later stage: ";
+
 /// Python modules with a change since their port that Rust hands to Python (engine-rs/routed.json,
 /// where each entry names the change). `tests/sources.rs` keeps the two lists equal.
 pub const ROUTED: &[&str] = &["guardrail_look"];
@@ -84,7 +132,7 @@ const ROUTING: &str = "routed to Python: ";
 pub fn call(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     match ops::handler(op) {
         Some(handle) => handle(c, op, a),
-        None => Err(Error::new(FALLBACK, format!("{op} is not in Rust yet"))),
+        None => Err(unserved(op)),
     }
 }
 
@@ -96,8 +144,14 @@ pub enum Decline {
     Malformed,
     /// The service poll (`--service-poll`), still Python's.
     Timer,
-    /// The operation, or one it calls, has no Rust handler.
+    /// The operation, or one it declares that it calls, has no Rust owner.
     Unported,
+    /// The operation, or one it declares that it calls, has an owner whose group this stage does
+    /// not switch on (engine-rs/LANDING.md): expected while the series lands, and counted apart.
+    Staged,
+    /// A request reached, partway and before any effect, an operation whose group this stage
+    /// does not switch on (`unserved`). After an effect the request fails instead.
+    Held,
     /// A restricted worker or enrollment token other than an inspection token.
     Restricted,
     /// Operations kept with Python on purpose (health, tick, setup, worker slots).
@@ -119,6 +173,8 @@ impl Decline {
             Decline::Malformed => "malformed".into(),
             Decline::Timer => "timer".into(),
             Decline::Unported => "unported".into(),
+            Decline::Staged => "staged".into(),
+            Decline::Held => "held".into(),
             Decline::Restricted => "restricted".into(),
             Decline::PythonOnly => "python_only".into(),
             Decline::Store(why) => {
@@ -153,7 +209,11 @@ pub fn dispatch(q: &Value, root: &Path, home: &Path, timer: bool) -> Result<Valu
         return Err(Decline::Timer);
     }
     if !ops::served(op) {
-        return Err(Decline::Unported);
+        return Err(if ops::owned_closure(op) {
+            Decline::Staged
+        } else {
+            Decline::Unported
+        });
     }
     // Restricted workers and enrollment tokens are still Python's; inspection tokens
     // (`access.authorize`) and the keys of places outside the factory (`outside.authorize`) are
@@ -240,15 +300,22 @@ pub fn dispatch(q: &Value, root: &Path, home: &Path, timer: bool) -> Result<Valu
                 .message
                 .strip_prefix(ROUTING)
                 .and_then(|m| ROUTED.iter().find(|r| **r == m));
-            if routed.is_some() && store.committed.load(std::sync::atomic::Ordering::SeqCst) {
-                // Python would do again what this request already committed. A routing point
+            if store.committed.load(std::sync::atomic::Ordering::SeqCst) {
+                // Python would do again what this request already committed. Every hand-over
                 // must come before any effect; this one did not, so the request fails instead.
-                return Ok(failure(r, &Error::new("routed_after_effect", e.message)));
+                let code = if routed.is_some() {
+                    "routed_after_effect"
+                } else {
+                    "fallback_after_effect"
+                };
+                return Ok(failure(r, &Error::new(code, e.message)));
             }
             Err(if let Some(module) = routed {
                 Decline::Routed(module)
             } else if e.message.starts_with(PENDING) {
                 Decline::Pending
+            } else if e.message.starts_with(HELD) {
+                Decline::Held
             } else {
                 Decline::Inexact
             })

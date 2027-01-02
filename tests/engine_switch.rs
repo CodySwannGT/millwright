@@ -6,6 +6,11 @@
 //! byte for byte under a fixed clock. Here the clock is real, so a write may stamp a different
 //! second or random ID on each twin: a pair that differs only there is counted separately, and the
 //! test requires most pairs to be byte-identical. Needs `python3`, as the binary's fallback does.
+//!
+//! Every expectation follows this build's landing stage (`mw_engine::stage`, engine-rs/LANDING.md):
+//! an operation its stage does not serve goes to Python and is recorded as such, and in the first
+//! stage every request goes straight to Python with nothing recorded. Checks runs these tests for
+//! every stage (engine-rs/tools/stages.py).
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
@@ -23,6 +28,42 @@ fn record_of(home: &Path) -> PathBuf {
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// What the binary records for one owner request of `op` that Rust declines at the start, in this
+/// build's stage: `None` when Rust serves it, and also in the first stage, which hands every request
+/// to Python before the engine and records nothing.
+fn declined(op: &str) -> Option<&'static str> {
+    if !mw_engine::stage::entry("controller") || mw_engine::ops::served(op) {
+        None
+    } else if mw_engine::ops::owned_closure(op) {
+        Some("staged")
+    } else {
+        Some("unported")
+    }
+}
+
+/// Whether this build's stage serves `op` in Rust at all.
+fn served(op: &str) -> bool {
+    mw_engine::stage::entry("controller") && mw_engine::ops::served(op)
+}
+
+/// The record lines expected for `ops` in turn, when each would otherwise be served and record
+/// `otherwise` (`None`: nothing), in this build's stage.
+fn expected(ops: &[(&str, Option<&str>)]) -> Vec<(Value, Value)> {
+    ops.iter()
+        .filter_map(|(op, otherwise)| {
+            let why = if served(op) { *otherwise } else { declined(op) };
+            why.map(|w| (json!(op), json!(w)))
+        })
+        .collect()
+}
+
+fn reasons(home: &Path) -> Vec<(Value, Value)> {
+    fallbacks(home)
+        .iter()
+        .map(|l| (l["op"].clone(), l["reason"].clone()))
+        .collect()
 }
 
 /// A private scratch folder, removed afterwards.
@@ -316,7 +357,10 @@ struct Tally {
     masked: usize,
     /// Files and folders the requests created in the home, with the same private modes.
     created: usize,
+    /// Requests Rust served, or would have, but handed to Python, with a record.
     fell_back: usize,
+    /// Requests this stage does not serve, each recorded with the reason it gives (`declined`).
+    staged: usize,
 }
 
 /// Run one fixture's requests on twin homes and compare stdout after each, and the stored rows at
@@ -334,11 +378,25 @@ fn compare(fixture: &str, seed: Option<&str>) -> Tally {
         }
         // Without a request ID each side draws a random one: the comparison masks it.
         let q: Value = serde_json::from_str(line).unwrap();
+        let op = q["op"].as_str().unwrap_or_default();
         let before = fallbacks(&rust).len();
         let p = rpc(&python, &q, true);
         let r = rpc(&rust, &q, false);
-        if fallbacks(&rust).len() > before {
-            tally.fell_back += 1;
+        let added: Vec<Value> = fallbacks(&rust)[before..]
+            .iter()
+            .map(|l| l["reason"].clone())
+            .collect();
+        // Only the owner's requests are recorded (src/engine.rs): a worker or token holder's never.
+        let caller = q.get("token").is_some_and(|t| !t.is_null())
+            || q.get("restricted")
+                .is_some_and(|r| !matches!(r, Value::Null | Value::Bool(false)));
+        match declined(op).filter(|_| !caller) {
+            Some(why) => {
+                assert_eq!(added, [json!(why)], "{fixture}:{n}: {op} in this stage");
+                tally.staged += 1;
+            }
+            None if !added.is_empty() => tally.fell_back += 1,
+            None => {}
         }
         let (p, mut r) = (String::from_utf8(p).unwrap(), String::from_utf8(r).unwrap());
         assert!(!p.is_empty(), "{fixture}:{n}: Python printed nothing");
@@ -384,6 +442,12 @@ fn compare(fixture: &str, seed: Option<&str>) -> Tally {
         fallbacks(&python).is_empty(),
         "MW_ENGINE=python records nothing"
     );
+    if !mw_engine::stage::entry("controller") {
+        assert!(
+            !record_of(&rust).exists(),
+            "the first stage records nothing"
+        );
+    }
     eprintln!("{fixture}: {tally:?}");
     tally
 }
@@ -416,12 +480,13 @@ fn served_in_process_like_python() {
         total.masked += t.masked;
         total.created += t.created;
         total.fell_back += t.fell_back;
+        total.staged += t.staged;
     }
     eprintln!("total: {total:?}");
     let compared = total.exact + total.cpu + total.masked;
     assert!(compared >= 150, "{total:?}");
-    // Rust served the bulk; the fixtures' ops are all ported.
-    assert!(total.fell_back * 10 <= compared, "{total:?}");
+    // Rust served the bulk of what this stage serves.
+    assert!(total.fell_back * 10 <= compared - total.staged, "{total:?}");
 }
 
 #[test]
@@ -457,21 +522,16 @@ fn inexact_state_falls_back_to_python_and_is_recorded() {
     assert_eq!(p, out, "Python served the fallback");
     let v: Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(v["ok"], true, "{v}");
-    let lines = fallbacks(&rust);
-    assert_eq!(
-        lines
-            .iter()
-            .map(|l| (l["op"].clone(), l["reason"].clone()))
-            .collect::<Vec<_>>(),
-        [(json!("record"), json!("inexact"))]
-    );
-    let text = fs::read_to_string(record_of(&rust)).unwrap();
+    assert_eq!(reasons(&rust), expected(&[("record", Some("inexact"))]));
+    let text = fs::read_to_string(record_of(&rust)).unwrap_or_default();
     assert!(
         !text.contains("secret-title") && !text.contains("big"),
         "{text}"
     );
-    let mode = fs::metadata(record_of(&rust)).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600);
+    if record_of(&rust).exists() {
+        let mode = fs::metadata(record_of(&rust)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
     assert_eq!(state(&python), state(&rust));
     same_modes(&base, &python, &rust);
 }
@@ -506,18 +566,15 @@ fn reader_5_homes_are_served_by_python() {
         let mask = |b: &[u8]| masked(&String::from_utf8_lossy(b));
         assert_eq!(mask(&p), mask(&out), "{q}");
     }
-    let reasons: Vec<Value> = fallbacks(&rust)
-        .iter()
-        .map(|l| l["reason"].clone())
-        .collect();
+    let lanes = Some("store_reader_5_delivery_lanes");
     assert_eq!(
-        reasons,
-        [
-            json!("store_reader_5_delivery_lanes"),
-            json!("store_reader_5_delivery_lanes"),
-            json!("store_reader_5_delivery_lanes"),
-            json!("unported"),
-        ]
+        reasons(&rust),
+        expected(&[
+            ("status", lanes),
+            ("list", lanes),
+            ("record", lanes),
+            ("lanes.status", None)
+        ])
     );
     // Python serves both twins on a real clock: a second may pass between their requests.
     assert_eq!(masked(&state(&python)), masked(&state(&rust)));
@@ -583,18 +640,8 @@ fn created_files_follow_the_controller_umask() {
             serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
         assert_eq!(reply["ok"], true, "{reply}");
     }
-    // Adoption builds the index in Rust as well.
-    let served: Vec<String> = fallbacks(&rust)
-        .iter()
-        .map(|f| {
-            format!(
-                "{} {}",
-                f["op"].as_str().unwrap(),
-                f["reason"].as_str().unwrap()
-            )
-        })
-        .collect();
-    assert!(served.is_empty(), "Rust served it: {served:?}");
+    // Adoption builds the index in Rust as well, once its stage serves it.
+    assert_eq!(reasons(&rust), expected(&[("project.adopt", None)]));
     assert!(
         same_modes(&base, &python, &rust) > 10,
         "the mirror and repository were created"
@@ -641,9 +688,9 @@ fn a_linked_home_stores_resolved_paths() {
             json!(real.join("repos/demo/app.git").to_str().unwrap()),
             "{name}"
         );
-        if !py {
-            assert!(fallbacks(&home).is_empty(), "Rust served it");
-        }
+        // The record is kept beside a home that is a real folder: one reached through a link is
+        // never recorded (src/engine.rs `try_record`), whatever the stage.
+        assert!(fallbacks(&home).is_empty() && !record_of(&link).exists());
     }
 }
 
@@ -743,7 +790,7 @@ fn adaptive_routing_explains_like_python() {
     assert_eq!(reply["result"]["route"]["policy"], "adaptive", "{reply}");
     let mask = |b: &[u8]| masked(&String::from_utf8_lossy(b));
     assert_eq!(mask(&p), mask(&r));
-    assert!(fallbacks(&rust).is_empty(), "Rust served it");
+    assert_eq!(reasons(&rust), expected(&[("explain", None)]));
     assert_eq!(masked(&state(&python)), masked(&state(&rust)));
 }
 
@@ -763,7 +810,7 @@ fn migrate_is_served_in_process() {
         masked(&String::from_utf8_lossy(&p)),
         masked(&String::from_utf8_lossy(&r))
     );
-    assert!(fallbacks(&rust).is_empty(), "Rust served it");
+    assert_eq!(reasons(&rust), expected(&[("project.migrate", None)]));
     assert_eq!(masked(&state(&python)), masked(&state(&rust)));
 }
 
@@ -901,13 +948,15 @@ fn socket_controller_serves_in_process() {
     for s in &mut servers {
         terminate(&mut s.0);
     }
-    let lines = fallbacks(&rust);
+    // In the first stage nothing reaches the engine, and nothing is recorded.
+    let poll = if mw_engine::stage::entry("controller") {
+        vec![(json!("tick"), json!("timer"))]
+    } else {
+        vec![]
+    };
     assert_eq!(
-        lines
-            .iter()
-            .map(|l| (l["op"].clone(), l["reason"].clone()))
-            .collect::<Vec<_>>(),
-        [(json!("tick"), json!("timer"))],
+        reasons(&rust),
+        poll,
         "requests served in Rust, one record for the poll"
     );
     assert!(fallbacks(&python).is_empty());
@@ -928,4 +977,195 @@ impl Drop for Server {
 fn terminate(child: &mut std::process::Child) {
     let _ = Command::new("kill").arg(child.id().to_string()).status();
     let _ = child.wait();
+}
+
+/// `millwright engine` for `home`: its JSON reply.
+fn engine(home: &Path, args: &[&str]) -> Value {
+    let out = Command::new(BIN)
+        .arg("engine")
+        .args(args)
+        .env("MW_HOME", home)
+        .env_remove("MW_ENGINE")
+        .output()
+        .unwrap();
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// A home whose ticket `big` holds an integer Rust cannot represent: `record` falls back.
+fn inexact_home(dir: &Path) -> PathBuf {
+    let base = base(dir, None);
+    let r = root();
+    seed_python(
+        &base,
+        &[
+            "-c",
+            "import os, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); \
+             from core import Context; \
+             c = Context(Path(os.environ['MW_HOME']).resolve(), 'seed'); \
+             c.put('ticket', 'big', dict(title='t', size=2**70)); c.unlock(); c.close()",
+            r.join("engine").to_str().unwrap(),
+        ],
+    );
+    base
+}
+
+/// The operator's persistent choice (docs/engine.md): `millwright engine --set python` sends every
+/// request to Python with nothing recorded, until `--set rust`. A setting that is not private, or
+/// not one of the two words, also chooses Python, and `millwright engine` says so.
+#[test]
+fn the_engine_setting_sends_requests_to_python() {
+    let dir = Scratch::new("setting");
+    let base = inexact_home(&dir.0);
+    let python = twin(&base, "python");
+    let rust = twin(&base, "rust");
+    let q = json!({"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "big"}});
+    let first = mw_engine::stage::entry("controller");
+    let status = engine(&rust, &[]);
+    assert_eq!(status["ok"], true, "{status}");
+    assert_eq!(status["result"]["setting"], Value::Null);
+    assert_eq!(status["result"]["stage"], mw_engine::stage::name());
+    assert_eq!(
+        status["result"]["engine"],
+        if first { "rust" } else { "python" }
+    );
+    let set = engine(&rust, &["--set", "python"]);
+    assert_eq!(set["result"]["engine"], "python", "{set}");
+    assert_eq!(set["result"]["before"], Value::Null);
+    assert_eq!(
+        set["result"]["why"],
+        if first { "setting" } else { "stage" }
+    );
+    let setting = rust.with_file_name("rust.engine.json");
+    assert_eq!(
+        fs::read_to_string(&setting).unwrap(),
+        "{\"engine\":\"python\"}\n"
+    );
+    assert_eq!(
+        fs::metadata(&setting).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let mask = |b: &[u8]| masked(&String::from_utf8_lossy(b));
+    assert_eq!(mask(&rpc(&rust, &q, false)), mask(&rpc(&python, &q, true)));
+    assert!(!record_of(&rust).exists(), "Python's, and not recorded");
+    // Any other word, or a setting others can change, is read as Python.
+    for (text, mode) in [
+        ("{\"engine\":\"python\"}", 0o666),
+        ("{\"engine\":\"fast\"}", 0o600),
+        ("[", 0o600),
+    ] {
+        fs::write(&setting, text).unwrap();
+        fs::set_permissions(&setting, fs::Permissions::from_mode(mode)).unwrap();
+        let status = engine(&rust, &[]);
+        assert_eq!(status["result"]["setting"], "unreadable", "{text}");
+        assert_eq!(status["result"]["engine"], "python", "{text}");
+        rpc(&rust, &q, false);
+        assert!(!record_of(&rust).exists(), "{text}");
+    }
+    let usage = engine(&rust, &["--set", "fast"]);
+    assert_eq!(usage["reason"], "usage", "{usage}");
+    let back = engine(&rust, &["--set", "rust"]);
+    assert_eq!(back["result"]["before"], "unreadable", "{back}");
+    assert_eq!(back["result"]["setting"], "rust");
+    assert_eq!(mask(&rpc(&rust, &q, false)), mask(&rpc(&python, &q, true)));
+    assert_eq!(reasons(&rust), expected(&[("record", Some("inexact"))]));
+    // The checkout command reads the same setting.
+    engine(&rust, &["--set", "python"]);
+    let repo = dir.0.join("repo");
+    fs::create_dir(&repo).unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let embed = |engine: Option<&str>| {
+        let mut cmd = Command::new(BIN);
+        cmd.args(["embed", "status"])
+            .current_dir(&repo)
+            .env("MW_HOME", &rust)
+            .env_remove("MW_ENGINE");
+        if let Some(e) = engine {
+            cmd.env("MW_ENGINE", e);
+        }
+        cmd.output().unwrap().stdout
+    };
+    let before = fallbacks(&rust).len();
+    assert_eq!(embed(None), embed(Some("python")));
+    assert_eq!(fallbacks(&rust).len(), before, "nothing recorded");
+}
+
+/// The controller service reads the setting at each request: no restart is needed either way.
+#[test]
+fn a_running_controller_follows_the_setting() {
+    let dir = Scratch::new("serve-setting");
+    let home = inexact_home(&dir.0);
+    let mut cmd = Command::new(BIN);
+    cmd.arg("serve")
+        .env("MW_HOME", &home)
+        .env_remove("MW_ENGINE")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let server = Server(cmd.spawn().unwrap());
+    for _ in 0..200 {
+        if home.join("mw.sock").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(home.join("mw.sock").exists());
+    let q = json!({"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "big"}});
+    let records = || {
+        fallbacks(&home)
+            .iter()
+            .filter(|l| l["op"] == "record")
+            .count()
+    };
+    engine(&home, &["--set", "python"]);
+    let reply: Value = serde_json::from_slice(&rpc(&home, &q, false)).unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(records(), 0, "Python's, and not recorded");
+    engine(&home, &["--set", "rust"]);
+    let reply: Value = serde_json::from_slice(&rpc(&home, &q, false)).unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(records(), expected(&[("record", Some("inexact"))]).len());
+    drop(server);
+}
+
+/// The local commands that the engine replaced run their Python scripts when the operator chooses
+/// Python, under the same command name, with the same help. (Their differentials compare the rest:
+/// tests/test_*_engines.py.)
+#[test]
+fn local_commands_follow_the_setting() {
+    let dir = Scratch::new("local-setting");
+    let home = dir.0.join("home");
+    fs::create_dir(&home).unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    let run = |args: &[&str], engine: Option<&str>| {
+        let mut cmd = Command::new(BIN);
+        cmd.args(args)
+            .env("MW_HOME", &home)
+            .env("COLUMNS", "80")
+            .env_remove("MW_ENGINE")
+            .current_dir(&dir.0);
+        if let Some(e) = engine {
+            cmd.env("MW_ENGINE", e);
+        }
+        let out = cmd.output().unwrap();
+        (out.status.code(), out.stdout, out.stderr)
+    };
+    for args in [
+        &["metrics", "page", "--help"][..],
+        &["review", "prompt", "--help"],
+        &["quality-gate", "--help"],
+    ] {
+        let rust = run(args, None);
+        let python = run(args, Some("python"));
+        assert_eq!(rust, python, "{args:?}");
+        engine(&home, &["--set", "python"]);
+        assert_eq!(run(args, None), python, "{args:?} with the setting");
+        engine(&home, &["--set", "rust"]);
+    }
+    assert!(!record_of(&home).exists());
 }

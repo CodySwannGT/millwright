@@ -74,13 +74,20 @@ request: per-request CLI calls, the `serve` socket controller and its 5-second p
 declines, the unchanged `engine/controller.py` serves the request. `millwright embed ...` calls
 `ops::embedded::serve` and falls back to `engine/embedded.py` the same way.
 
-- `MW_ENGINE=python` sends everything to Python, as before the switch.
+- `millwright engine --set python` (a private `NAME.engine.json` beside the home, read at every request;
+  docs/engine.md), or `MW_ENGINE=python` for one process, sends everything to Python, as before the switch.
+- The landing stage (`mw_engine::stage`, LANDING.md) decides what can run Rust at all: owners serve only
+  when their group is on, and each entry point outside `dispatch` (`engine::rust`) only when its group is.
+  In the first stage every request goes straight to `controller.py`, with nothing recorded.
+- A fallback after the request committed fails closed (`fallback_after_effect`, or
+  `routed_after_effect`): Python never runs it a second time.
 - Before the first in-process request the binary sets what `controller.py` sets: umask 077 (Git and
   other children inherit it), `MW_HOME` in the environment and standard input at end of file.
 - Each fallback of an owner request appends `{"at", "op", "reason", "release"}` to
   `NAME.engine-fallbacks.jsonl` (0600) beside the home, e.g. `~/.millwright.engine-fallbacks.jsonl`.
   Never inside the home: retirement refuses files it does not own (`UNOWNED_MATERIAL`). Reasons are `Decline::code()`: `unported`, `timer`,
-  `restricted`, `python_only`, `store_...`, `pending`, `inexact`, `malformed`, `routed_MODULE`
+  `restricted`, `python_only`, `store_...`, `pending`, `inexact`, `malformed`, `routed_MODULE`,
+  `staged` and `held` (an owner whose landing stage is not on yet, at the start or partway)
   (below), and `panic` for an
   engine panic (reported to the caller as an interrupted operation). Worker and token requests are
   not recorded. Count them with
@@ -271,20 +278,20 @@ that removes the Python engine. That release's entry must tell auditors and oper
   `tests/test_operator_engines.py` rebuilds each case at one path for both engines and compares
   output, exit and the files left behind. The new ports read JSON with `signed_zero`, as Python's
   float keeps `-0.0`. `millwright metrics page` runs `src/evidence.rs` (from
-  `scripts/evidence_page.py`, now a shim that runs it), a local signer for independent auditors
+  `scripts/evidence_page.py`, its Python engine: the binary runs the script before the command's
+  stage and when Python is chosen), a local signer for independent auditors
   with no Python and no fallback. It takes options only in full: the script's argparse also took
   abbreviations (`--proj`), which are now a usage error (exit 2). Usage errors print the same usage
   line with a message that names no argument. `tests/test_evidence_engines.py` compares it with
-  the original script, kept verbatim in `tests/reference/`; it is not pinned, because a change to
-  the script on main now conflicts with the shim at merge. `millwright review prompt|attest|history|score`
-  runs `src/review.rs` (from `scripts/reviewer.py`, now a shim that runs it, keeping its own
+  the script, which is pinned like any ported source. `millwright review prompt|attest|history|score`
+  runs `src/review.rs` (from `scripts/reviewer.py`, its Python engine, keeping its own
   top-level usage because `millwright review` with any other word is a controller operation). The
   packet check and `prompt` work on the exact JSON tree; `attest` refuses a packet or report serde
   cannot hold exactly (an integer past 64 bits, NaN, a lone surrogate) as `invalid_review_input`
   instead of Python's `invalid_code_review` or success, so no signature rests on a rounded value;
   `score` carries such values in a form that compares as Python's do and takes its digests from
   the exact document. `tests/test_review_engines.py` compares it with the original script. `millwright
-  quality-gate ROOT` runs `src/quality.rs` (from `scripts/quality_gate.py`, now a shim) over the
+  quality-gate ROOT` runs `src/quality.rs` (from `scripts/quality_gate.py`, its Python engine) over the
   engine's `quality_git`, `quality_packs` and `guidance_facts` ports and prints the same report;
   the script's tracebacks become one line. `tests/test_quality_gate_engines.py` compares both on
   small repositories for each outcome and on this checkout. `millwright ci collect` runs
