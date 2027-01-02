@@ -1,0 +1,223 @@
+"""A finished change belongs in the repository where its project lives. Until it has been sent there, it waits."""
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from test_control import git, patch as diff
+import test_ticket_agent as shared
+from test_ticket_agent import agents, core, work
+import delivery
+import ticket_voice
+import upstream
+
+
+class NotSent(shared.Case):
+    limited, tick = shared.Agents.limited, shared.Agents.tick
+
+    def setUp(self):
+        super().setUp()
+        self.source, self.away = self.c.home / "source", self.c.home.parent / "away.git"
+        git(self.c.home, "clone", "-q", "--bare", "--no-local", str(self.source), str(self.away))
+        self.mirror = self.c.need("project", "docs")["mirrors"]["site"]
+        self.before = git(self.mirror, "rev-parse", "main")
+
+    def connect(self, *actions, **fields):
+        old = self.c.get("git_remote", "origin", {}).get("rev", 0)
+        return self.c.call("git.connect", dict(id="origin", project="docs", repo="site", actions=list(actions), url=str(self.away),
+                                               zero_charge=True, expected=old, **fields))
+
+    def fetch(self):
+        return self.c.call("git.fetch", dict(id="origin", expected=self.c.need("git_remote", "origin")["rev"]))
+
+    def work_on(self, *keys):
+        self.limited(*keys)
+        self.spent = False
+        self.tick(len(keys) + 1)
+
+    def developer(self, name="lesson.md", text="Never open on Sunday\n"):
+        """Somebody else merges a change where the project lives."""
+        git(self.source, "fetch", "-q", str(self.away), "main")
+        git(self.source, "reset", "-q", "--hard", "FETCH_HEAD")
+        (self.source / name).write_text(text)
+        git(self.source, "add", ".")
+        git(self.source, "commit", "-qm", "a developer's change")
+        git(self.source, "push", "-q", str(self.away), "HEAD:main")
+
+    def send(self, key):
+        found = self.c.call("run", dict(ticket=self.of(key)["id"], until="verify"))
+        self.assertEqual(found["state"], "integrating")
+        return self.c.call("git.publish", dict(id="origin", candidate=found["candidate"], expected=self.c.need("git_remote", "origin")["rev"]))
+
+    def health(self):
+        found = self.c.call("health", {})
+        self.assertNotIn("not_sent", str(found["alerts"]))  # An alert would hold up updates of the whole factory.
+        return [(x["project"], x["repository"], x["state"], x["tickets"]) for x in found.get("not_sent", [])]
+
+    def ids(self, *keys):
+        return sorted(self.of(key)["id"] for key in keys)
+
+    def waits(self, key):
+        t = self.of(key)
+        return (t["state"], t["cause"], t["attempt"], work.counted(t)) == ("suspended", "not_sent", None, 0)
+
+    def test_a_finished_change_waits_and_is_sent_without_another_agent(self):
+        self.connect("fetch", "publish")
+        self.work_on("1", "2")
+        self.assertTrue(self.waits("1") and self.waits("2"))
+        self.tick(2, later=4000)
+        self.assertEqual(self.starts, ["1", "2"])  # Nobody starts over.
+        self.assertEqual(git(self.mirror, "rev-parse", "main"), self.before)
+        self.assertEqual(self.c.all("release"), [])
+        self.assertEqual(self.health(), [("docs", "site", "waiting", self.ids("1", "2"))])
+        said = work.explain(self.c, self.of("1"))
+        self.assertIn("git.publish", said["next"])
+        self.assertIn("suspended", said["reasons"])
+        self.assertIn("finished and checked", ticket_voice._text(self.c, self.of("1"), [], [])[0])
+
+        # Both sides still fit together, and what was finished goes on top of what somebody else did.
+        self.developer()
+        self.fetch()
+        sent = self.send("1")
+        self.assertEqual(self.starts, ["1", "2"])
+        self.assertEqual(git(self.away, "show", sent["ref"] + ":room1.html"), "Room 1 is open")
+        self.assertEqual(git(self.away, "show", sent["ref"] + ":lesson.md"), "Never open on Sunday")
+        self.assertEqual(self.health(), [("docs", "site", "waiting", self.ids("2"))])
+
+    def test_whoever_sent_it_may_go_on_with_it_as_before(self):
+        self.connect("fetch", "publish")
+        self.work_on("1")
+        self.send("1")
+        done = self.c.call("run", {"ticket": self.of("1")["id"], "continue": self.c.need("attempt", self.of("1")["attempt"])["fence"]})
+        self.assertEqual((done["state"], self.starts, self.health()), ("completed", ["1"], []))
+
+    def test_only_a_project_that_lives_elsewhere_waits(self):
+        for actions, fields, waits in (((), {}, False), (("fetch",), {}, True), (("publish",), {}, True)):
+            with self.subTest(actions=actions):
+                self.connect(*actions, **fields)
+                self.assertEqual(upstream.connected(self.c, "docs"), {"site"} if waits else set())
+                plan = self.c.call("start.set", dict(project="docs", tickets="everything", expected=0))
+                self.assertEqual("waits until somebody sends it" in plan["effect"], waits)
+                self.assertNotIn("somebody sends it", self.c.call("start.set", dict(project="docs", tickets="ask", expected=0))["effect"])
+        self.assertEqual(upstream.connected(self.c, "shop"), set())
+        # Restoring a backup switches every connection off. The project still lives where it lived.
+        self.c.put("git_remote", "origin", dict(self.c.need("git_remote", "origin"), enabled=False, actions=[]))
+        self.assertEqual(upstream.connected(self.c, "docs"), {"site"})
+        self.connect()
+        self.work_on("1")
+        self.assertEqual((self.of("1")["state"], self.health()), ("completed", []))
+        self.assertNotEqual(git(self.mirror, "rev-parse", "main"), self.before)
+
+    def test_somebody_who_wants_it_only_here_can_still_say_so(self):
+        self.connect("fetch", "publish")
+        self.work_on("1")
+        landed = self.c.call("run", dict(ticket=self.of("1")["id"], until="land"))
+        self.assertEqual((landed["state"], self.starts), ("staging", ["1"]))
+        done = self.c.call("run", {"ticket": landed["id"], "continue": self.c.need("attempt", landed["attempt"])["fence"]})
+        self.assertEqual(done["state"], "completed")  # It had begun to land, so it is finished.
+        self.assertEqual(self.health(), [("docs", "site", "only_here", self.ids("1"))])
+
+    def test_what_nobody_sent_in_time_still_needs_no_agent(self):
+        self.connect("fetch", "publish")
+        self.work_on("1")
+        for _ in range(2):
+            self.c.call("run", dict(ticket=self.of("1")["id"], until="verify"))
+            self.offset += 4000
+            self.tick()
+            self.assertTrue(self.waits("1"), self.of("1"))
+        self.send("1")
+        self.assertEqual(self.starts, ["1"])
+
+    def test_a_ticket_that_changed_since_needs_an_agent_again(self):
+        self.connect("fetch", "publish")
+        self.work_on("1")
+        t = self.of("1")
+        self.c.put("ticket", t["id"], dict(t, version=t.get("version", 0) + 1))
+        self.send("1")
+        self.assertEqual(self.starts, ["1", "1"])
+
+    def test_ready_made_edits_are_made_once(self):
+        self.connect("fetch", "publish")
+        self.limited()
+        self.spent = False
+        line = "Friday 9-18"
+        self.complete("1", acceptance=[line], verification={line: dict(path="site/hours.html", contains=line)},
+                      edits=[{"site": diff("hours.html", "Friday 9-17\n", line + "\n")}])
+        self.tick(2)
+        self.assertTrue(self.waits("1"), self.of("1"))
+        t = self.of("1")
+        self.c.put("ticket", t["id"], dict(t, version=t.get("version", 0) + 1))
+        self.assertEqual(git(self.away, "show", self.send("1")["ref"] + ":hours.html"), line)
+
+    def test_what_has_begun_to_land_is_finished(self):
+        self.connect("fetch", "publish")
+        self.work_on("1")
+        cand = self.c.need("candidate", self.of("1")["candidate"])
+        self.assertEqual(upstream.missing(self.c, cand), ["site"])
+        self.c.put("pr", cand["id"], dict(project="docs", state="landing"))
+        self.assertEqual(upstream.missing(self.c, cand), [])
+
+    def test_a_refused_start_leaves_it_waiting(self):
+        self.connect("fetch", "publish")
+        self.work_on("1")
+        t = self.of("1")
+        self.c.call("ticket.hold", dict(ticket=t["id"], expected=t["rev"], hold=True))
+        self.c.commit()
+        self.c.lock()
+        with self.assertRaises(core.Error) as caught:
+            self.c.call("run", dict(ticket=t["id"], until="verify"))
+        self.assertEqual(caught.exception.code, "ineligible")
+        self.c.db.rollback()  # As the service does after every refusal.
+        self.c.lock()
+        self.assertTrue(self.waits("1"))
+
+    def test_health_names_what_an_older_version_left_only_here(self):
+        self.connect("fetch", "publish")
+        with patch.object(upstream, "missing", lambda *_: []):
+            self.work_on("1", "2")
+        self.assertEqual([self.of(k)["state"] for k in "12"], ["completed"] * 2)
+        found = [("docs", "site", "only_here", self.ids("1", "2"))]
+        self.assertEqual(self.health(), found)
+        self.developer()
+        with self.assertRaises(core.Error) as caught:
+            self.fetch()
+        self.assertEqual(caught.exception.message, "merge-base")
+        # A release that changes no file has nothing to send.
+        p = self.c.need("project", "docs")
+        self.c.call("release.request", dict(id="SHIP", project="docs", expected=p["rev"], pins=delivery.heads(p), authorized=True))
+        self.assertEqual(self.c.call("run", dict(ticket="SHIP"))["state"], "completed")
+        self.assertEqual(self.health(), found)
+
+        # The way out that the guide describes: a branch of its own there, merged and not squashed. Then a fetch works again.
+        git(self.mirror, "push", "-q", str(self.away), "refs/heads/main:refs/heads/factory-changes")
+        git(self.source, "fetch", "-q", str(self.away), "factory-changes")
+        git(self.source, "merge", "-q", "--no-ff", "-m", "what the factory did", "FETCH_HEAD")
+        git(self.source, "push", "-q", str(self.away), "HEAD:main")
+        self.fetch()
+        self.assertEqual(self.health(), [])
+        self.assertEqual(git(self.mirror, "show", "main:lesson.md"), "Never open on Sunday")
+        self.assertEqual(git(self.mirror, "show", "main:room2.html"), "Room 2 is open")
+
+    def test_what_landed_before_the_connection_is_not_news(self):
+        self.work_on("1")
+        self.offset += 10
+        self.connect("fetch", "publish")
+        self.assertEqual(self.health(), [])
+        # Once somebody has looked there, it is known.
+        self.c.put("git_observation", core.digest(["docs", "site"]), dict(ref="refs/heads/main", pin=self.before))
+        self.assertEqual(self.health(), [("docs", "site", "only_here", self.ids("1"))])
+
+    def test_no_ticket_builds_on_one_that_does_not_land_by_itself(self):
+        self.connect("fetch", "publish")
+        self.work_on("1")
+        t = self.of("1")
+        slot = self.c.need("attempt", t["last_attempt"])
+        with patch.object(work, "movable", lambda *_: self.fail("It was about to look for another ticket to build on.")):
+            self.assertIsNone(work.stack(self.c, t, slot))
+
+
+def load_tests(*_):
+    return unittest.TestSuite(NotSent(name) for name in vars(NotSent) if name.startswith("test_"))
+
+
+if __name__ == "__main__":
+    unittest.main()
