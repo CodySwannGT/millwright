@@ -20,6 +20,7 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+from time import monotonic
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = platform.system() + "-" + platform.machine()
@@ -273,14 +274,14 @@ def practice(answer):
 
 def qualify(root, m, prefix, window):
     """Check a new version in full beside the running one. Repeat only a check that was cut off, from its start."""
-    started = time.monotonic()
+    started = monotonic()
     for tries in range(1, TRIES + 1):
         try:
             return dict(probe(root, m, commission=True), tries=tries)
         except Held as e:
             if e.cause != "practice_check_cut_off":
                 raise
-            if tries == TRIES or time.monotonic() - started > PATIENCE:
+            if tries == TRIES or monotonic() - started > PATIENCE:
                 raise Held(e.cause, f"{e} (full checks: {tries})") from e
             print("full check cut off, trying again:", e, file=sys.stderr, flush=True)
         check_window(prefix, window)

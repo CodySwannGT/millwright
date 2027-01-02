@@ -179,7 +179,7 @@ class Limits(unittest.TestCase):
             begun.append(now[0] - 1000)
             now[0] = 1000.0 + ends[len(begun) - 1]
             raise release.Held("practice_check_cut_off", "no answer")
-        with (patch.object(release, "probe", probe), patch.object(release.time, "monotonic", lambda: now[0]),
+        with (patch.object(release, "probe", probe), patch.object(release, "monotonic", lambda: now[0]),
               patch("sys.stderr"), self.assertRaises(release.Held) as caught):
             release.qualify(Path("version"), {}, Path("prefix"), None)
         self.assertEqual(str(caught.exception), f"no answer (full checks: {len(begun)})")
