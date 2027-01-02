@@ -42,9 +42,26 @@ def make(name, subject, *extra):
         "-out", str(certs / (name + ".pem")), *extra)
 
 
+def expired(name, subject, *extra):
+    """A certificate that expired in 2021. `req` sets past dates only from OpenSSL 3.4 (`-not_before`), so
+    `ca -selfsign` signs the request with its own key and dates, adding no extension but the request's."""
+    ca = certs / "ca"
+    ca.mkdir(mode=0o700)
+    (ca / "index.txt").write_text("")
+    (ca / "serial").write_text("01\n")
+    (ca / "ca.cnf").write_text(
+        f"[ca]\ndefault_ca = d\n[d]\ndatabase = {ca / 'index.txt'}\nnew_certs_dir = {ca}\nserial = {ca / 'serial'}\n"
+        "default_md = sha256\npolicy = p\ncopy_extensions = copy\nunique_subject = no\nx509_extensions = ext\n"
+        "[p]\ncommonName = supplied\n[ext]\n")
+    key, request = certs / (name + ".key"), ca / (name + ".csr")
+    run("req", "-config", str(plain), "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+        "-sha256", "-subj", "/CN=" + subject, "-keyout", str(key), "-out", str(request), *extra)
+    run("ca", "-batch", "-config", str(ca / "ca.cnf"), "-selfsign", "-keyfile", str(key), "-in", str(request),
+        "-startdate", "20200101000000Z", "-enddate", "20210101000000Z", "-notext", "-out", str(certs / (name + ".pem")))
+
+
 make("server", "gateway", "-days", "30", "-addext", "subjectAltName=IP:127.0.0.1")
-make("expired", "gateway", "-not_before", "20200101000000Z", "-not_after", "20210101000000Z",
-     "-addext", "subjectAltName=IP:127.0.0.1")
+expired("expired", "gateway", "-addext", "subjectAltName=IP:127.0.0.1")
 make("named", "gateway", "-days", "30", "-addext", "subjectAltName=DNS:localhost")
 make("other", "gateway", "-days", "30", "-addext", "subjectAltName=IP:127.0.0.1")
 # The controller's identity, as gateway_remote.identity makes it (RSA, client authentication only).

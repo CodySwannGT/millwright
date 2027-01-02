@@ -102,12 +102,42 @@ def shadows(env):
     return failed
 
 
-def differentials(env, binary):
-    """Before its stage a command runs its Python script, so each differential compares that with itself."""
+# Each Python differential and the entry point whose Rust it compares with the script.
+DIFFERENTIALS = {
+    "test_ci_engines": "ci", "checkout_ci_collect_engines": "ci", "test_enroll_engines": "enroll",
+    "test_session_engines": "session", "test_gateway_engines": "gateway", "test_gateway_remote_engines": "gateway",
+    "test_operator_engines": "operator", "test_evidence_engines": "metrics_page", "test_review_engines": "review",
+    "test_quality_gate_engines": "quality_gate",
+}
+# New commands: before their stage they run the scripts they replace, which is what their differentials compare the
+# binary with. So those run in every stage. An older command that is off hands the script its arguments, as the
+# published binary does (published_check), and there is no Rust to compare.
+NEW = {"metrics_page", "review", "quality_gate"}
+
+
+def differentials(stage, env, binary):
+    """The differentials of the entry points this stage switches on, and those of the new commands."""
     tests = ROOT / "tests"
-    names = sorted(p.stem for p in [*tests.glob("test_*_engines.py"), *tests.glob("checkout_ci_collect_engines.py")])
-    return step("Differentials", ["python3", "-B", "-m", "unittest", *names],
-                dict(env, MW_BIN=str(binary), PYTHONPATH=str(tests)), cwd=tests)
+    found = sorted(p.stem for p in [*tests.glob("test_*_engines.py"), *tests.glob("checkout_ci_collect_engines.py")])
+    unknown = [n for n in found if n not in DIFFERENTIALS]
+    if unknown:
+        raise SystemExit(f"Differentials with no entry point in stages.py DIFFERENTIALS: {unknown}")
+    names = [n for n in found if DIFFERENTIALS[n] in entries(stage) | NEW]
+    print(f"Differentials of stage {stage}: {' '.join(names)}", flush=True)
+    # Scripts that call the controller look for bin/millwright in their checkout (scripts/ci_outcomes.py), as in an
+    # installed copy. Give them this stage's binary for the run, unless the checkout has its own.
+    link = ROOT / "bin/millwright"
+    made = not os.path.lexists(link) and not (ROOT / "bin").exists()
+    if made:
+        link.parent.mkdir()
+        link.symlink_to(binary)
+    try:
+        return step("Differentials", ["python3", "-B", "-m", "unittest", *names],
+                    dict(env, MW_BIN=str(binary), MW_DEBUG_BIN=str(binary), PYTHONPATH=str(tests)), cwd=tests)
+    finally:
+        if made:
+            link.unlink()
+            link.parent.rmdir()
 
 
 # ---- What an entry point that is off hands Python, against the published binary ----------------------------------
@@ -142,10 +172,16 @@ INVOCATIONS = [
     ("embed", ["embed", "plan"], None),
     ("tunnel", ["--host", "box", "preview", "--environment", "e", "--generation", "1"], None),
     ("ci", ["ci", "baseline", "--help"], None),
+    ("ci", ["ci", "observe", "Sample/Garden", "--project", "garden", "--objective", "speed", "--record"], None),
+    ("ci", ["ci", "collect", "--project", "garden", "--repository-id", "37"], None),
     ("enroll", ["enroll", "--help"], None),
+    ("enroll", ["enroll", "--local", "Builder/Garden"], None),
     ("session", ["session", "--help"], None),
+    ("session", ["session", "start", "--ticket", "T-1"], None),
     ("gateway", ["gateway", "--help"], None),
+    ("gateway", ["gateway", "identity", "--home", "client"], None),
     ("operator", ["factory", "agent", "--help"], None),
+    ("operator", ["factory", "agent", "install"], None),
 ]
 
 
@@ -232,9 +268,17 @@ def backups(stage, current):
     before = GROUPS[GROUPS.index(stage) - 1]
     target = ROOT / "target/stage-before"
     build(before, target)
-    binaries = {stage: current, before: target / "debug/millwright"}
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
+        # The binary finds its engine beside it: bin/millwright in an installed copy, target/debug in the checkout.
+        # Give the earlier stage's binary an installed copy of this checkout.
+        install = tmp / "before-install"
+        (install / "bin").mkdir(parents=True)
+        for entry in ROOT.iterdir():
+            if entry.name not in ("target", "bin", ".git"):
+                (install / entry.name).symlink_to(entry)
+        shutil.copy2(target / "debug/millwright", install / "bin/millwright")
+        binaries = {stage: current, before: install / "bin/millwright"}
         key = tmp / "key.txt"
         subprocess.run(["age-keygen", "-o", key], check=True, capture_output=True)
         key.chmod(0o600)
@@ -250,7 +294,8 @@ def backups(stage, current):
             fresh = home_at(tmp / f"{maker}-by-{reader}")
             rpc(binaries[reader], fresh, "setup")
             rpc(binaries[reader], fresh, "restore", file=str(archive), identity=str(key), sha256=made["sha256"])
-            missing = set(rows(source)) - set(rows(fresh))
+            # The backup's own receipt is stored after the archive is sealed, so no archive holds it.
+            missing = set(rows(source)) - set(rows(fresh)) - {("backup", made["id"])}
             if missing or ("profile", "kept") not in rows(fresh):
                 raise AssertionError(f"{maker}'s archive restored by {reader} lacks {sorted(missing)}")
             print(f"An archive of stage {maker} restored with stage {reader}", flush=True)
@@ -260,11 +305,13 @@ def run(stage, published=None):
     env = build(stage)
     binary = ROOT / "target/debug/millwright"
     failed = [f"shadow {m}" for m in shadows(env)]
-    tests = [t for t in ("engine_switch", "preview_tunnel") if (ROOT / "tests" / f"{t}.rs").exists()]
+    # preview_tunnel compares the tunnel's Rust with Python: before the tunnel's stage there is none.
+    tests = [t for t in ("engine_switch", "preview_tunnel") if (ROOT / "tests" / f"{t}.rs").exists()
+             and (t != "preview_tunnel" or "tunnel" in entries(stage))]
     if not step("Binary tests", ["cargo", "test", "--locked", "-q", "-p", "millwright",
                                  *[a for t in tests for a in ("--test", t)]], env):
         failed.append("binary tests")
-    if not differentials(env, binary):
+    if not differentials(stage, env, binary):
         failed.append("differentials")
     if published:
         failed += [f"published {w}" for w in published_check(stage, binary, Path(published))]

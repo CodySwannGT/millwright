@@ -199,9 +199,13 @@ fn masked(text: &str) -> String {
 
 /// `"cpu_seconds":N` masked: process CPU time is measured, never reproducible.
 fn cpu_masked(text: &str) -> String {
+    number_masked(text, "cpu_seconds", "<cpu>")
+}
+
+/// Every number after `"key":` replaced with `label`, also inside stored JSON text where the quotes
+/// are escaped.
+fn number_masked(text: &str, key: &str, label: &str) -> String {
     let mut text = text.to_string();
-    // `"cpu_seconds":N`, also inside stored JSON text where the quotes are escaped.
-    let key = "cpu_seconds";
     let mut from = 0;
     while let Some(at) = text[from..].find(key) {
         let mut start = from + at + key.len();
@@ -212,7 +216,9 @@ fn cpu_masked(text: &str) -> String {
             + text[start..]
                 .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == 'e' || c == '-'))
                 .unwrap_or(text.len() - start);
-        text.replace_range(start..end, "<cpu>");
+        if end > start {
+            text.replace_range(start..end, label);
+        }
         from = start;
     }
     text
@@ -788,10 +794,27 @@ fn adaptive_routing_explains_like_python() {
     let reply: Value = serde_json::from_slice(&r).unwrap();
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["result"]["route"]["policy"], "adaptive", "{reply}");
-    let mask = |b: &[u8]| masked(&String::from_utf8_lossy(b));
-    assert_eq!(mask(&p), mask(&r));
+    // One value is masked: `result.route.limits.storage`, the route's storage limit. It is
+    // `min(left, free)` with `free = shutil.disk_usage(home).free` (engine/economy.py), read by
+    // each twin in turn, so on a busy filesystem the two readings differ. It is the reply's only
+    // `storage` number, and the same reply kept for the request ID is the stored state's only
+    // one. Everything else is compared byte for byte.
+    let free = |text: &str| {
+        let masked = number_masked(text, "storage", "<free space>");
+        assert_eq!(masked.matches("<free space>").count(), 1, "{text}");
+        masked
+    };
+    let reply_of = |b: &[u8]| {
+        let reply: Value = serde_json::from_slice(b).unwrap();
+        assert!(
+            reply["result"]["route"]["limits"]["storage"].is_u64(),
+            "{reply}"
+        );
+        free(&masked(&String::from_utf8_lossy(b)))
+    };
+    assert_eq!(reply_of(&p), reply_of(&r));
     assert_eq!(reasons(&rust), expected(&[("explain", None)]));
-    assert_eq!(masked(&state(&python)), masked(&state(&rust)));
+    assert_eq!(free(&masked(&state(&python))), free(&masked(&state(&rust))));
 }
 
 /// `project.migrate` is served in Rust (its migration authority's HTTPS request is ported), with
