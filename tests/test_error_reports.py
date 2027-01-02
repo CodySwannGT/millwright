@@ -1,10 +1,17 @@
 """An error is reported from outside, and gets fixed with nobody touching it. From the signed report to the finished change."""
 import hmac
+import sys
 import unittest
 from unittest.mock import patch
 
 import test_ticket_agent as shared
 from test_ticket_agent import agents, core, ticket_start, work
+
+sys.path.insert(0, str(shared.Path(__file__).resolve().parents[1] / "engine"))
+try:
+    import ticket_prepare
+finally:
+    sys.path.pop(0)
 
 CLAIM, OTHER = "People see when we are open on Saturday", "People can call us"
 KEY = "s" * 40
@@ -258,6 +265,25 @@ class Alone(Reports):
         self.begin("3")
         self.wanted("4")
         self.begin("4")
+
+    def test_an_error_is_got_ready_when_there_is_no_time_left_for_other_tickets(self):
+        """An error that nobody has explained to the factory has to be read by an agent first, like any other ticket."""
+        self.agent("reader", roles=["foreman"], projects=["docs"])
+        self.set(limits=dict(ticket_seconds=900, day_seconds=3600),
+                 agent=dict(profile="reader", revision=self.c.need("profile", "reader")["rev"], until=core.now() + 10**5, seconds=600))
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True, paused=False))
+        self.issue("1", title="Saturday hours", body="Saturday is missing")
+        self.sync()
+
+        def read(seconds):
+            with patch.object(ticket_start.Usage, "of", return_value=dict(tickets={"another"}, seconds=seconds, cash=0)):
+                ticket_prepare.schedule(self.c)
+            return {t["consultation"]["prepares"] for t in self.c.all("ticket") if t["source"] == "ticket.prepare"}
+
+        self.assertEqual(read(1801), set())
+        error = self.report(metric="never-seen")["ticket"]
+        self.assertEqual(read(2701), set(), "What the owner allowed for the day holds for errors as well.")
+        self.assertEqual(read(1801), {error})
 
     def test_a_place_can_be_kept_free_for_an_error_which_goes_first(self):
         self.wanted("1", "2")
