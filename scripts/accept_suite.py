@@ -23,6 +23,9 @@ import warnings
 JOBS = "MW_ACCEPT_JOBS"
 AFTER = "MW_ACCEPT_EXCLUSIVE_AFTER"  # a path written when concurrent host work has finished
 PATIENCE = "MW_ACCEPT_EXCLUSIVE_PATIENCE"  # seconds to wait for it; if it never appears the exclusive modules fail as not run
+# After the marker appears, the exclusive modules wait until it is this old (#435). The release proves the order
+# from file times with a few seconds of slack; without the wait a right order could be refused.
+SETTLE_S = 10.0
 
 
 def inventory(test):
@@ -54,6 +57,15 @@ def marker(path, deadline):
             return seen
         time.sleep(min(2.0, left))
     return None  # A marker first seen after the deadline does not count.
+
+
+def settle(mtime, now=time.time, sleep=time.sleep):
+    """Wait until the marker is SETTLE_S old by the wall clock. A marker dated in the future waits SETTLE_S at most."""
+    while True:
+        left = min(SETTLE_S, mtime + SETTLE_S - now())
+        if left <= 0:
+            return
+        sleep(left)
 
 
 def exclusive_patience(env):
@@ -198,6 +210,8 @@ class Shards(unittest.TestSuite):
                 begun = time.monotonic()
                 seen = marker(after, begun + patience)
                 arrived = seen is not None
+                if arrived:
+                    settle(seen.st_mtime)
                 # Wall-clock times let the release check the order independently: the marker, then
                 # the end of its host work (its own logs), then the first exclusive module.
                 self.exclusive = dict(after=after, arrived=arrived, waited_s=round(time.monotonic() - begun, 1),

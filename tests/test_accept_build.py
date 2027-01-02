@@ -524,6 +524,30 @@ class ParallelCases(unittest.TestCase):
         self.assertEqual(timing["exclusive"]["after"], str(marker))
         self.assertEqual(timing["exclusive"]["modules"], ["test_gamma"])
         self.assertLessEqual(timing["exclusive"]["marker_mtime"], timing["exclusive"]["started_at"])
+        # The exclusive module starts only once the marker is SETTLE_S old (#435).
+        self.assertGreaterEqual(timing["exclusive"]["started_at"] - timing["exclusive"]["marker_mtime"],
+                                suite.SETTLE_S)
+
+    def test_exclusive_modules_wait_until_the_marker_is_settled(self):
+        """#435: the release proves the order from file times with a few seconds of slack, so the wait is pinned."""
+        self.assertEqual(suite.SETTLE_S, 10.0)
+        for mtime, start, expected in ((100.0, 100.0, [10.0]), (100.0, 104.0, [6.0]), (100.0, 110.0, []),
+                                       (100.0, 250.0, []), (500.0, 100.0, [10.0])):
+            with self.subTest(mtime=mtime, start=start):
+                clock, slept = [start], []
+                def sleep(s):
+                    slept.append(s)
+                    clock[0] += s
+                suite.settle(mtime, now=lambda: clock[0], sleep=sleep)
+                self.assertEqual(slept, expected)
+        # A sleep that wakes early is continued until the marker is old enough.
+        clock, slept = [100.0], []
+        def short(s):
+            slept.append(s)
+            clock[0] += s / 2
+        suite.settle(100.0, now=lambda: clock[0], sleep=short)
+        self.assertGreaterEqual(clock[0], 110.0 - 1e-9)
+        self.assertEqual(slept[:2], [10.0, 5.0])
 
     def test_only_a_regular_file_seen_before_the_deadline_is_a_marker(self):
         tmp = tempfile.TemporaryDirectory()
