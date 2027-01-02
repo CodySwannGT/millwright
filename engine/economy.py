@@ -6,7 +6,9 @@ scopes and never takes a spending authorization from a forecast.
 
 import math
 import time
+import cut_off
 import economy_routes
+import spend_cap
 import worker_policy
 import os
 import shutil
@@ -137,18 +139,25 @@ def forecast(c, ticket, selected=None):
     )
 
 
+def most(t):
+    """What a ticket may use. `compute` counts the same seconds a second time. Whoever chose only `seconds` can use all of them."""
+    budget = t.get("budget", {})
+    seconds = budget.get("seconds", LIMITS["seconds"])
+    return {**LIMITS, "compute": max(LIMITS["compute"], seconds) if numeric(seconds) else LIMITS["compute"], **budget}
+
+
 def _available(c, t, policy):
     tid = t["id"]
     scopes = [
         ("factory", policy["ceilings"][0]),
         ("project:" + t["project"], policy["ceilings"][1]),
-        ("ticket:" + tid, {**LIMITS, **t.get("budget", {})}),
+        ("ticket:" + tid, most(t)),
     ]
     parent = t.get("parent")
     while parent:
         p = c.need("ticket", parent)
         require(p["project"] == t["project"] and len(scopes) < 20, "invalid_parent")
-        scopes.append(("ticket:" + parent, {**LIMITS, **p.get("budget", {})}))
+        scopes.append(("ticket:" + parent, most(p)))
         parent = p.get("parent")
     left = policy["ceilings"][0].copy()
     ledger = c.all("reservation")
@@ -209,7 +218,14 @@ def check_storage(c, attempt_id, paths):
     return peak
 
 
-def reserve(c, ticket, attempt_id):
+def _affords(p, cash):
+    """Whether this much money is enough for one run of this agent."""
+    cap = p.get("enforced_cash") if p.get("metered") else 0
+    return numeric(cap) and cap <= cash and bool(not p.get("metered") or p.get("hard_cap_reference"))
+
+
+def reserve(c, ticket, attempt_id, moves=False):
+    """`moves` is for a run that only moves a finished change. No agent starts for that, so it needs no money. See book."""
     import feedback
     t = ticket
     require(not c.get("reservation", attempt_id), "duplicate_reservation")
@@ -227,7 +243,7 @@ def reserve(c, ticket, attempt_id):
         "budget_exhausted",
     )
     require(_checkout_floor(c, t) <= min(free, left["storage"]), "storage_budget")
-    eligible = {}
+    eligible, unpaid = {}, {}
     options = {}
     learned = c.get("choice", digest([_class(t), role]), {})
     learned = economy_routes.monitor(c, learned)
@@ -244,7 +260,6 @@ def reserve(c, ticket, attempt_id):
         used = sum(
             x["debit"]["quota"] for x in ledger if x["profile"] == name and x["at"] >= p.get("quota_start", 0)
         )
-        cap = p.get("enforced_cash") if p.get("metered") else 0
         reasons = []
         preference = worker_policy.rank(c, t, p, reasons)
         if not p.get("enabled") or role not in p.get("roles", [role]):
@@ -255,8 +270,8 @@ def reserve(c, ticket, attempt_id):
             reasons.append("unavailable")
         if t.get("mandatory") and mismatch:
             reasons.append("mandatory")
-        if not numeric(cap) or cap > left["cash"] or p.get("metered") and not p.get("hard_cap_reference"):
-            reasons.append("cash")
+        unpaid[name] = ([] if _affords(p, left["cash"]) else ["cash"]) + ([] if spend_cap.enforced(p) else [spend_cap.CAUSE])
+        reasons += [] if moves else unpaid[name]
         if used + 1 > p.get("quota", 1e12):
             reasons.append("quota")
         if p.get("quality", 1) < t.get("min_quality", 0) or not set(t.get("tools", [])) <= set(
@@ -273,7 +288,8 @@ def reserve(c, ticket, attempt_id):
                              quota_used=used, quota=p.get("quota"), window_start=p.get("quota_start"),
                              preference=preference, risk=t.get("risk"),
                              confidence="configured" if "acceptance" in p else "unknown")
-    require(eligible, "no_eligible_profile", str(options))
+    alone = [spend_cap.CAUSE] in [x["excluded"] for x in options.values()]  # Nothing else keeps one of them from working.
+    require(eligible, spend_cap.CAUSE if alone else "no_eligible_profile", str(options))
     baseline = c.get("feature_baseline", t["id"], {})
     frozen = t.get("frozen") or baseline.get("forecast")
     pricing = frozen["pricing"] if frozen else _rates(c, t, policy)
@@ -290,6 +306,7 @@ def reserve(c, ticket, attempt_id):
             c, t["project"], ledger, stratum, priors, None if mode == "adaptive" else learned,
             eligible if mode == "adaptive" and independent and weights[1] else None)
     rank = []
+    ended = cut_off.runs(c, t)
     for name, p in eligible.items():
         option = options[name]
         cost = priors[name]
@@ -309,13 +326,16 @@ def reserve(c, ticket, attempt_id):
         option["score"] = score
         preferred = (learned.get("profile") == name and learned.get("revision") == p["rev"]
                      and learned.get("until", 0) > now())
-        rank.append((option["preference"], not preferred, score, len(rank), name))
+        if name in ended:
+            option["not_finished"] = ended[name]
+        # Should the change need an agent after all, one that may start then is at hand.
+        rank.append((bool(unpaid[name]), option["preference"], ended.get(name, 0), not preferred, score, len(rank), name))
     name = min(rank)[-1]
     p = c.need("profile", name)
     bound = int(min(left["seconds"], left["compute"], p.get("timeout", 900)))
     require(bound > 0, "budget_exhausted")
     debit = dict(
-        cash=p["enforced_cash"] if p.get("metered") else 0,
+        cash=p["enforced_cash"] if p.get("metered") and not moves else 0,
         seconds=bound,
         compute=bound,
         quota=1,
@@ -369,6 +389,20 @@ def reserve(c, ticket, attempt_id):
             choice_evaluation=(learned.get("evaluation") if learned.get("profile") == name else None),
         ),
     )
+
+
+def book(c, t, attempt_id):
+    """This change was finished and only had to move, but now an agent has to work on it. Whether there is money for that."""
+    r = c.need("reservation", attempt_id)
+    p = c.need("profile", r["profile"])
+    if p.get("metered") and spend_cap.enforced(p):  # Any other one that costs money does not start at all.
+        if not _affords(p, _available(c, t, _policy(c, t["project"]))[0]["cash"]):
+            return False
+        booked = {k: dict(r[k], cash=p["enforced_cash"]) for k in ("debit", "limits")}
+        c.put("reservation", attempt_id, dict(r, **booked))
+        x = c.need("attempt", attempt_id)  # It names what was booked as well, and the agent starts only if both agree.
+        c.put("attempt", attempt_id, dict(x, route=dict(x["route"], **booked)))
+    return True
 
 
 def settle(c, ticket, attempt_id, usage):
