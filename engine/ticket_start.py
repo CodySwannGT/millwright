@@ -16,6 +16,8 @@ KIND = "ticket_start"
 DAY = 86400
 MODES = ("ask", "chosen", "everything")
 LIMITS = dict(ticket_seconds=3600, ticket_cash=0, day_tickets=20, day_seconds=28800, day_cash=0, chain=3)
+USUAL = 900  # The seconds a ticket asks for when nobody said otherwise.
+KEPT = 5  # One part in five of each day stays free for errors that a tool reports, and at least enough for one of them.
 NAMES = ("ready", "hold", "authors")
 FINISHED = ("completed", "cancelled", "rejected", "integrated", "observing")
 LANDED = (*FINISHED, "sync_pending")  # No status in the tracker keeps this back.
@@ -34,7 +36,7 @@ NEXT = {
     "start_budget": "a smaller ticket budget, or an owner's approval for this ticket",
     "start_risk": "an owner's approval for this ticket",
     "start_chain": "an owner's approval for this ticket: too many tickets came out of one another",
-    "start_day": "tomorrow's allowance, or a higher limit with start.set",
+    "start_day": "tomorrow's allowance, or a higher limit with start.set. Where a tool reports errors, a fifth of each day is kept for them",
     "on_hold": "a different status in the tracker",
     "agent_limit": "nothing. The agent used up its limit. It is tried again by itself, at most an hour later",
     "agent_stuck": "a look at the agent. It says for more than a week that its limit is used up. Sign it in again or change it with profile.put",
@@ -181,6 +183,12 @@ class Usage:
 
     def __init__(self, c):
         self.c = c
+        self.errors = {}  # The part of it that went to reported errors.
+
+    @cached_property
+    def reported(self):
+        """The projects for which a tool can report errors."""
+        return {r["project"] for r in self.c.all("route") if r.get("enabled") and "intake" in r["actions"]}
 
     @cached_property
     def projects(self):
@@ -191,20 +199,43 @@ class Usage:
         for a in self.c.all("attempt"):
             if not a.get("start"):
                 continue
-            row = found.setdefault(a["start"]["project"], dict(tickets=set(), seconds=0, cash=0))
+            rows = [found.setdefault(a["start"]["project"], dict(tickets=set(), seconds=0, cash=0))]
+            if a["start"].get("origin") == "alert":
+                rows.append(self.errors.setdefault(a["start"]["project"], dict(tickets=set(), seconds=0, cash=0)))
             # Reading a ticket takes time from the day, and is not another ticket.
             if a["started"] > since and "prepares" not in a["start"]:
-                row["tickets"].add(a["ticket"])
+                for row in rows:
+                    row["tickets"].add(a["ticket"])
             end = work.ends(a, at) if a["state"] == "active" else a.get("ended", a["expires"])
             if end > since:
                 # Of work that began earlier, only the part within these 24 hours counts. When it cost what is not known.
                 # Waiting for others is no work.
-                row["seconds"] += work.worked(dict(a, ended=end) if a["state"] != "active" else a, since)
-                row["cash"] += self.c.get("reservation", a["id"], {}).get("debit", {}).get("cash", 0)
+                for row in rows:
+                    row["seconds"] += work.worked(dict(a, ended=end) if a["state"] != "active" else a, since)
+                    row["cash"] += self.c.get("reservation", a["id"], {}).get("debit", {}).get("cash", 0)
         return found
 
     def of(self, project):
         return self.projects.get(project, dict(tickets=set(), seconds=0, cash=0))
+
+    def full(self, t, limits, seconds, cash, starts=True):
+        """Whether the day has no room for this ticket. Some of it is kept for reported errors, which cannot wait until tomorrow.
+
+        The first other ticket of a day always finds room, however small the limits are. What is done for a ticket that runs
+        already is no other ticket.
+        """
+        used = self.of(t["project"])
+        errors = self.errors.get(t["project"], dict(tickets=set(), seconds=0, cash=0))
+        others = used["tickets"] - errors["tickets"] - {t["id"]}
+        keeps = not t.get("episode") and others and t["project"] in self.reported
+        for limit, spent, more, gone, least in (
+                (limits["day_tickets"], len(used["tickets"]), int(starts and t["id"] not in used["tickets"]), len(errors["tickets"]), 0),
+                (limits["day_seconds"], used["seconds"], seconds, errors["seconds"], USUAL),
+                (limits["day_cash"], used["cash"], cash, errors["cash"], 0)):
+            kept = max(0, max(least, limit / KEPT) - gone) if keeps and more else 0
+            if spent + more > limit - kept:
+                return True
+        return False
 
 
 def held(c, t):
@@ -275,7 +306,7 @@ def reasons(c, p, t, *, admit=True, usage=None, rule=None):
     if not begun and (came <= since and t["id"] not in rule.get("included", ()) or not chosen and came <= rule.get("everything_since", 0)):
         why.append("start_waiting")
     limits, budget = rule["limits"], t.get("budget") or {}
-    seconds, cash = budget.get("seconds", 900), budget.get("cash", 0)
+    seconds, cash = budget.get("seconds", USUAL), budget.get("cash", 0)
     if not all(type(v) in (int, float) for v in (seconds, cash)):
         return ["authorization", *why, "start_budget"]
     if seconds > limits["ticket_seconds"] or cash > limits["ticket_cash"]:
@@ -285,9 +316,7 @@ def reasons(c, p, t, *, admit=True, usage=None, rule=None):
     if t.get("depth", 0) > limits["chain"]:
         why.append("start_chain")
     if admit and not why:
-        used = (usage or Usage(c)).of(p["id"])
-        if (len(used["tickets"] | {t["id"]}) > limits["day_tickets"] or used["seconds"] + seconds > limits["day_seconds"]
-                or used["cash"] + cash > limits["day_cash"]):
+        if (usage or Usage(c)).full(t, limits, seconds, cash):
             why.append("start_day")
     return ["authorization", *why] if why else []
 
@@ -525,6 +554,7 @@ def configure(c, a):
                     effect="Every ticket waits for an approval." if a["tickets"] == "ask" else
                     f"Tickets start without another approval: at most {most['day_tickets']} and "
                     f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash." +
+                    (" A fifth of that is kept for errors that a tool reports." if p["id"] in Usage(c).reported else "") +
                     (" An agent fills in what a ticket leaves out" + (
                         "." if "look" in rule else ", and looks at every finished change before it goes out.") if rule.get("agent") else
                      " A ticket that leaves something out waits for somebody to add it.") +
