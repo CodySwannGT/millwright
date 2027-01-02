@@ -498,7 +498,7 @@ class Trying(Case):
     def end(self, cause="agent_timeout", took=900, **fields):
         t = self.of("1")
         slot = work.claim(self.c, dict(ticket=t["id"]))
-        self.c.put("attempt", slot["id"], dict(slot, driver=os.getpid(), automatic=True, **fields))
+        self.c.put("attempt", slot["id"], dict(dict(slot, driver=os.getpid(), automatic=True, goes_on=True), **fields))
         booked = self.c.need("reservation", slot["id"])
         self.offset += took
         self.c.put("reservation", slot["id"], dict(booked, started_ns=booked["started_ns"] - took * 10**9))
@@ -579,6 +579,19 @@ class Trying(Case):
         t = self.of("1")
         self.c.put("ticket", t["id"], dict(t, version=t.get("version", 0) + 1))
         self.assertNotIn("not_finished", self.reserved()["alternatives"]["writer"])
+
+    def test_an_update_starts_nothing_that_was_waiting_before_it(self):
+        for cause in cut_off.ENDED:
+            with self.subTest(cause):
+                self.c.db.execute("SAVEPOINT one")
+                self.sync()
+                t = self.end(cause, goes_on=None)  # As an older version leaves it.
+                self.offset += 3600
+                self.sync()
+                self.assertEqual((self.again(t)["state"], cut_off.why(self.c, t), cut_off.pauses(self.c, t)), ("suspended", None, None))
+                self.assertEqual(ticket_voice._text(self.c, t, [], [])[0], ticket_voice.STOPPED.format(cause))
+                self.c.db.execute("ROLLBACK TO one")
+                self.c.db.execute("RELEASE one")
 
     def test_who_works_step_by_step_decides_what_comes_next(self):
         t = self.end()

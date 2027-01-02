@@ -50,8 +50,9 @@ def _last(c, t):
     last = c.get("attempt", t.get("last_attempt") or "", {})
     if t["state"] != "suspended" or t["cause"] not in (*CUT, *ENDED) or t.get("attempt") or last.get("reason") != t["cause"]:
         return None
-    # Whoever works step by step sees an agent fail and decides what comes next.
-    return None if t["cause"] in ENDED and (t["role"] != "implementation" or not last.get("automatic")) else last
+    # Whoever works step by step sees an agent fail and decides what comes next. And what an older version left for a person
+    # stays with that person: an update starts nothing that was waiting before it.
+    return None if t["cause"] in ENDED and (t["role"] != "implementation" or not (last.get("automatic") and last.get("goes_on"))) else last
 
 
 def _finished(c, t, last):

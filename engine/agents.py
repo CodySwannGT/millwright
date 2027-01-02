@@ -467,7 +467,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         require(not x.get("launching") and not x.get("launched"), "launch_reconcile")
         spec["budget"] = launch_budget(c, x, spec)
         payload = canonical(spec).encode()
-        x = c.put("attempt", x["id"], dict(x, launching=True, container=None if x.get("place") else name, guidance_selection=selection,
+        x = c.put("attempt", x["id"], dict(x, launching=True, goes_on=True, container=None if x.get("place") else name, guidance_selection=selection,
                                            launch_budget=spec["budget"], assignment=digest(payload)))
         keep = cut_off.saved(c, x["id"]) if name and t["role"] == "implementation" else None
         c.unlock()
