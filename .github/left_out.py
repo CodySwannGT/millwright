@@ -23,6 +23,10 @@ def left_out(checks, tests):
     whole = {name for name in listed(checks) if "." not in name}
     if len(whole) < 50:
         raise SystemExit("The list in checks.yml was not understood")
+    # checks.yml runs whichever engine differentials the release has, as `$engines`.
+    command = checks[checks.index(".github/smoke.py"):].partition("\n\n")[0]
+    if "$engines" in command:
+        whole |= {path.stem for path in tests.glob("test_*_engines.py")}
     modules = {path.stem for path in tests.glob("test_*.py")} - whole
     return sorted(modules, key=lambda m: (SLOW.index(m) if m in SLOW else len(SLOW), m))
 
