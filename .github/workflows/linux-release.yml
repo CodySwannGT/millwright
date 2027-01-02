@@ -15,6 +15,9 @@
 #   files of the change, and can name programs to run. The build and the tests have no network.
 # - A container sees only the folder that it has to fill. What judges the change is taken from the commit before the first
 #   container starts, and lies where none of them can write.
+# - The containers work on a clone. The checkout itself stays out of their reach, because after all steps GitHub runs git in
+#   it, outside a container: a setting in its .git could start a program there and replace what this job has kept. For the
+#   same reason no git runs in the clone outside a container.
 # - The transcript is written outside the container and keeps every line of every test. A reader need not believe a summary.
 name: Linux release tests
 on:
@@ -49,16 +52,18 @@ jobs:
           for file in .github/linux_suite.py .github/linux_tests.txt scripts/release.py; do
             git show "HEAD:$file" > "$RUNNER_TEMP/aside/${file##*/}"
           done
+          git clone -q --no-hardlinks "$PWD" "$RUNNER_TEMP/source"
+          test "$(git -C "$RUNNER_TEMP/source" rev-parse HEAD)" = "$(git rev-parse HEAD)"
       - name: Fetch what the build and the tests need
         run: |
           work="$RUNNER_TEMP/work"
           mkdir -p "$work/age" "$work/vendor"
           docker pull -q "$LINUX_IMAGE" & docker pull -q "$NPM_IMAGE"
           wait $!
-          docker run --rm -v "$PWD:/build/source" -w /build/source "$NPM_IMAGE" npm ci --ignore-scripts --no-audit --no-fund
+          docker run --rm -v "$RUNNER_TEMP/source:/build/source" -w /build/source "$NPM_IMAGE" npm ci --ignore-scripts --no-audit --no-fund
           printf '%s\n' '[source.crates-io]' 'replace-with = "vendored-sources"' '' \
             '[source.vendored-sources]' 'directory = "/work/vendor"' > "$work/frozen.toml"
-          docker run --rm -v "$PWD:/build/source:ro" -v "$work/vendor:/work/vendor" -w /build/source "$LINUX_IMAGE" \
+          docker run --rm -v "$RUNNER_TEMP/source:/build/source:ro" -v "$work/vendor:/work/vendor" -w /build/source "$LINUX_IMAGE" \
             sh -ec 'git config --global --add safe.directory /build/source; cargo vendor -q --locked /work/vendor >/dev/null'
           curl --fail --silent --show-error --retry 2 --max-time 30 \
             https://deb.debian.org/debian/pool/main/a/age/age_1.1.1-1+b3_amd64.deb -o "$work/age.deb"
@@ -66,14 +71,17 @@ jobs:
           dpkg-deb --extract "$work/age.deb" "$work/age"
       - name: Build the package as a release is built, without network
         run: |
-          docker run --rm --network none -v "$RUNNER_TEMP/work:/work:ro" -v "$PWD:/build/source" -w /build/source \
-            "$LINUX_IMAGE" sh -ec '
+          docker run --rm --network none -v "$RUNNER_TEMP/work:/work:ro" -v "$RUNNER_TEMP/source:/build/source" \
+            -w /build/source "$LINUX_IMAGE" sh -ec '
               git config --global --add safe.directory /build/source
               cargo --config /work/frozen.toml build --frozen --release
               python3 -IB scripts/release.py build --out dist --key /tmp/throwaway.pem'
-          sudo cp -R dist "$RUNNER_TEMP/out/feed" # The container wrote it as root.
-          sudo chown -hR "$(id -un)" "$RUNNER_TEMP/out/feed"
-          jq -er '"Package: " + .sha256' "$RUNNER_TEMP/out/feed/stable.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          feed="$RUNNER_TEMP/out/feed"
+          sudo cp -R "$RUNNER_TEMP/source/dist" "$feed" # The container wrote it as root.
+          sudo chown -hR "$(id -un)" "$feed"
+          # Only files. What is kept would follow a link out of the folder and publish what it finds there.
+          test ! -L "$feed" && test -d "$feed" && test -z "$(find "$feed" -mindepth 1 ! -type f)"
+          jq -er '"Package: " + .sha256' "$feed/stable.json" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install it and run the tests, without network
         run: |
           log="$RUNNER_TEMP/out/linux.log"
