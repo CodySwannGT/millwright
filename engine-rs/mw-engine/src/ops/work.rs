@@ -4022,7 +4022,7 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
         super::cut_off::resume(c)?;
         ticket_start::fill(c)?;
         super::ticket_prepare::schedule(c)?;
-        // ticket_voice.schedule has nothing to do (`tick_routes`).
+        super::ticket_voice::schedule(c)?;
         let mut eligible = Vec::new();
         let mut reads = QueueReads::default();
         let mut here = Vec::new();
@@ -4131,22 +4131,13 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
 }
 
 /// What a tick cannot do in Rust yet, found before its first effect. The request goes to Python
-/// instead: an approved examination that may be due, the factory writing on tickets and a ticket
-/// whose move may have arrived. guardrail_look.schedule and ticket_voice.schedule have nothing to
-/// do otherwise.
+/// instead: an approved examination that may be due. guardrail_look.schedule has nothing to do
+/// otherwise.
 fn tick_routes(c: &Store) -> Result<(), Error> {
     let sys = c.need("system", "instance")?;
     let paused = truthy(at(&sys, "paused")?);
     if super::guardrail_look::scheduled(c)? {
         return Err(crate::routed(super::guardrail_look::ROUTE));
-    }
-    if super::ticket_voice::scheduled(c)? {
-        return Err(crate::routed(super::ticket_voice::ROUTE));
-    }
-    for row in c.all(super::ticket_voice::KIND)? {
-        if truthy(&get(&row, "moving")?) {
-            return Err(crate::routed(super::ticket_voice::ROUTE));
-        }
     }
     if truthy(at(&sys, "autonomous")?) && !paused {
         run_routes(c, &json!({}))?;

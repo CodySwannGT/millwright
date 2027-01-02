@@ -126,7 +126,7 @@
  "engine/ticket_prepare.py": "sha256:fc5dd8fea43953aee755894d4dd31dead872a56547c8ff65f957fbb217391436",
  "engine/ticket_refinement.py": "sha256:0074b60e99de7d61344ea4e84f9d1ccff6552f5c18d3035906cb0e09279db2a0",
  "engine/ticket_start.py": "sha256:249fdf9f1897890efd1a19523674f098063916f58ce1c0e3815d090089efd19a",
- "engine/ticket_voice.py": "sha256:6a9253fb4aace376ee31c6cf750f7708892ff360fcbaa8504aed52ca43972b2e",
+ "engine/ticket_voice.py": "sha256:0ecb282a0074f00a6f6d5aca055a8f1cc861a347095983737087ffb176794fd7",
  "engine/trackers.py": "sha256:b0606db1e6507c99a9fa084879b45d057d8cf22cfacd44f80c60f138c59673b9",
  "engine/usual_words.py": "sha256:4e9785e5eb219fbcc6414bbbecaa980c0cc194f0286d4b5bef91b22eb2e590fe",
  "engine/work.py": "sha256:a9805b1a802d012c6e2ac35499679661a576bca87134197dcfd2bb481b5c1e50",

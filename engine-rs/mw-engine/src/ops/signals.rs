@@ -765,8 +765,8 @@ pub fn http(
     method: Option<&str>,
 ) -> Result<Value, Failed> {
     #[cfg(test)]
-    if let Some(answer) = fake::reply(path, body) {
-        return Ok(answer);
+    if let Some(answer) = fake::reply(path, body, method) {
+        return answer.map_err(Failed::from);
     }
     require(
         py::truthy(at(r, "enabled")?) && py::truthy(at(r, "origin")?) && path.starts_with('/'),
@@ -1476,11 +1476,6 @@ pub fn sync(c: &mut Store, r: &Value, open_only: bool) -> Result<Value, Error> {
     let rid = key_of(at(r, "id")?)?.to_string();
     let mut snapshot = false;
     let rule = super::ticket_start::watched(c, at(r, "project")?)?;
-    // A ticket the factory is moving, whose reply may have been lost: Python records that it
-    // arrived (ticket_voice), so it reads the tracker, before anything here is written.
-    if rule.is_some() && super::ticket_voice::moving(c, r)? {
-        return Err(crate::routed(super::ticket_voice::ROUTE));
-    }
     let outcome = sync_pages(c, r, &rid, open_only, &mut snapshot, rule.as_ref());
     let (e, retry) = match outcome {
         Ok(v) => return Ok(v),
@@ -5227,17 +5222,23 @@ pub fn read_ticket(c: &mut Store, r: &Value, key: &str) -> Result<Value, Error> 
 /// A stand-in for the tracker in tests that compare with Python, which patches `signals.http`.
 #[cfg(test)]
 pub(crate) mod fake {
+    use mw_store::Error;
     use serde_json::Value;
     use std::cell::RefCell;
 
-    type Reply = Box<dyn Fn(&str, Option<&Value>) -> Value>;
+    /// The path, the body and the method of a request, and what the tracker says to it.
+    type Reply = Box<dyn Fn(&str, Option<&Value>, Option<&str>) -> Result<Value, Error>>;
 
     thread_local! {
         pub(crate) static HTTP: RefCell<Option<Reply>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn reply(path: &str, body: Option<&Value>) -> Option<Value> {
-        HTTP.with(|h| h.borrow().as_ref().map(|f| f(path, body)))
+    pub(super) fn reply(
+        path: &str,
+        body: Option<&Value>,
+        method: Option<&str>,
+    ) -> Option<Result<Value, Error>> {
+        HTTP.with(|h| h.borrow().as_ref().map(|f| f(path, body, method)))
     }
 }
 
@@ -5360,16 +5361,18 @@ for case in json.loads((home / "cases.json").read_text()):
         for (i, (case, w)) in cases.iter().zip(&want).enumerate() {
             let replies = case["replies"].clone();
             fake::HTTP.with(|h| {
-                *h.borrow_mut() = Some(Box::new(move |path: &str, body: Option<&Value>| {
-                    let key = match body {
-                        None => path.to_string(),
-                        Some(b) => format!("{path}|{}", py::str(&b["variables"]["after"])),
-                    };
-                    replies
-                        .get(&key)
-                        .cloned()
-                        .unwrap_or_else(|| json!({"missing": key}))
-                }))
+                *h.borrow_mut() = Some(Box::new(
+                    move |path: &str, body: Option<&Value>, _: Option<&str>| {
+                        let key = match body {
+                            None => path.to_string(),
+                            Some(b) => format!("{path}|{}", py::str(&b["variables"]["after"])),
+                        };
+                        Ok(replies
+                            .get(&key)
+                            .cloned()
+                            .unwrap_or_else(|| json!({"missing": key})))
+                    },
+                ))
             });
             let got = show(read_ticket(
                 &mut c,

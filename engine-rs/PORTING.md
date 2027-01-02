@@ -161,6 +161,15 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
   no) in two homes with stand-ins for the agent and the tracker, Python's engine in one and this
   port in the other, and compares every record after each step; its Rust side runs in a child
   process with the comparison clock and IDs.
+  `ticket_voice` was ported in full after 1.40.64: `schedule` (in `tick`, after
+  `ticket_prepare.schedule`): listening for an answer below the question, the comment that asks
+  or says why nothing goes on, and the moves in GitHub (labels), Linear and Jira; `placed`, which
+  a read of the tracker calls, now records a move whose reply was lost (`_arrived`), so
+  `integrations.sync` no longer routes. Its test records every call of `schedule` and `placed`
+  that tests/test_ticket_voice.py makes (660 on its 70 cases, engine-rs/shadow/record.py): the
+  home as the call found it, the frozen clock, seeded IDs and each tracker request with its
+  answer. A child process makes each call again in Rust and compares the result, the requests
+  and every record and event after it (`twin::replay`).
 - `dispatch` resolves the home first, as `engine/controller.py` does with `Path(MW_HOME).resolve()`,
   so paths stored through a linked home name the real folder in both engines.
 
