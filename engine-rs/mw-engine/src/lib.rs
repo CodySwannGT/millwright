@@ -19,15 +19,19 @@ pub mod stage {
     }
 
     /// Whether this build serves anything in Rust. The first group carries the code only.
-    // STAGE is 0 in the foundation's build, where these comparisons are constant.
-    #[allow(clippy::absurd_extreme_comparisons)]
     pub fn any() -> bool {
-        STAGE > 0
+        reached(1)
     }
 
+    /// Whether the group at `index` of engine-rs/landing.json is switched on.
+    // STAGE is 0 in the foundation's build, where this comparison is constant.
     #[allow(clippy::absurd_extreme_comparisons)]
+    pub fn reached(index: usize) -> bool {
+        index <= STAGE
+    }
+
     fn on(table: &[(&str, usize)], name: &str) -> bool {
-        table.iter().any(|(n, group)| *n == name && *group <= STAGE)
+        table.iter().any(|(n, group)| *n == name && reached(*group))
     }
 
     /// Whether the engine module `name` is switched on.

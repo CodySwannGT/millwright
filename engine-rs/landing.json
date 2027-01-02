@@ -10,6 +10,7 @@
    "files": [
     "crates/.*|engine-rs/mw-store/.*|engine-rs/mw-shadow/.*|engine-rs/tools/.*",
     "engine-rs/shadow/(run\\.sh|python_entry\\.py|record\\.py|opaque\\.py|negative\\.sh)",
+    "engine-rs/shadow/core/basics\\.jsonl|engine-rs/shadow/(capabilities|guardrails|metrics|access)/(seed\\.py|inventory\\.jsonl|report\\.jsonl|queries\\.jsonl|grants\\.jsonl)",
     "engine-rs/mw-engine/(Cargo\\.toml|src/(lib|py)\\.rs|src/py/.*|src/pylib/.*|tests/common/.*)",
     "engine-rs/mw-engine/vectors/(casefold|corpus|gen|generate|pylib|printable|tables)\\.py",
     "engine-rs/mw-engine/vectors/text\\.json",
