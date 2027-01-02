@@ -138,7 +138,7 @@ branches. The jobs go with the Python engine (#234 step 6).
 ## The releases
 
 <!-- landing.py: table -->
-Sizes are MiB of the request previous.py sends, measured at fd3adbf7cb2b against 21e75e9f027d and main 21e75e9f027d.
+Sizes are MiB of the request previous.py sends, measured at 929adaa841c1 against 21e75e9f027d and main 21e75e9f027d.
 
 | # | Stage | Over the release before | Over the one before that | Files | Entry points switched on | Operations served from here |
 |---|---|---|---|---|---|---|
