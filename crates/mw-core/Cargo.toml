@@ -6,8 +6,12 @@ license = "Apache-2.0"
 publish = false
 description = "Millwright's pure decisions and encodings. No I/O, clock, environment or randomness."
 
+# The core depends on serde_json and sha2 only: serde_json for the encoding Python stores, sha2
+# because an audited SHA-256 with the processor's instructions beats a hand-written one on both
+# safety and speed.
 [dependencies]
 serde_json = { version = "=1.0.151", features = ["float_roundtrip"] }
+sha2 = "=0.10.9"
 
 [lints.rust]
 unsafe_code = "forbid"
