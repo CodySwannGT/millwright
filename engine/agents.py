@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import agent_limit
+import cut_off
 import delivery_checks as checks
 import delivery_inputs
 import economy
@@ -279,7 +280,7 @@ def native(c, p, spec, tmp, limit=None):
         cmd += ["-e", "ANTHROPIC_API_KEY" if provider == "claude" else "CODEX_API_KEY"]
     if limit is not None:
         cmd.extend(["--entrypoint", "/bin/sh"])
-        args = ["-c", worker_io.WRAPPER, "millwright", *args]
+        args = ["-c", worker_io.wrapper(name), "millwright", *args]
     return cmd + [checks.image(p), *args], name
 
 
@@ -383,6 +384,31 @@ def launch_budget(c, x, spec):
     )
 
 
+def take(c, t, x):
+    """Bring what an agent had done into the folder of its run, when it did not get to the end.
+
+    It keeps to the rules for finished work, or nothing of it is taken.
+    """
+    path, w = cut_off.saved(c, x["id"]), c.get("workspace", x["id"])
+    if not w or not path.is_file():
+        return
+    limit = w.get("source_limit", 96 << 20)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {n: str(Path(tmp) / n) for n in w["paths"]}
+            for folder in paths.values():
+                Path(folder).mkdir()
+            worker_io.receive(path.read_bytes(), paths, x["route"]["limits"]["storage"], source_limit=limit)
+            prior, files = workspace_tree(w), tree(paths, limit=limit)
+            changed = sorted(k for k in set(prior) | set(files) if prior.get(k) != files.get(k))
+            require(all(scopes.matches(k, t["scope"]) for k in changed), "scope")
+            sync_files(w["paths"], files, lambda n, h: (Path(tmp) / n).read_bytes(), prior, limit)
+        c.put("attempt", x["id"], dict(c.need("attempt", x["id"]), unfinished=changed[:cut_off.NAMES]))
+    except (Error, OSError, ValueError) as e:
+        c.event("draft_refused", x["id"], dict(project=t["project"], ticket=t["id"], code=getattr(e, "code", "unreadable")))
+    path.unlink(missing_ok=True)
+
+
 def launch(c, t, w, x, *, returned=None, expected_tree=None):
     from work import current
 
@@ -425,7 +451,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
                 spec["response"] = response_edits.offer(t["scope"], paths, prior)
             elif beside := known.put(c, t["project"], tmp):
                 spec["known"] = beside
-            spec.update(ticket_notice.offer(c, t, edits=bool(p.get("response_edits"))))
+            spec.update(ticket_notice.offer(c, t, edits=bool(p.get("response_edits"))), **cut_off.notes(c, x))
             cmd, name = native(c, p, spec, tmp, limit)
             if x.get("place"):
                 command = cmd[cmd.index(checks.image(p)) + 1:]
@@ -443,12 +469,15 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         payload = canonical(spec).encode()
         x = c.put("attempt", x["id"], dict(x, launching=True, container=None if x.get("place") else name, guidance_selection=selection,
                                            launch_budget=spec["budget"], assignment=digest(payload)))
+        keep = cut_off.saved(c, x["id"]) if name and t["role"] == "implementation" else None
         c.unlock()
         started = time.monotonic()
         try:
             sent_over = reach.job(provider, command, spec["budget"], limit, tmp, payload) if x.get("place") else payload
             raw, failure = worker_io.exchange(cmd, name, env, tmp, sent_over, spec["budget"],
-                                               source_limit=source_limit, away=bool(x.get("place")))
+                                               source_limit=source_limit, away=bool(x.get("place")), keep=keep)
+            if keep and failure:
+                worker_io.store(keep, raw)
             if name:
                 tmp = output
                 paths = {n: str(Path(tmp) / n) for n in w["paths"]}
@@ -488,7 +517,11 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         require(all(scopes.matches(k, t["scope"]) for k in changed), "scope")
         economy.check_storage(c, x["id"], paths)
         sync_files(w["paths"], files, lambda n, h: (Path(tmp) / n).read_bytes(), prior, source_limit)
-        require(not exhausted, "quota")
+        if keep:
+            keep.unlink(missing_ok=True)  # It is in the folder now.
+        if exhausted:
+            c.put("attempt", x["id"], dict(x, unfinished=sorted(changed)[:cut_off.NAMES]))
+            raise Error("quota")
         if provider != "offline":
             guidance_delivery.confirm(c, t, sent, proposed, r.get("guidance_used", []))
             ticket_notice.take(c, t, provider, raw)

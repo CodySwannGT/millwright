@@ -6,6 +6,7 @@ scopes and never takes a spending authorization from a forecast.
 
 import math
 import time
+import cut_off
 import economy_routes
 import worker_policy
 import os
@@ -290,6 +291,7 @@ def reserve(c, ticket, attempt_id):
             c, t["project"], ledger, stratum, priors, None if mode == "adaptive" else learned,
             eligible if mode == "adaptive" and independent and weights[1] else None)
     rank = []
+    ended = cut_off.runs(c, t)
     for name, p in eligible.items():
         option = options[name]
         cost = priors[name]
@@ -309,7 +311,9 @@ def reserve(c, ticket, attempt_id):
         option["score"] = score
         preferred = (learned.get("profile") == name and learned.get("revision") == p["rev"]
                      and learned.get("until", 0) > now())
-        rank.append((option["preference"], not preferred, score, len(rank), name))
+        if name in ended:
+            option["not_finished"] = ended[name]
+        rank.append((option["preference"], ended.get(name, 0), not preferred, score, len(rank), name))
     name = min(rank)[-1]
     p = c.need("profile", name)
     bound = int(min(left["seconds"], left["compute"], p.get("timeout", 900)))
