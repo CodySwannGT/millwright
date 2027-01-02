@@ -170,6 +170,36 @@ class Reasons(unittest.TestCase):
         self.assertEqual(self.left(), 1)
 
 
+class Limits(unittest.TestCase):
+    def full_checks(self, *ends):
+        """How many full checks begin when each of them is cut off after so many seconds on the clock."""
+        now, begun = [1000.0], []
+
+        def probe(root, m, commission):
+            begun.append(now[0] - 1000)
+            now[0] = 1000.0 + ends[len(begun) - 1]
+            raise release.Held("practice_check_cut_off", "no answer")
+        with (patch.object(release, "probe", probe), patch.object(release.time, "monotonic", lambda: now[0]),
+              patch("sys.stderr"), self.assertRaises(release.Held) as caught):
+            release.qualify(Path("version"), {}, Path("prefix"), None)
+        self.assertEqual(str(caught.exception), f"no answer (full checks: {len(begun)})")
+        return begun
+
+    def test_repeats_add_a_limited_time_to_an_update(self):
+        self.assertEqual(self.full_checks(40, 80, 120, 160), [0, 40, 80])
+        self.assertEqual(self.full_checks(120, 240, 360), [0, 120])
+        self.assertEqual(self.full_checks(release.PATIENCE, 290, 400), [0, release.PATIENCE])
+        self.assertEqual(self.full_checks(release.PATIENCE + 1, 290, 400), [0])
+
+    def test_a_closed_update_window_stops_the_repeats(self):
+        cut_off = release.Held("practice_check_cut_off", "no answer")
+        with (patch.object(release, "probe", side_effect=cut_off) as probe, patch("sys.stderr"),
+              patch.object(release, "check_window", side_effect=release.WindowClosed),
+              self.assertRaises(release.WindowClosed)):
+            release.qualify(Path("version"), {}, Path("prefix"), {})
+        self.assertEqual(probe.call_count, 1)
+
+
 class Practice(unittest.TestCase):
     def cause(self, **answer):
         with self.assertRaises(release.Held) as caught:
