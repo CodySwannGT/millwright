@@ -798,7 +798,8 @@ fn adaptive_routing_explains_like_python() {
     // `min(left, free)` with `free = shutil.disk_usage(home).free` (engine/economy.py), read by
     // each twin in turn, so on a busy filesystem the two readings differ. It is the reply's only
     // `storage` number, and the same reply kept for the request ID is the stored state's only
-    // one. Everything else is compared byte for byte.
+    // one. Everything else is compared byte for byte. It is masked before the clock: with 1.0 to
+    // 2.99 GB free, its 10 digits look like a timestamp.
     let free = |text: &str| {
         let masked = number_masked(text, "storage", "<free space>");
         assert_eq!(masked.matches("<free space>").count(), 1, "{text}");
@@ -810,11 +811,11 @@ fn adaptive_routing_explains_like_python() {
             reply["result"]["route"]["limits"]["storage"].is_u64(),
             "{reply}"
         );
-        free(&masked(&String::from_utf8_lossy(b)))
+        masked(&free(&String::from_utf8_lossy(b)))
     };
     assert_eq!(reply_of(&p), reply_of(&r));
     assert_eq!(reasons(&rust), expected(&[("explain", None)]));
-    assert_eq!(free(&masked(&state(&python))), free(&masked(&state(&rust))));
+    assert_eq!(masked(&free(&state(&python))), masked(&free(&state(&rust))));
 }
 
 /// `project.migrate` is served in Rust (its migration authority's HTTPS request is ported), with
@@ -960,9 +961,18 @@ fn socket_controller_serves_in_process() {
         let p = rpc(&python, &q, false);
         let r = rpc(&rust, &q, true);
         assert!(!p.is_empty());
-        // Each controller's poll writes events at its own moments: the chain head may differ.
+        // Each controller's poll writes events at its own moments: the chain head may differ, and
+        // so may the chain's length, when one controller has polled before the request and the
+        // other has not yet.
         let (p, r) = (String::from_utf8_lossy(&p), String::from_utf8_lossy(&r));
-        assert_eq!(masked(&p), masked(&r), "{line}");
+        let events = |text: &str| {
+            if q["op"] == "audit.verify" {
+                number_masked(text, "\"count\"", "<events>")
+            } else {
+                text.to_string()
+            }
+        };
+        assert_eq!(events(&masked(&p)), events(&masked(&r)), "{line}");
         exact += 1;
     }
     assert!(exact >= 5);
