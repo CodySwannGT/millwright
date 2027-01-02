@@ -405,6 +405,11 @@ fn main() -> ExitCode {
     let mut routed: BTreeMap<String, usize> = BTreeMap::new();
     let mut routed_ops: Vec<String> = Vec::new();
     let mut owned_served = 0usize;
+    // Owned requests this stage serves in Rust (`ops::served`), and declines by reason code:
+    // before its stage (engine-rs/LANDING.md) an owned operation must go to Python.
+    let mut owned_due = 0usize;
+    let mut early: Vec<String> = Vec::new();
+    let mut declined: BTreeMap<String, usize> = BTreeMap::new();
     let mut state_same = true;
     let mut responses: Vec<Option<Value>> = Vec::new();
     let compare = |differ: &mut Vec<Value>, ordinal: Option<usize>| -> bool {
@@ -445,6 +450,10 @@ fn main() -> ExitCode {
         // Only what this request creates is compared; an existing path is left for both sides.
         outputs.retain(|p| std::fs::symlink_metadata(p).is_err());
         let op = q["op"].as_str().unwrap_or("").to_string();
+        let due = owned.contains(&op.as_str()) && mw_engine::ops::served(&op);
+        if due {
+            owned_due += 1;
+        }
         // Same clock and IDs on both sides; Python children inherit them.
         reproducible(ordinal);
         let expected = on_side(&swaps, false, || python(&root, &py_at, &q)).flatten();
@@ -464,6 +473,7 @@ fn main() -> ExitCode {
                     if flag("--verbose") {
                         eprintln!("{ordinal} {op}: {}", decline.code());
                     }
+                    *declined.entry(decline.code()).or_default() += 1;
                     None
                 }
             }
@@ -476,6 +486,9 @@ fn main() -> ExitCode {
                 served += 1;
                 if owned.contains(&op.as_str()) {
                     owned_served += 1;
+                }
+                if owned.contains(&op.as_str()) && !due {
+                    early.push(op.clone());
                 }
                 let (e, a) = (normal(e), normal(a));
                 if e == a {
@@ -526,12 +539,20 @@ fn main() -> ExitCode {
     if state_same && !compare(&mut differ, None) {
         state_same = false;
     }
+    // An owned operation this stage serves that went to Python anyway: only a routed change may
+    // send it there. (One that reaches a later stage's operation partway, `held`, is not served
+    // at the start: `ops::served` follows the calls each owner declares.)
     let unserved: Vec<&String> = fell_back
         .keys()
-        .filter(|op| owned.contains(&op.as_str()) && !routed_ops.contains(op))
+        .filter(|op| {
+            owned.contains(&op.as_str()) && mw_engine::ops::served(op) && !routed_ops.contains(op)
+        })
         .collect();
-    if flag("--owned") && owned_served == 0 && routed.is_empty() {
+    if flag("--owned") && owned_due > 0 && owned_served == 0 && routed.is_empty() {
         differ.push(json!({"problem": "no request for the owned module was served by Rust"}));
+    }
+    if !early.is_empty() {
+        differ.push(json!({"problem": "owned operations served before their stage", "ops": early}));
     }
     if !unserved.is_empty() {
         differ.push(json!({"problem": "owned operations went to Python", "ops": unserved}));
@@ -545,12 +566,15 @@ fn main() -> ExitCode {
     println!(
         "{}",
         json!({"served_by_rust": served, "identical": same, "python_only": python_only,
-               "fell_back": fell_back, "routed": routed, "differences": differ,
-               "state_identical": state_same})
+               "fell_back": fell_back, "declined": declined, "routed": routed,
+               "differences": differ, "state_identical": state_same,
+               "stage": mw_engine::stage::name()})
     );
     // A fixture whose every request reaches a routed change compares Python with itself; the
     // routed count says so, and the module's other fixtures still have to be served by Rust.
-    if differ.is_empty() && (served > 0 || !routed.is_empty()) {
+    // Before the module's stage every request may go to Python: then the twins still agree.
+    let held_back = flag("--owned") && owned_due == 0;
+    if differ.is_empty() && (served > 0 || !routed.is_empty() || held_back) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

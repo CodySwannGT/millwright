@@ -152,10 +152,13 @@
  "scripts/enroll.py": "sha256:ab70bd5204a5be931999742d25f268f39d68cac4714bd2800791c6311c6dd24b",
  "scripts/enroll_github.py": "sha256:7213dfe47f578ab9e1f77fc9e389a8e21eb7ff7586065a4a3cce2c145e923895",
  "scripts/enroll_placement.py": "sha256:b5d2123e3e95dfc6a56b929ae866cdcb52476af3f6f66588660f08156249134a",
+ "scripts/evidence_page.py": "sha256:b48e604214836f0cff840b9bae037a767cfee5c427463d748d39b8d69c032166",
  "scripts/factory_common.py": "sha256:37c3636464439129c9260e1e2195275f49d084371db3218bdce089a57a73cf0a",
  "scripts/factory_login.py": "sha256:689154c0577092e8fdc00d55e1dc8dd4a8ad8b2e0ec7189a58bff7166e2e3e7d",
  "scripts/gateway.py": "sha256:da187ee71bb2f907323fbc26a30aedc3d2d840597f859000b0ab9e467de244c9",
  "scripts/gateway_remote.py": "sha256:9c78a406e6b2d016d85739a67816369821cc3450a65c6fb6170b923816cf6658",
  "scripts/operator_agent.py": "sha256:16aef13c5601c8019dc057c83708ec7496cde90bed6f6cc4630149be456e633c",
+ "scripts/quality_gate.py": "sha256:ac4b601a5e76bbd6d22a41e3f142e6cdd8ad18d45b65e077625631ed3437fd59",
+ "scripts/reviewer.py": "sha256:240e4567fe2acf6586d1d49b3da5dc2c4f67029ed615c41330aecaab94340fda",
  "scripts/session.py": "sha256:f5b111ed08263cf5d9f9efd4035a672675b6e880af720b0f905489d81964580e"
 }

@@ -333,7 +333,7 @@ fn code_of(e: &Error, default: &str) -> String {
 fn needs(ops: &[&str]) -> Result<(), Error> {
     for op in ops {
         if !super::served(op) {
-            return Err(crate::pending(op));
+            return Err(crate::unserved(op));
         }
     }
     Ok(())

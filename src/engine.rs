@@ -1,10 +1,16 @@
 //! Serving engine requests: the Rust engine (`engine-rs/mw-engine`) in-process first, the Python
 //! controller only when Rust declines before any effect (issue #234).
 //!
-//! `MW_ENGINE=python` sends every request to Python as before, so an operator can revert a factory
-//! without a rollback. Each fallback appends one line to `HOME_NAME.engine-fallbacks.jsonl` (0600)
-//! beside the home (`~/.millwright.engine-fallbacks.jsonl` for `~/.millwright`): the time, the
-//! release, the operation name and a reason code, never arguments or stored values.
+//! Which engine serves is the operator's choice (docs/engine.md): `millwright engine --set python`
+//! writes `HOME_NAME.engine.json` beside the home, and every entry point reads it each time it runs,
+//! the controller service at each request. `MW_ENGINE=python` does the same for one process. Either
+//! sends everything to Python as before, so an operator can revert a factory without a rollback.
+//! The landing stage of this build (`mw_engine::stage`, engine-rs/LANDING.md) decides which entry
+//! points can run Rust at all: in the first stage none do, and nothing here is recorded.
+//!
+//! Each fallback appends one line to `HOME_NAME.engine-fallbacks.jsonl` (0600) beside the home
+//! (`~/.millwright.engine-fallbacks.jsonl` for `~/.millwright`): the time, the release, the
+//! operation name and a reason code, never arguments or stored values.
 //!
 //! Not inside the home: the factory owns every file there. Retirement refuses a home holding a
 //! file it does not know (`UNOWNED_MATERIAL`, engine/ops_retirement.py), and callers other than the
@@ -29,9 +35,168 @@ pub const FALLBACKS: &str = ".engine-fallbacks.jsonl";
 /// Past this size the record moves to `HOME_NAME.engine-fallbacks.1.jsonl` (one older copy).
 const ROTATE: u64 = 1 << 20;
 
-/// Which engine serves requests: `MW_ENGINE=python` forces the Python controller.
-pub fn rust_enabled() -> bool {
-    env::var_os("MW_ENGINE").is_none_or(|v| v != "python")
+/// The operator's engine setting beside the home: `{"engine": "python"}` or `{"engine": "rust"}`.
+pub const SETTING: &str = ".engine.json";
+
+/// The engines an operator can choose. `Rust` is the default: Rust wherever this release serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    Python,
+    Rust,
+}
+
+impl Engine {
+    fn name(self) -> &'static str {
+        match self {
+            Engine::Python => "python",
+            Engine::Rust => "rust",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Engine> {
+        match word {
+            "python" => Some(Engine::Python),
+            "rust" => Some(Engine::Rust),
+            _ => None,
+        }
+    }
+}
+
+/// The setting for `home`: `Ok(None)` when there is none. A file that is not a private regular
+/// file of this user, or that does not hold exactly one known engine, is an error.
+pub fn setting(home: &Path) -> Result<Option<Engine>> {
+    let path = record_path(home, SETTING).ok_or("home has no name")?;
+    let meta = match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    // SAFETY: getuid has no preconditions.
+    #[allow(unsafe_code)]
+    let uid = unsafe { libc::getuid() };
+    if !meta.is_file() || meta.uid() != uid || meta.mode() & 0o022 != 0 || meta.len() > 4096 {
+        return Err("setting not private".into());
+    }
+    let v: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    let choice = v
+        .as_object()
+        .filter(|m| m.len() == 1)
+        .and_then(|m| m.get("engine"));
+    Ok(Some(
+        choice
+            .and_then(Value::as_str)
+            .and_then(Engine::parse)
+            .ok_or("unknown setting")?,
+    ))
+}
+
+/// Which engine the operator chose for `home`, and where that came from: `MW_ENGINE=python`
+/// (`environment`), the setting (`setting`), or neither (`default`). A setting that cannot be
+/// read, or that is not private, chooses Python (`setting_unreadable`): it may have said so.
+pub fn choice(home: &Path) -> (Engine, &'static str) {
+    if env::var_os("MW_ENGINE").is_some_and(|v| v == "python") {
+        return (Engine::Python, "environment");
+    }
+    match setting(home) {
+        Ok(None) => (Engine::Rust, "default"),
+        Ok(Some(engine)) => (engine, "setting"),
+        Err(_) => (Engine::Python, "setting_unreadable"),
+    }
+}
+
+/// Whether the entry point `entry` (engine-rs/landing.json) runs Rust for `home`: this release's
+/// stage switches it on, and the operator has not chosen Python.
+pub fn rust(home: &Path, entry: &str) -> bool {
+    mw_engine::stage::entry(entry) && choice(home).0 == Engine::Rust
+}
+
+/// `millwright engine [--set python|rust]`: the engine that serves `home`, and why; with `--set`,
+/// the operator's persistent choice first. Local only: run it on the factory's own machine.
+pub fn command(home: &Path, args: &[String]) -> (Value, u8) {
+    let usage = |message: &str| {
+        (
+            json!({"ok": false, "schema": 1, "reason": "usage", "message": message,
+                   "next": "millwright engine [--set python|rust]"}),
+            2,
+        )
+    };
+    let mut before = None;
+    match args {
+        [] => {}
+        [flag, word] if flag == "--set" => {
+            let Some(engine) = Engine::parse(word) else {
+                return usage("--set takes python or rust");
+            };
+            before = Some(
+                setting(home)
+                    .map(|s| s.map_or(Value::Null, |e| json!(e.name())))
+                    .unwrap_or(json!("unreadable")),
+            );
+            if let Err(e) = write_setting(home, engine) {
+                return (
+                    json!({"ok": false, "schema": 1, "reason": "setting_unwritable",
+                           "message": e.to_string(),
+                           "next": "Make the home's parent folder private to this user, then retry."}),
+                    1,
+                );
+            }
+        }
+        _ => return usage("unknown arguments"),
+    }
+    let (engine, why) = choice(home);
+    let stage = mw_engine::stage::name();
+    let on: Vec<&str> = mw_engine::stage::ENTRIES
+        .iter()
+        .filter(|(_, group)| *group <= mw_engine::stage::STAGE)
+        .map(|(name, _)| *name)
+        .collect();
+    let (serves, why) = if !mw_engine::stage::entry("controller") {
+        ("python", "stage")
+    } else {
+        (engine.name(), why)
+    };
+    let saved = setting(home)
+        .map(|s| s.map_or(Value::Null, |e| json!(e.name())))
+        .unwrap_or(json!("unreadable"));
+    let mut result = json!({
+        "engine": serves, "why": why, "setting": saved,
+        "path": record_path(home, SETTING).map(|p| p.to_string_lossy().into_owned()),
+        "stage": stage, "groups": mw_engine::stage::groups(), "entries": on,
+        "environment": env::var("MW_ENGINE").ok(),
+    });
+    if let Some(before) = before {
+        result["before"] = before;
+    }
+    (json!({"ok": true, "schema": 1, "result": result}), 0)
+}
+
+/// Replace the setting in one step: a private temporary file beside it, renamed over it.
+fn write_setting(home: &Path, engine: Engine) -> Result<()> {
+    let path = record_path(home, SETTING).ok_or("home has no name")?;
+    let parent = path.parent().ok_or("no parent")?;
+    let meta = fs::metadata(parent)?;
+    // SAFETY: getuid has no preconditions.
+    #[allow(unsafe_code)]
+    let uid = unsafe { libc::getuid() };
+    if meta.uid() != uid || meta.mode() & 0o022 != 0 {
+        return Err(format!("{} is writable by others", parent.display()).into());
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or("no name")?;
+    let temp = parent.join(format!(".{name}.{}", std::process::id()));
+    let _ = fs::remove_file(&temp);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&temp)?;
+    let written = file
+        .write_all(format!("{}\n", json!({"engine": engine.name()})).as_bytes())
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(&temp, &path));
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    written.map_err(Into::into)
 }
 
 /// Rebuild every object with its keys in sorted order. The binary's own JSON had sorted keys
@@ -102,7 +267,9 @@ pub fn serve(
     note: &mut dyn FnMut(&Path, &str, &str),
 ) -> Result<Value> {
     let q = sorted(q);
-    if !rust_enabled() {
+    // The first stage, and an operator's choice of Python: straight to Python, as the binary did
+    // before it linked the engine. Nothing is recorded.
+    if !rust(home, "controller") {
         return python(&q, root, home, timer);
     }
     prepare(home);
@@ -152,7 +319,7 @@ pub fn python(q: &Value, root: &Path, home: &Path, timer: bool) -> Result<Value>
 /// counted in `home` when that is a private directory that exists.
 pub fn embedded(q: &Value, root: &Path, home: &Path) -> Result<Value> {
     let q = sorted(q);
-    if rust_enabled() {
+    if rust(home, "embed") {
         // As `engine/embedded.py` runs: without MW_HOME, and at end of input.
         // SAFETY: the checkout command is single-threaded.
         #[allow(unsafe_code)]

@@ -1,6 +1,6 @@
-"""`millwright metrics page` in Rust against the script it replaced (#234).
+"""`millwright metrics page` in Rust against its Python engine (#234).
 
-The reference is the original `scripts/evidence_page.py`, kept in tests/reference and run under the
+The reference is `scripts/evidence_page.py`, which the command runs when the operator chooses Python, run under the
 new command's name, so argparse lays out the same usage and help. Each case runs both with the
 same key, options and standard input. Exit status and standard error must be identical, and a
 signed page must carry the same payload (apart from its own signing time) under a signature the
@@ -78,7 +78,7 @@ class EvidenceEngines(unittest.TestCase):
         stdin = raw if raw is not None else json.dumps([delivery(), decision()] if events is None else events).encode()
         args = [str(a) for a in argv]
         ref = subprocess.run(["python3", "-I", "-c", RUN, str(ROOT / "scripts"), str(ROOT / "engine"),
-                              str(ROOT / "tests/reference/evidence_page.py"), PROG, *args], input=stdin,
+                              str(ROOT / "scripts/evidence_page.py"), PROG, *args], input=stdin,
                              capture_output=True, env=self.env, timeout=60)
         rs = subprocess.run([BIN, "metrics", "page", *args], input=stdin, capture_output=True, env=self.env,
                             timeout=60)
@@ -176,7 +176,7 @@ class EvidenceEngines(unittest.TestCase):
         for argv in ([], self.base()[2:], self.base("x"), [*self.base(), "--complete=1"], [*self.base(), "extra"],
                      [*self.base(), "--other", "1"], [*self.base()[:-1]]):
             ref = subprocess.run(["python3", "-I", "-c", RUN, str(ROOT / "scripts"), str(ROOT / "engine"),
-                                  str(ROOT / "tests/reference/evidence_page.py"), PROG, *map(str, argv)],
+                                  str(ROOT / "scripts/evidence_page.py"), PROG, *map(str, argv)],
                                  capture_output=True, env=self.env, timeout=60)
             rs = subprocess.run([BIN, "metrics", "page", *map(str, argv)], capture_output=True, env=self.env,
                                 timeout=60)

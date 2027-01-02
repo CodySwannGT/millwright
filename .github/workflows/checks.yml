@@ -102,6 +102,66 @@ jobs:
           export PATH
           test "$(python3 -c 'import platform; print(platform.python_version())')" = 3.14.3
           python3 -IB .github/rust_tests.py
+  stage-list:
+    # The landing stages this tree carries (engine-rs/LANDING.md): every group of engine-rs/landing.json up to the
+    # one engine-rs/stage names. Each is a configuration that a release of the series ships.
+    name: Landing stages
+    # Only for the Rust engine's branch and the landing series' pull requests: main's other pull requests skip it.
+    if: >-
+      startsWith(github.head_ref, 'rust/') || startsWith(github.head_ref, 'landing/') ||
+      startsWith(github.ref_name, 'rust/') || startsWith(github.ref_name, 'landing/') ||
+      startsWith(github.ref_name, 'all-tests/rust-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      stages: ${{ steps.list.outputs.stages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: echo "stages=$(python3 -IB engine-rs/tools/stages.py list)" >> "$GITHUB_OUTPUT"
+  stages:
+    # Every shadow fixture, the binary's engine tests and the Python differentials, against the build of each stage,
+    # and each entry point the stage leaves off against the published binary (engine-rs/tools/stages.py).
+    name: Landing stage ${{ matrix.stage }}
+    needs: stage-list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: ${{ fromJSON(needs.stage-list.outputs.stages) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The Rust engine reproduces CPython 3.14, and its tests compare it with a live python3.
+      - name: Install the Python the Rust engine reproduces, for its tests only
+        id: python314
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.3"
+          update-environment: false
+      - name: Install the published release, as the upgrade check does
+        id: published
+        run: echo "binary=$(python3 -IB engine-rs/tools/stages.py published "$RUNNER_TEMP/published" | tail -n 1)" >> "$GITHUB_OUTPUT"
+      - name: Test the build of stage ${{ matrix.stage }}
+        env:
+          PYTHON314: ${{ steps.python314.outputs.python-path }}
+          MW_PYTHON314: ${{ steps.python314.outputs.python-path }}
+          MW_STAGE_JOBS: 2
+        run: |
+          # Backups across stages need the same age tools as installed Linux acceptance, without a system install.
+          tools="$(mktemp -d "$RUNNER_TEMP/age.XXXXXXXX")"
+          curl --fail --silent --show-error --retry 2 --max-time 30 \
+            https://deb.debian.org/debian/pool/main/a/age/age_1.1.1-1+b3_amd64.deb -o "$tools/age.deb"
+          echo "574664c44f1c69ec9cb8f6f25ae3eaba647c923f62b65cca5086c899c1c26e09  $tools/age.deb" | sha256sum -c -
+          dpkg-deb --extract "$tools/age.deb" "$tools"
+          PATH="$tools/usr/bin:$(dirname "$PYTHON314"):$PATH"
+          export PATH
+          test "$(python3 -c 'import platform; print(platform.python_version())')" = 3.14.3
+          python3 -IB engine-rs/tools/stages.py run "${{ matrix.stage }}" --published "${{ steps.published.outputs.binary }}"
   package:
     # Built once. Every part of the tests installs these files, as people install a release.
     name: Package
@@ -294,7 +354,7 @@ jobs:
     # main requires this name. It must also run, and fail, when a job it needs failed, was cancelled or never ran:
     # GitHub counts a required check that was skipped as passed.
     name: Build and smoke test
-    needs: [kept, source, rust, package, tests]
+    needs: [kept, source, rust, stage-list, stages, package, tests]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -304,7 +364,10 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | .key + ": " + .value.result' <<<"$NEEDS"
-          jq -e 'all(.[]; .result == "success")' <<<"$NEEDS"
+          # Only the landing stages may be skipped, and only when their list was: they run for the Rust engine's
+          # branches alone (stage-list).
+          jq -e '(to_entries | all(.value.result == "success" or ((.key == "stages" or .key == "stage-list") and .value.result == "skipped")))
+                 and (.["stage-list"].result == "skipped" or .stages.result == "success")' <<<"$NEEDS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

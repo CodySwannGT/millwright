@@ -408,7 +408,7 @@ fn run_ported() -> Result<(), Error> {
         "release.run",
     ] {
         if !super::served(op) {
-            return Err(crate::pending(op));
+            return Err(crate::unserved(op));
         }
     }
     Ok(())

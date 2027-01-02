@@ -1,6 +1,6 @@
-"""`millwright review` in Rust against the script it replaced (#234).
+"""`millwright review` in Rust against its Python engine (#234).
 
-The reference is the original `scripts/reviewer.py`, kept in tests/reference and run under the
+The reference is `scripts/reviewer.py`, which the command runs when the operator chooses Python, run under the
 command's name, so argparse lays out the same usage and help. Each case runs both with the same
 arguments and files and compares exit status, standard output and standard error. Ed25519
 signatures are deterministic, so a signed record must match byte for byte. For a usage error
@@ -21,7 +21,7 @@ PROG = "millwright review"
 RUN = ("import sys; sys.path[:0] = [sys.argv[1]]; ref = sys.argv[2]; "
        "sys.argv = [sys.argv[3], *sys.argv[4:]]; "
        "exec(compile(open(ref, 'rb').read(), ref, 'exec'), {'__name__': '__main__', '__file__': ref})")
-REFERENCE = ROOT / "tests/reference/reviewer.py"
+REFERENCE = ROOT / "scripts/reviewer.py"
 
 
 def canonical(obj):

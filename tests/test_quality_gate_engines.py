@@ -1,6 +1,6 @@
-"""`millwright quality-gate` in Rust against the script it replaced (#234).
+"""`millwright quality-gate` in Rust against its Python engine (#234).
 
-The reference is the original `scripts/quality_gate.py`, kept in tests/reference and run under the
+The reference is `scripts/quality_gate.py`, which the command runs when the operator chooses Python, run under the
 command's name. Both check small committed repositories and this checkout. Standard output and the
 exit status must be identical. The script's tracebacks are replaced by one line, so a failure
 compares only its status and output.
@@ -57,7 +57,7 @@ class QualityGateEngines(unittest.TestCase):
     def case(self, *args, status=None):
         args = [str(a) for a in args]
         ref = subprocess.run(["python3", "-I", "-c", RUN, str(ROOT / "engine"),
-                              str(ROOT / "tests/reference/quality_gate.py"), PROG, *args],
+                              str(ROOT / "scripts/quality_gate.py"), PROG, *args],
                              capture_output=True, env=self.env, timeout=600)
         rs = subprocess.run([BIN, "quality-gate", *args], capture_output=True, env=self.env, timeout=600)
         self.assertEqual((rs.returncode, rs.stdout.decode()), (ref.returncode, ref.stdout.decode()), args)

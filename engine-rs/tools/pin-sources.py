@@ -34,6 +34,9 @@ CLI = {
     "src/enroll.rs": ["scripts/enroll.py", "scripts/factory_common.py", "scripts/factory_login.py"],
     "src/enroll/github.rs": ["scripts/enroll_github.py"],
     "src/enroll/placement.rs": ["scripts/enroll_placement.py"],
+    "src/evidence.rs": ["scripts/evidence_page.py"],
+    "src/review.rs": ["scripts/reviewer.py"],
+    "src/quality.rs": ["scripts/quality_gate.py"],
 }
 
 

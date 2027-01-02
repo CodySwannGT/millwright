@@ -296,8 +296,9 @@ millwright metrics page --key "$KEY" --project garden \
   < events.json > page.json
 ```
 
-`scripts/evidence_page.py` now runs this command and will be removed in a later
-release.
+`scripts/evidence_page.py` is its Python engine, which it runs when the operator
+chooses Python ([engine.md](engine.md)). It gives the same page and goes with the
+Python engine.
 
 Transfer the signed page to the owner. Run `millwright metrics import - < page.json`.
 Keep the page until acknowledged. Retry the identical page after a lost response.
