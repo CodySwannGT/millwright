@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.78", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-504", "title": "A held change is not paid for twice, and a connection ends only when you say so", "body": "A change that waits to be sent keeps its finished work through a hold, so no second agent session runs. A connection left without rights, by git.connect without actions or an App without code rights, now only pauses sending; the new git disconnect is the only way to end one, and then what waited lands in the factory's copy. health names sent changes that also landed here as sent_and_here."},
+        {"id": "pr-495", "title": "A change too large for one request can be handed over as a file", "body": "The owner can name a plain UTF-8 file of at most 128 MiB, with its sha256, as an edit. The factory reads it at submit and at every run, and refuses it if it changed. It prepares the Rust engine's larger releases."}
+      ]
+    },
+    {
       "version":"1.40.77", "date":"2027-01-02",
       "audience":"operators",
       "changes":[
