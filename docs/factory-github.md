@@ -193,6 +193,8 @@ millwright git publish --id garden-web --candidate CANDIDATE --expected REMOTE_R
 millwright github checks --id garden-web --number 42
 ```
 
+If the change is checked again after its push, the merge answers `proof_required`. Repeat the same `git publish` call. The push and the pull request then name the later check, and `earlier_proofs` in the push keeps the others. Nothing is pushed again and no second pull request is opened. Only Millwright's own part of the text changes, and what people wrote around it stays. If `text` in the answer says `outdated`, `reason` says why. Repeat the call to try again. With `changed_by_hand`, somebody rewrote Millwright's part, so it stays as they left it. None of this holds up the merge. A merge that was approved with the earlier check needs a new approval.
+
 For an issue synced through the GitHub App, Millwright adds a line such as `Work-Item: orchard/garden#42` to its commits and to the end of the pull request body in that repository. This lets repository checks trace the change to its issue. The subject retains the Millwright ticket ID. The first line of the PR body retains the evidence and retry marker. The reference comes from the saved issue link and enrolled repository identity. A title or a manually entered issue number cannot create that link. The line does not close the issue or grant additional permissions.
 
 When upstream work has landed outside the factory, run `git fetch` through Millwright before starting a ticket. Repeat the fetch after upgrading or changing the connection, even if the local mirror is current. The controller records the exact default branch, remote revision and commit it observed. A candidate based on that observation can run its normal checks and open a pull request. If upstream changes during review, fetch again and verify a new candidate against the new base.
@@ -233,6 +235,8 @@ disclosure, ready for review with automatic merge off.
 A confirmed `review_handoff` releases the slot, holds the ticket in
 `observing` and withdraws execution authority. Read the ticket after a lost
 reply. With the same active lease, repeat only the identical approved call.
+An approval covers one check. If the change is checked again before the pull
+request was sent, ask for a new preview and have that one approved.
 A delivered request is read back without a second POST. An uncertain send,
 a moved base or an expired lease can leave a `review_submission` without a
 witness. Reconcile externally. An expired attempt cannot be revived or
