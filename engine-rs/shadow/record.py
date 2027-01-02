@@ -58,8 +58,10 @@ def snapshot(c, to):
     """The home with what this connection sees, open transaction included."""
     shutil.copytree(c.home, to, ignore=lambda d, names: [n for n in names if n in skip] if Path(d) == c.home else [])
     copy = sqlite3.connect(to / "state.db", isolation_level=None)
-    copy.executescript("\n".join(c.db.iterdump()))
-    copy.execute(f"PRAGMA user_version={int(c.db.execute('PRAGMA user_version').fetchone()[0])}")
+    # The dump leaves out the schema version. A PRAGMA takes no bound value, and int() leaves
+    # nothing but a number to write into it.
+    version = int(c.db.execute("PRAGMA user_version").fetchone()[0])
+    copy.executescript("\n".join([*c.db.iterdump(), "PRAGMA user_version=%d;" % version]))
     copy.close()
     # The writer's fence lies beside the home, and the test removes it with the home.
     meta = to / "writer.json"
