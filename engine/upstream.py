@@ -54,7 +54,7 @@ def take(c, t):
 
 def report(c):
     """Finished changes that are not where they belong, from what the factory knows. It asks no other machine."""
-    rows, changes, there = [], [x for x in c.all("pr") if x["state"] == "landed"], sent(c)
+    rows, changes, there = [], [x for x in c.all("pr") if x["state"] != "landing"], sent(c)
     for p in c.all("project"):
         away = connected(c, p["id"])
         held = [t for t in c.all("ticket") if t["project"] == p["id"] and waiting(t) and not t.get("external_closed")] if away else []

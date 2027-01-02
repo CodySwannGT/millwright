@@ -1363,7 +1363,7 @@ def interrupted(c, t, slot, code, checkpoint):
     if code == "stale_attempt" and checkpoint and t["state"] == "integrating" and upstream.missing(c, c.need("candidate", t["candidate"])):
         # Nobody sent it in time. It is still finished, and the wait for that was no work.
         c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=t["updated"]))
-        return finish(c, slot, "suspended", upstream.CAUSE, checkpoint=checkpoint, spared=spare(c, t, slot["id"]))
+        return finish(c, slot, "suspended", upstream.CAUSE, checkpoint=checkpoint)
     # Something else landed first. The draft is still good and moves to the new base without another session.
     moved = code in MOVED and checkpoint and movable(c, t, slot)
     if not retry and not moved and not slot.get("launching"):

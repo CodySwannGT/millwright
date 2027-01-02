@@ -562,7 +562,7 @@ def configure(c, a):
                     (" The factory makes the project's own checks faster by itself, one change at a time, and checks as much as before."
                      if rule.get("faster_checks") else "") +
                     (" A finished change waits until somebody sends it to the project's repository. The factory does not do that by itself yet."
-                     if a["tickets"] != "ask" and upstream.connected(c, p["id"]) else "") +
+                     if upstream.connected(c, p["id"]) else "") +
                     (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else "") +
                     issues(c, rule.get("tell")))
     require(a["approve"] == approval, "approval_changed")

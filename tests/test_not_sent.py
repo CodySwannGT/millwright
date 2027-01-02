@@ -7,6 +7,7 @@ from test_control import git, patch as diff
 import test_ticket_agent as shared
 from test_ticket_agent import agents, core, work
 import delivery
+import economy_routes
 import ticket_voice
 import upstream
 
@@ -72,6 +73,8 @@ class NotSent(shared.Case):
         said = work.explain(self.c, self.of("1"))
         self.assertIn("git.publish", said["next"])
         self.assertIn("suspended", said["reasons"])
+        # It is open, and no failure of the agent that made it.
+        self.assertEqual([(x["pending"], x["accepted"]) for x in economy_routes.history(self.c, "docs")], [(True, False)] * 2)
         self.assertIn("finished and checked", ticket_voice._text(self.c, self.of("1"), [], [])[0])
 
         # Both sides still fit together, and what was finished goes on top of what somebody else did.
@@ -155,6 +158,7 @@ class NotSent(shared.Case):
         self.assertEqual(upstream.missing(self.c, cand), ["site"])
         self.c.put("pr", cand["id"], dict(project="docs", state="landing"))
         self.assertEqual(upstream.missing(self.c, cand), [])
+        self.assertEqual(self.health(), [("docs", "site", "waiting", self.ids("1"))])  # It is not in the copy yet.
 
     def test_a_refused_start_leaves_it_waiting(self):
         self.connect("fetch", "publish")
