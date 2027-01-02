@@ -21,6 +21,7 @@ KIND = "faster_checks"
 CHECK, DAY = 3600, 86400
 FIRST, EVERY, LAST, STUCK = 8 * DAY, 7 * DAY, 42 * DAY, 14 * DAY
 KEPT, WEEKS, WORSE = 20, 4, 1.5
+MORE = 1.2  # Times the machine time from before. Below that it may be chance.
 WHY = dict(no_agent="start.set names no agent for this project", ask="tickets need their own approval here",
            chosen="only chosen tickets start here", off="start.set has look false", faster_off="start.set has faster_checks false",
            regulated="the level regulated wants a proof that no check was removed. Pick one yourself with guardrail.choose",
@@ -106,7 +107,8 @@ def _pick(c, p, picks):
             saved = answers.choose(c, p, dict(project=p["id"], question=record["question"], option=offer["id"], expected=record["rev"],
                                               respondent_kind="agent"), risks, areas, alone=True)
             return dict(question=record["question"], offer=mark, title=offer["title"], ticket=saved["choice"]["ticket"], at=now(),
-                        before={name: wait for name, weeks in _weeks(c, p).items() if (wait := _wait(weeks[-2:])) is not None})
+                        before={name: wait for name, weeks in _weeks(c, p).items() if (wait := _wait(weeks[-2:])) is not None},
+                        machine_before={name: time for name, weeks in _weeks(c, p).items() if (time := _machine(weeks[-2:])) is not None})
     return None
 
 
@@ -118,6 +120,11 @@ def _weeks(c, p):
 
 def _wait(weeks):
     return median(w["wait_minutes"] for w in weeks) if weeks else None
+
+
+def _machine(weeks):
+    known = [w["machine_minutes"] for w in weeks if w.get("machine_minutes") is not None]
+    return median(known) if known else None
 
 
 def _follow(c, p, x):
@@ -163,8 +170,16 @@ def _measure(c, p, x):
     after = {name: rows for name, rows in weeks.items() if rows}
     if after and len(after) == len(weeks):
         saved = sum((x["before"][name] - _wait(rows)) * median(w["merged"] for w in rows) for name, rows in after.items())
+        read = check_history.current(c, p)
+        before, machine = x.get("machine_before", {}), {name: time for name, rows in after.items() if (time := _machine(rows)) is not None}
+        # Each of these minutes can cost money in a private repository. In a public one it usually costs none.
+        more = sorted(name for name, time in machine.items() if read[name].get("private") and name in before
+                      and time >= MORE * before[name] and time - before[name] >= 1)
+        if more:
+            guardrail_look.again(c, p["id"], RESULTS)  # Somebody looks at once for what brings it down again.
         return dict(x, end="measured", after={name: _wait(rows) for name, rows in after.items()}, saved_minutes_a_week=round(saved, 1),
-                    worth_it=saved * 60 * WEEKS > x["seconds"], seen=max(check_history.current(c, p)[name]["at"] for name in after))
+                    machine_after=machine, costs_more=more, worth_it=saved * 60 * WEEKS > x["seconds"] and not more,
+                    seen=max(read[name]["at"] for name in after))
     if age >= LAST:
         return dict(x, end="not_measured")
     if age >= FIRST and now() - x.get("asked", 0) >= EVERY:
@@ -193,6 +208,9 @@ def summary(c, project):
     left = [dict(title=offer["title"], why="it costs money or does not say" if offer["spending"] != "none" else "it would check less before a release")
             for _, offer, mark in _offers(c, p) if not _free(offer) and mark not in tried]
     shown = ("title", "ticket", "at", "before", "after", "saved_minutes_a_week", "worth_it", "why")
+    # What the code host does not tell is named. It never looks like no cost.
+    machine = lambda x: {name: dict(before=x.get("machine_before", {}).get(name, "not known"), after=x.get("machine_after", {}).get(name, "not known"),
+                                    **({"costs_more": True} if name in x.get("costs_more", ()) else {})) for name in x["after"]}
     return dict(on=not why, **({"why": WHY[why]} if why else {}), **({"problem": row["problem"]} if row.get("problem") else {}),
-                picked=[dict({k: WHY.get(x[k], x[k]) if k == "why" else x[k] for k in shown if x.get(k) is not None}, state=x.get("end") or ("landed" if x.get("done") else "open"))
+                picked=[dict({k: WHY.get(x[k], x[k]) if k == "why" else x[k] for k in shown if x.get(k) is not None}, **({"machine_minutes": machine(x)} if x.get("after") else {}), state=x.get("end") or ("landed" if x.get("done") else "open"))
                         for x in picks[-5:]], left_for_a_person=left)

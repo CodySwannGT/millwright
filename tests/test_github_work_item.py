@@ -30,6 +30,19 @@ class GitHubWorkItem(unittest.TestCase):
         c.call("project.policy", dict(project="shop", expected=c.need("project", "shop")["rev"],
                                       policy=dict(static_only=True)))
         app.authorize()
+        self.transport = []
+
+    def test_sending_a_change_to_the_pipeline_needs_the_right_for_it(self):
+        ticket = self.sync()
+        with mock.patch.object(publication, "right", side_effect=Error("pipeline_closed")), self.assertRaisesRegex(Error, "pipeline_closed"):
+            self.publish(ticket)
+        self.assertEqual((self.c.all("git_effect"), [x for x in self.transport if x[0] == "push"]), ([], []), "Nothing was begun.")
+
+    def test_the_right_for_the_pipeline_goes_along_with_the_push_alone(self):
+        with mock.patch.object(publication, "right", return_value=dict(workflows="write")):
+            self.publish(self.sync(), "\n\nWork-Item: Shop/web#42")
+        self.assertEqual([more for what, more in self.transport if what == "push"], [dict(rights=dict(workflows="write"))])
+        self.assertEqual([more for what, more in self.transport if what != "push" and more], [])
 
     def sync(self):
         self.app.response.read.return_value = json.dumps([
@@ -53,8 +66,9 @@ class GitHubWorkItem(unittest.TestCase):
         # Use the enrolled App for intake and disclosure, with file-only Git transport.
         invoke = publication.invoke
 
-        def local(context, remote, *args):
+        def local(context, remote, *args, **more):
             self.assertEqual(remote["url"], self.app.url)
+            self.transport.append((args[0], more))
             return invoke(context, dict(project="shop", repo="web"),
                           *(str(bare) if arg == remote["url"] else arg for arg in args))
 

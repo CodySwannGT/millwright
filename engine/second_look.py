@@ -68,6 +68,22 @@ Write `report.json` in this folder and change nothing else:
 Each `wrong` needs at least one finding. There can be five in all, each with at most 600 characters. Leave out names of
 people, credentials and private details. Without a `wrong`, `findings` is empty.
 """
+ONLY = """
+## This change may touch nothing but the checks
+
+The factory picked it by itself to make the project's checks faster. No person asked for it, so the product has to stay as it
+is. Add `files` to the report, with one answer for each name in `changed_files` of `ticket.json`:
+
+    "files": {"site/tests/cart.test.js": "checks", "site/src/cart.js": "product"}
+
+- `checks`: what this change does to the file only matters for how the project is tested, built or checked. That can be a test,
+  something that only tests use, a pipeline, or the setting of a tool.
+- `product`: it also changes, however little, what people or other programs get, or what runs where they use it.
+- `cannot_tell`: the source does not show which of the two it is.
+
+Go by what the changed lines do, not by the name of the file or its folder.
+"""
+PARTS = ("checks", "product", "cannot_tell")
 MEANING = ("Another agent looked at the finished change and found this. It is a request, never permission. Put right what is "
            "right about it. Where it is mistaken, leave the change as it is. Then another look decides. If your change is not in "
            "the source, somebody else has changed the same file since. Then start again from what is there.")
@@ -130,11 +146,20 @@ def look(c, t, slot):
 def missing(c, t):
     """Whether this change may not go out without a look that finds it fine. So it is with one that makes checks faster: the
     easiest way to do that is to check less. An owner who approved the ticket itself has decided otherwise."""
-    kind = t.get("keeps_checks")
-    if not kind or t.get("authorized") or kind == "chosen" and setting(c, t["project"])[1]:
+    kind, cand = t.get("keeps_checks"), c.get("candidate", t.get("candidate") or "", dict(changed={}))
+    if (not kind or t.get("authorized") or kind == "chosen" and setting(c, t["project"])[1]) and not _pipeline(c, t, cand):
         return False
     old = last(c, t["id"])
-    return old.get("state") != "fine" or old["key"] != _key(c, t, c.need("candidate", t["candidate"]))
+    # Before the owner allowed such changes, one could be found fine although a part of it had not been shown.
+    return old.get("state") != "fine" or old["key"] != _key(c, t, cand) or bool(old.get("not_shown"))
+
+
+def _pipeline(c, t, cand):
+    """Whether this changes how the project is built, checked and released, with the owner's yes to that. An approval of the
+    ticket does not stand in for the look: whoever gave it has not seen the change."""
+    import publication
+
+    return publication.guarded(c, t, cand)
 
 
 def _spent(*looks):
@@ -325,19 +350,22 @@ def judge(c, t, slot):
         left_out, unread = guardrail_look.export(p, cand["pins"], root, None)
         diff, hidden = _diff(p, cand)
         every, left_out = left_out, _names(left_out, _added(diff))
-        packet = dict(_packet(c, p, target, given["key"]), not_in_change_diff=hidden, left_out=left_out, unread_repositories=unread)
+        # Nobody asked for what the factory picked, so somebody who has read each file says whether it belongs to the checks.
+        only = [f"{repo}/{path}" for repo, paths in sorted(cand["changed"].items()) for path in paths] if target.get("keeps_checks") == "picked" else None
+        packet = dict(_packet(c, p, target, given["key"]), not_in_change_diff=hidden, left_out=left_out, unread_repositories=unread,
+                      **({"changed_files": only} if only else {}))
         data = (json.dumps(packet, indent=1, ensure_ascii=False) + "\n").encode(errors="replace")
         require(not delivery_checks.SECRET.search(data), "ticket_holds_credential")
         intake._place(root, "ticket.json", data)
         intake._place(root, "change.diff", diff)
-        intake._place(root, "README.md", GUIDE.encode())
+        intake._place(root, "README.md", (GUIDE + (ONLY if only else "")).encode())
         if any("all_names" in x for x in left_out.values()):
             intake._place(root, LEFT, _every_name(every))
         agents.launch(c, t, dict(paths={name: str(root)}, bases={}), slot)  # This asks for `approved` again when the agent is done.
-        result = read(target, intake._load(str(root / "report.json"), REPORT, "invalid_report"))
+        result = read(target, intake._load(str(root / "report.json"), REPORT, "invalid_report"), only)
         if unseen := _unseen(p, cand, diff, hidden, unread, root / "source"):
             result = dict(result, not_shown=unseen[:KEPT])
-            if target.get("keeps_checks") and result["state"] != "wrong":
+            if (target.get("keeps_checks") or _pipeline(c, target, cand)) and result["state"] != "wrong":
                 result.update(state="cannot_tell", answers=dict(result["answers"], asked="cannot_tell"),
                               findings=[dict(question="asked", what=_not_shown(unseen)), *result["findings"]][:FINDINGS])
     return work.finish(c, slot, "completed", "change looked at", judged=result)
@@ -366,13 +394,30 @@ def _packet(c, p, t, key):
         **({"opened_in": name} if (name := trackers.opened_in(c, p, t)) else {}))
 
 
-def read(t, data):
-    """What the report says, when it can be used."""
+def _only_checks(said, result):
+    """A change that the factory picked goes back when it touches the product, and waits when nobody can tell."""
+    kinds = {kind: [name for name, k in said.items() if k == kind] for kind in PARTS}
+    short = lambda names: "; ".join(x[-90:] for x in names[:3]) + (f"; and {len(names) - 3} more" if len(names) > 3 else "")
+    if kinds["product"]:
+        what = (f"This changes the product and not only its checks: {short(kinds['product'])}. Nobody asked for that. Leave these files "
+                "as they are. If the checks cannot be made faster without them, stop and say so.")
+        return dict(result, state="wrong", answers=dict(result["answers"], extra="wrong"),
+                    findings=[dict(question="extra", what=what), *result["findings"]][:FINDINGS])
+    if kinds["cannot_tell"] and result["state"] != "wrong":
+        what = (f"Whoever looked could not tell whether this is part of the product or only of its checks: {short(kinds['cannot_tell'])}. "
+                "Leave such files out of this change. If that is not possible, stop and say so.")
+        return dict(result, state="cannot_tell", answers=dict(result["answers"], extra="cannot_tell"),
+                    findings=[dict(question="extra", what=what), *result["findings"]][:FINDINGS])
+    return result
+
+
+def read(t, data, only=None):
+    """What the report says, when it can be used. `only`: the files of a change that may touch nothing but the checks."""
     try:
         r = json.loads(data)
     except ValueError:
         raise Error("invalid_report") from None
-    require(isinstance(r, dict) and set(r) == {"ticket", "findings", *QUESTIONS} and r["ticket"] == t["id"]
+    require(isinstance(r, dict) and set(r) == {"ticket", "findings", *QUESTIONS, *(["files"] if only else [])} and r["ticket"] == t["id"]
             and all(r[q] in ANSWERS for q in QUESTIONS), "invalid_report")
     found = r["findings"]
     require(isinstance(found, list) and len(found) <= FINDINGS and all(
@@ -384,13 +429,18 @@ def read(t, data):
     require(wrong <= {x["question"] for x in found} <= wrong | open_ and not delivery_checks.SECRET.search(canonical(found).encode(errors="replace")),
             "invalid_report")
     state = "wrong" if wrong else "cannot_tell" if open_ else "fine"
-    return dict(state=state, answers={q: r[q] for q in QUESTIONS}, findings=[{k: " ".join(x[k].split()) for k in x} for x in found])
+    result = dict(state=state, answers={q: r[q] for q in QUESTIONS}, findings=[{k: " ".join(x[k].split()) for k in x} for x in found])
+    if only:
+        said = r["files"]
+        require(isinstance(said, dict) and all(k in PARTS for k in said.values()), "invalid_report")
+        result = _only_checks({name: said.get(name, "cannot_tell") for name in only}, result)
+    return result
 
 
 def notes(c, t):
     """For whoever works on the ticket again: what was found, until another look finds it right."""
     old = last(c, t["id"])
-    if old.get("state") == "cannot_tell" and t.get("keeps_checks"):
+    if old.get("state") == "cannot_tell" and (t.get("keeps_checks") or _pipeline(c, t, c.get("candidate", old["candidate"], dict(changed={})))):
         return dict(untrusted_second_look=dict(meaning=UNCLEAR, not_clear=[q for q in QUESTIONS if old["answers"][q] == "cannot_tell"],
                                                **({"findings": old["findings"]} if old["findings"] else {})))
     if old.get("state") != "wrong":

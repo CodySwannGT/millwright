@@ -58,10 +58,13 @@ Existing connections keep their selection on upgrade and when both fields are om
 | `publish` | Push a verified branch and open a PR | `fetch`, Contents write and Pull requests write |
 | `checks` | Inspect PR and check results | Contents, Pull requests, Checks and Commit statuses read |
 | `merge` | Request a protected merge after separate review | `publish` and `checks` |
+| `pipeline` | Send and merge a change to files under `.github/workflows`, where [the owner allows it](ticket-start.md#let-agents-change-the-pipeline) | `publish` and Workflows write |
 
 Millwright uses separate tokens to push the verified commit and open the PR. The push token gets Contents write. The PR token gets Contents read to resolve the two branches and Pull requests write to create the PR. Both tokens use the same repository and existing installation grants.
 
-GitHub uses [Contents write for merging](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request). Even with that permission, Millwright requires explicit merge authority. Keep branch and ruleset protections in force. Leave the App off bypass lists. Check for workflows that spend money or deploy before authorizing publication or a merge.
+GitHub uses [Contents write for merging](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request). Even with that permission, Millwright requires explicit merge authority. **The right for pipeline files is rarely used.** Whoever changes these files can change what is checked and what gets which credentials. So most connections do without `pipeline`. Adding it is not enough by itself: GitHub asks a person to accept the new right of the App, and the owner has to allow it in `start.set`. Even then the gateway is asked for it only for the push or the merge of a change that touches such files. All other tokens go without it. Update the gateway before you add it, because an older one refuses the whole connection. For the same reason take `pipeline` out again before you go back to an older gateway.
+
+Keep branch and ruleset protections in force. Leave the App off bypass lists. Check for workflows that spend money or deploy before authorizing publication or a merge.
 
 ### Replace an earlier issue reader
 

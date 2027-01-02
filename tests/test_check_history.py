@@ -52,7 +52,7 @@ class World:
         self.checks = lambda week, start: [ran("test", start, 10), ran("lint", start, 1)]
         self.main = lambda week, start: [ran("test", start, 10, event="push")]
         self.nightly, self.queue, self.asked, self.jobs, self.merged = [], 5, [], None, 7200
-        self.earlier = lambda start: []
+        self.earlier, self.private = lambda start: [], None
 
     def ask(self, query, variables):
         self.asked.append((query, variables))
@@ -60,7 +60,7 @@ class World:
         week = round((self.at - since) / history.WEEK) - 1
         starts = [since + (n + 1) * DAY for n in range(self.changes)] if week < self.weeks else []
         return dict(
-            repository=dict(databaseId=7, ref=dict(target=dict(history=dict(nodes=[
+            repository=dict(databaseId=7, isPrivate=self.private, ref=dict(target=dict(history=dict(nodes=[
                 dict(committedDate=iso(s), author=dict(user=dict(login="dev0")), **rollup(self.main(week, s)))
                 for s in starts])))),
             search=dict(issueCount=len(starts), nodes=[
@@ -84,6 +84,56 @@ class World:
 
 def noticed(result):
     return {(row["what"], row["check"]) for row in result["noticed"]}
+
+
+class MachineTime(unittest.TestCase):
+    """What machines worked for a change. Waiting less can take more of it, and in a private repository that can cost money."""
+
+    def total(self, world):
+        found = world.read()
+        self.assertEqual({w["machine_minutes"] for w in found["weeks"] if w["read"]}, {found["machine_minutes"]})
+        return found["machine_minutes"]
+
+    def test_each_job_counts_in_full_minutes_and_so_does_what_runs_after_the_merge(self):
+        world = World()
+        self.assertEqual(self.total(world), 10 + 1 + 10)
+        world.checks = lambda week, start: [ran("test", start, 2.1), ran("lint", start, .2), ran("skipped", start, 0, "SKIPPED"), ran("stopped", start, 4, "CANCELLED")]
+        self.assertEqual(self.total(world), 3 + 1 + 0 + 4 + 10)
+        world.main = lambda week, start: []
+        self.assertEqual(self.total(world), 8)
+
+    def test_a_check_that_moves_behind_the_merge_saves_nothing(self):
+        world = World()
+        world.checks = lambda week, start: [ran("lint", start, 1)]
+        world.main = lambda week, start: [ran("test", start, 20, event="push")]
+        self.assertEqual(self.total(world), 21)
+
+    def test_it_is_counted_for_each_push(self):
+        world = World()
+        world.earlier = lambda start: [[ran("test", start - 900 * n, 10), ran("lint", start - 900 * n, 1)] for n in (3, 2, 1)]
+        self.assertEqual(self.total(world), 21, "Somebody who pushes four times does not make the checks dearer.")
+
+    def test_what_nobody_says_is_not_known_and_never_nothing(self):
+        world = World()
+        world.checks = lambda week, start: [dict(__typename="StatusContext", context="build", state="SUCCESS", createdAt=iso(start + 600))]
+        found = world.read()
+        self.assertEqual((found["state"], found["machine_minutes"]), ("read", None))
+        self.assertEqual({w["machine_minutes"] for w in found["weeks"]}, {None})
+
+    def test_nightly_runs_belong_to_no_change(self):
+        world = World()
+        world.checks = lambda week, start: [ran("test", start, 10), ran("nightly", start, 90, event="schedule")]
+        self.assertEqual(self.total(world), 20)
+
+    def test_more_of_it_stands_out_only_where_it_can_cost_money(self):
+        for private, expected in ((True, [dict(what="more_machine_time", check=None, from_minutes=21, to_minutes=50)]), (False, []), (None, [])):
+            with self.subTest(private=private):
+                world = World()
+                world.private = private
+                # Four parts beside each other: nobody waits longer.
+                world.checks = lambda week, start: [ran(f"part {n}", start, 10) for n in range(4)] if week < 3 else [ran("test", start, 10), ran("lint", start, 1)]
+                found = world.read()
+                self.assertEqual((found["noticed"], found["private"], found["machine_minutes"]), (expected, private, 50))
 
 
 class Summary(unittest.TestCase):
@@ -529,7 +579,7 @@ class Access(watched.Watch):
 def load_tests(loader, tests, pattern):
     """Report and Access borrow the setup of Watch, not its tests."""
     own = unittest.TestSuite()
-    for case in (Summary, Command, Report, Access):
+    for case in (MachineTime, Summary, Command, Report, Access):
         own.addTests(case(name) for name in vars(case) if name.startswith("test_"))
     return own
 

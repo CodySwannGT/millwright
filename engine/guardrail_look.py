@@ -134,7 +134,10 @@ question:
   all its `parts`, took no time. Where several have a high `runs_past_half` and save little, they help only together.
   `after_checks_minutes` is the time from the last result to the merge. Where that is most of the wait, no faster
   check helps. `repeated_steps` have the same name in several jobs of one run. An installation may be done again there
-  for nothing, while parts of one test run are not. The file is based on a few changes from each week, and on the last
+  for nothing, while parts of one test run are not. `machine_minutes` is how long machines work for a usual change, all
+  jobs together and those after the merge as well. Where `private` is true, each of these minutes can cost money. So say
+  in `tradeoffs` whether an option needs more or fewer of them, and give `spending` as `unknown` there when it needs
+  more. In a public repository they usually cost nothing, and only the wait counts. The file is based on a few changes from each week, and on the last
   result a check gave on each commit, so one that failed and was started again until it passed counts as passed.
   `noticed` is what stands out. An empty list is not a verdict, `enough` is false when there is too little to see a
   trend, and `not_read` names what is not in it.
@@ -148,7 +151,8 @@ question:
   one nobody reads. More machines help only when jobs wait for one. A check that seldom fails is not useless, and
   never suggest dropping one for security, payments or sign-in because of that.
 - When one of those two is `partial` or `missing`, add `options` with one to five changes to the project's own pipeline.
-  The owner picks one, and only then does it become work:
+  Put the one first that shortens the wait for a change the most, and the others in that order. An option that costs
+  nothing and keeps every check can become work without a person. Any other one waits until the owner picks it:
   `{"id": "split-tests", "title": "Split the long test run in four", "tradeoffs": "Uses four machines for a quarter of
   the time.", "spending": "none", "effect": "same"}`. `spending` is `none`, `required` or `unknown`. `effect` is one of
   @EFFECTS@. Name real checks and say what the owner gives up. `level` in `questions.json` is what the owner chose.

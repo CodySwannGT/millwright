@@ -76,6 +76,22 @@ class GithubGateway(unittest.TestCase):
             with self.assertRaises(Invalid):
                 host.validate(dict(self.policy, remote=dict(clients=clients), operations=[self.op, other]))
 
+    def test_the_right_for_pipeline_files_only_where_changes_are_sent_out(self):
+        for more, fine in ((dict(contents="write", pull_requests="write"), True), (dict(contents="write"), False),
+                           (dict(contents="read", pull_requests="write"), False), (dict(contents="write", pull_requests="read"), False), ({}, False)):
+            with self.subTest(more=more):
+                app = dict(APP, permissions=dict(more, workflows="write"))
+                op = dict(self.op, github=app)
+                if not fine:
+                    with self.assertRaises(Invalid):
+                        host.validate(dict(self.policy, operations=[op]))
+                    continue
+                host.validate(dict(self.policy, operations=[op]))
+                # A push without such a file gets a key that cannot do it.
+                for asked in (dict(contents="write"), dict(contents="write", workflows="write")):
+                    self.assertTrue(github.allowed(dict(REQUEST, github=app, permissions=asked), op, "mtls:" + "b" * 64))
+                self.assertFalse(github.allowed(dict(REQUEST, github=APP, permissions=dict(contents="write", workflows="write")), self.op, "mtls:" + "b" * 64))
+
     def test_read_only_binding_on_write_installation(self):
         self.enterContext(patch.object(github, "_jwt", return_value="app-jwt"))
         permitted = dict(contents="read", issues="read")

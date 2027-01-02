@@ -9,11 +9,24 @@ from pathlib import Path
 
 import delivery
 import ops
+import scopes
 from core import Error, canonical, digest, require, safe
 from operations import PUBLICATION as OPS
 
 
-def invoke(c, r, *args):
+PIPELINE = ".github/workflows/"  # What GitHub takes only with a right of its own.
+WHY = dict(
+    no_agent="start.set names no agent for this project, so nobody would look at such a change",
+    ask="tickets need their own approval here", look_off="start.set has look false, so nobody would look at such a change",
+    not_approved="the agent in start.set may not be used any more", off="start.set does not have pipeline true",
+    regulated="the chosen level wants a proof that no check was removed, and another agent's word is none",
+    no_right="the connection to the code host does not have that right. Add pipeline to its actions, preview github.setup, and "
+             "have a person accept the new right on the code host",
+    not_named="the scope of the ticket does not name these files. A wider pattern around them is not enough",
+    not_looked="no other agent has looked at this change as it is now and found it fine")
+
+
+def invoke(c, r, *args, rights=None):
     path = c.need("project", r["project"])["mirrors"][r["repo"]]
     app = r.get("github_app")
     env = dict(
@@ -30,7 +43,7 @@ def invoke(c, r, *args):
             binding = github_app.binding(c, r)
             require(r["url"] == "https://github.com/" + binding["repository"] + ".git"
                     and r["repo"] == binding["repo"], "github_target_changed")
-            token = github_app.token(c, binding, {"contents": "write" if args[0] == "push" else "read"})
+            token = github_app.token(c, binding, {"contents": "write" if args[0] == "push" else "read", **(rights or {})})
         else:
             token = ops.secret(c, r["credential"], "git:" + r["id"], r["project"])
         auth = base64.b64encode(("x-access-token:" + token).encode()).decode()
@@ -60,13 +73,75 @@ def invoke(c, r, *args):
     return proc.stdout.decode().strip()
 
 
-def closed(c, project):
-    """Files that the factory cannot send out by itself. GitHub takes them only with a right that the App never asks for."""
-    sends = {}
+def _sends(c, project):
+    """The connections that send changes out, for each repository."""
+    found = {}
     for r in c.all("git_remote"):
         if r["project"] == project and r.get("enabled", True) and "publish" in r["actions"]:
-            sends.setdefault(r["repo"], []).append(bool(r.get("github_app")))
-    return [repo + "/.github/workflows/*" for repo, apps in sorted(sends.items()) if all(apps)]
+            found.setdefault(r["repo"], []).append(r)
+    return sorted(found.items())
+
+
+def _has_right(c, r):
+    app = c.get("github_app", r["github_app"], {})
+    return bool(app.get("enabled") and "pipeline" in app.get("actions", ()))
+
+
+def pipeline(c, project):
+    """Why agents may not change here how the project is built, checked and released. None when the owner allowed it."""
+    import faster_checks
+    import second_look
+
+    rule, why = second_look.setting(c, project)
+    return ("look_off" if why == "off" else why) or ("off" if rule.get("pipeline") is not True else
+                                                     "regulated" if faster_checks.strict(c, c.need("project", project)) else None)
+
+
+def closed(c, project):
+    """Files that the factory cannot send out by itself. GitHub takes them only with a right of its own, and that is used only
+    where the owner allowed it."""
+    shut = pipeline(c, project)
+    return [f"{repo}/{PIPELINE}*" for repo, ways in _sends(c, project)
+            if all(r.get("github_app") and (shut or not _has_right(c, r)) for r in ways)]
+
+
+def touched(t, cand, repo):
+    """The pipeline files that this change touches, and whether the ticket names each of them."""
+    files = [path for path in cand["changed"].get(repo, ()) if path.startswith(PIPELINE)]
+    named = [s for s in t["scope"] if s.startswith(f"{repo}/{PIPELINE}")] if files else []
+    return files, bool(named) and all(scopes.matches(f"{repo}/{path}", named) for path in files)
+
+
+def guarded(c, t, cand):
+    """Whether this change would go out with the right for pipeline files. Then another agent has to find it fine first."""
+    if pipeline(c, t["project"]) or t.get("release_request") or t.get("lane_source"):
+        return False
+    return any(all(touched(t, cand, repo)) and any(r.get("github_app") and _has_right(c, r) for r in ways)
+               for repo, ways in _sends(c, t["project"]))
+
+
+def right(c, r, t, cand):
+    """What this change needs on top to be sent or merged through this connection: nothing for nearly all of them. It is asked
+    for anew each time, so that an owner who turns it off stops what is under way."""
+    import second_look
+
+    files, named = touched(t, cand, r["repo"])
+    if not files or not r.get("github_app"):
+        return {}
+    why = pipeline(c, t["project"]) or (
+        "no_right" if not _has_right(c, r) else "not_named" if not named else
+        "not_looked" if not guarded(c, t, cand) or second_look.missing(c, t) else None)
+    if why:
+        raise Error("pipeline_closed", next=f"This change touches {', '.join(files[:5])}. The factory may not send that: {WHY[why]}.")
+    return dict(workflows="write")
+
+
+def opened(c, project):
+    """For start.show: whether it is allowed, and what is missing."""
+    why = pipeline(c, project)
+    lacks = [repo for repo, ways in _sends(c, project) if all(r.get("github_app") and not _has_right(c, r) for r in ways)]
+    return dict(on=not why, **({"why": WHY[why]} if why else {}), closed=closed(c, project),
+                **({"right_missing": lacks, "next": WHY["no_right"]} if lacks and not why else {}))
 
 
 def head(c, r, ref):
@@ -326,6 +401,7 @@ def handle(c, op, a):
             effect = c.put("git_effect", eid, dict(effect, proof=proof["run"],
                                                    earlier_proofs=[*effect.get("earlier_proofs", []), effect["proof"]]))
     else:
+        right(c, r, t, cand)  # Before anything is written down that then never happens.
         effect = c.put(
             "git_effect",
             eid,
@@ -356,6 +432,7 @@ def handle(c, op, a):
             "--force-with-lease=" + target + ":" + prior,
             r["url"],
             expected + ":" + target,
+            **({"rights": more} if (more := right(c, r, t, cand)) else {}),
         )
         require(head(c, r, target) == expected, "remote_reconciliation")
     if effect["state"] != "confirmed":

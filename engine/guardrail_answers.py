@@ -741,7 +741,8 @@ def _pipeline(c, p, offer, checks, alone=False):
                    "itself compares later how long changes wait. It must not cost more: all machines together take about as long "
                    "as before. If it cannot be done that way, stop and say so."
                    + (f" The code host does not let the factory change {shut}. Leave these files as they are. If it cannot be "
-                      "done without them, stop and say so." if shut else "") if alone else
+                      "done without them, stop and say so." if shut else
+                      " Name each file of the pipeline that changes in the scope of the ticket.") if alone else
                    "If the code host does not let the factory change pipeline files, hand the finished change to a person. "
                    "Do not ask for wider access."))
         shows = ["Name every check that ran before a release earlier and say when each one runs now",
@@ -799,6 +800,7 @@ def choose(c, p, a, risks, areas, *, alone=False):
             instructions="Tradeoffs: " + offer["tradeoffs"] + spending.get(offer["spending"], "") + extra,
             # What can be shown before it lands is for the agent that gets the ticket ready.
             acceptance=[] if alone else [*shows, "Record the answer to " + record["question"] + " again with evidence from the result"],
-            scope=[], authorized=False), keeps_checks=("picked" if alone else "chosen") if checks and offer.get("effect") == "same" else None)
+            # What people asked for goes first. One day later it is this one's turn all the same. See work.order.
+            scope=[], authorized=False, **({"priority": -48} if alone else {})), keeps_checks=("picked" if alone else "chosen") if checks and offer.get("effect") == "same" else None)
         choice.update(offer=offer, ticket=task["id"], **({"by": "factory"} if alone else {}))
     return c.put(KIND, record["id"], dict(record, choice=choice), record["rev"])

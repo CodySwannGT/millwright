@@ -253,6 +253,7 @@ def published(c, app, pr, baseline=None):
     import publication
 
     publication.same_proof(proof, effect)
+    rights = publication.right(c, remote, ticket, candidate)
 
     verified = dict(ticket=effect["ticket"], proof=effect["proof"], publication=eid,
                     **code_review.gate(c, project, candidate))
@@ -263,6 +264,8 @@ def published(c, app, pr, baseline=None):
         import delivery_baseline
 
         verified["upstream"] = delivery_baseline.for_merge(c, project, candidate, manifest, remote, baseline)
+    if rights:
+        verified["pipeline"] = publication.touched(ticket, candidate, app["repo"])[0]  # Whoever approves the merge sees them.
     return verified
 
 
@@ -520,6 +523,7 @@ def handle(c, op, a):
         # A successful check or one of its steps can be replaced without a new commit.
         if baseline is not None or preview["required_success"]:
             require(all(preview[k] == v for k, v in checks(c, app, fresh).items()), "github_changed")
-        github_app.api(c, app, "PUT", f"/pulls/{number}/merge", {"contents": "write"},
+        github_app.api(c, app, "PUT", f"/pulls/{number}/merge",
+                       {"contents": "write", **({"workflows": "write"} if verified.get("pipeline") else {})},
                        dict(sha=preview["head"], merge_method=method))
     return reconcile(c, app, effect, changes)

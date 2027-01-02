@@ -199,6 +199,19 @@ class AppBinding(unittest.TestCase):
         self.grant.assert_not_called()
         self.provider.assert_not_called()
 
+    def test_the_right_for_pipeline_files_is_asked_for_only_where_a_push_needs_it(self):
+        with self.assertRaisesRegex(Error, "invalid_github_actions"):
+            self.c.call("github.setup", dict(self.cfg, actions=["fetch", "pipeline"]))
+        self.cfg["actions"] = [*self.cfg["actions"], "pipeline"]
+        self.assertEqual(self.c.call("github.setup", self.cfg)["github"]["permissions"]["workflows"], "write")
+        self.authorize()
+        r = self.c.need("git_remote", "source")
+        with patch.object(publication.subprocess, "run") as run:
+            run.return_value.returncode, run.return_value.stdout = 0, b""
+            for more, wanted in (({}, dict(contents="write")), (dict(rights=dict(workflows="write")), dict(contents="write", workflows="write"))):
+                publication.invoke(self.c, r, "push", r["url"], **more)
+                self.assertEqual(self.grant.call_args.args[1]["permissions"], wanted)
+
     def test_failed_sync_reports_scope_and_health_until_recovery(self):
         self.authorize()
         c = self.c

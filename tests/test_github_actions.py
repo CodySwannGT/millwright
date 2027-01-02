@@ -11,6 +11,7 @@ from helper import ROOT
 from test_control import git, repo
 
 sys.path.insert(0, str(ROOT / "engine"))
+import delivery
 import github_actions as actions
 import publication
 from core import Context, Error, canonical, digest
@@ -41,7 +42,7 @@ class GitHubActions(unittest.TestCase):
         self.statuses = []
         self.reviews = [dict(id=8, state="APPROVED", user=dict(id=47), body=PRIVATE)]
         self.rules = [dict(type="required_status_checks", parameters=dict(required_status_checks=[dict(context="tests")]))]
-        self.writes, self.lose, self.drop = [], False, False
+        self.writes, self.lose, self.drop, self.needs = [], False, False, {"contents": "write"}
         fixture = patch.object(actions.github_app, "api", side_effect=self.provider)
         fixture.start()
         self.addCleanup(fixture.stop)
@@ -78,7 +79,7 @@ class GitHubActions(unittest.TestCase):
             if not self.drop:
                 self.issue.update(body)
         else:
-            self.assertEqual((method, path, permissions), ("PUT", "/pulls/42/merge", {"contents": "write"}))
+            self.assertEqual((method, path, permissions), ("PUT", "/pulls/42/merge", self.needs))
             self.assertEqual(body, dict(sha=self.head, merge_method="merge"))
             if not self.drop:
                 self.pr.update(merged=True, state="closed", merge_commit_sha="f"*40)
@@ -412,6 +413,25 @@ class GitHubActions(unittest.TestCase):
         self.assertEqual(receipt["receipt"]["commit"], "f" * 40)
         self.assertEqual(receipt, self.invoke("merge", approve=approved))
         self.assertEqual(len(self.writes), 1)
+
+    def test_a_change_to_the_pipeline_merges_only_while_the_owner_allows_it(self):
+        self.verified()
+        files = [".github/workflows/ci.yml"]
+        cand = self.c.need("candidate", self.effect["candidate"])
+        self.c.put("candidate", cand["id"], dict(cand, changed=dict(web=files)), cand["rev"])
+        with patch.object(delivery, "preflight", return_value=(self.c.need("ticket", "BUG"), self.c.need("project", "shop"), None, {}, None, None)), \
+                patch.object(delivery, "report", return_value=dict(run=self.effect["proof"])):
+            with self.assertRaisesRegex(Error, "pipeline_closed"):  # Nobody allowed it here.
+                self.invoke("merge")
+            with patch.object(publication, "right", return_value=dict(workflows="write")):
+                plan = self.invoke("merge")
+                self.assertEqual(plan["action"]["pipeline"], files, "Whoever approves the merge sees it.")
+            with self.assertRaisesRegex(Error, "pipeline_closed"):  # Turned off in between.
+                self.invoke("merge", approve=plan["plan_sha256"])
+            self.assertEqual(self.writes, [])
+            self.needs = dict(contents="write", workflows="write")
+            with patch.object(publication, "right", return_value=dict(workflows="write")):
+                self.assertEqual(self.invoke("merge", approve=plan["plan_sha256"])["state"], "confirmed")
 
     def test_a_change_that_was_checked_again_merges_with_the_later_check(self):
         self.verified()

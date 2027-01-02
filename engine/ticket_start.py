@@ -20,6 +20,9 @@ LIMITS = dict(ticket_seconds=3600, ticket_cash=0, day_tickets=20, day_seconds=28
 USUAL = 900  # The seconds a ticket asks for when nobody said otherwise.
 KEPT = 5  # One part in five of each day stays free for errors that a tool reports, and at least enough for one of them.
 NAMES = ("ready", "hold", "authors")
+PIPELINE = (" Agents may also change how the project is built, checked and released, where a ticket names these files. Whoever "
+            "changes them can change what is checked and what gets which credentials. Nothing of that goes out before another agent "
+            "has found it fine. The code host has to allow it as well: start.show says under pipeline whether it does.")
 FINISHED = ("completed", "cancelled", "rejected", "integrated", "observing")
 LANDED = (*FINISHED, "sync_pending")  # No status in the tracker keeps this back.
 TRACKER = "tracker"  # On a ticket's own `hold`: its status in the tracker says so, and not the owner.
@@ -448,6 +451,11 @@ def faster(c, project):
     return faster_checks.summary(c, project)
 
 
+def pipeline(c, project):
+    import publication
+    return publication.opened(c, project)
+
+
 def _strict(c, p):
     import faster_checks
     return faster_checks.strict(c, p)
@@ -486,14 +494,14 @@ def show(c, a):
                 last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
                 now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None,
                 stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]), look=looked(c, p["id"]),
-                faster_checks=faster(c, p["id"]),
+                faster_checks=faster(c, p["id"]), pipeline=pipeline(c, p["id"]),
                 tell=rule.get("tell"), on_the_tickets=voice(c, p["id"]), people=people(c, p["id"]),
                 warnings=voice_warnings(c, p["id"], rule), meaning=NEXT)
 
 
 def configure(c, a):
     require(c.actor == c.role == "owner", "denied")
-    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "look", "faster_checks", "tell", "approve", *NAMES}, "invalid_start")
+    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "look", "faster_checks", "pipeline", "tell", "approve", *NAMES}, "invalid_start")
     p = c.need("project", a["project"])
     before = c.get(KIND, p["id"], {})
     require(type(a.get("expected")) is int and a["expected"] == before.get("rev", 0), "stale_revision")
@@ -517,6 +525,12 @@ def configure(c, a):
         rule["faster_checks"] = False
     elif rule.get("agent") and a["tickets"] == "everything" and "look" not in rule and not _strict(c, p):
         rule["faster_checks"] = True  # Only a yes to the preview that says so. One from before did not know of this.
+    require(type(a.get("pipeline", False)) is bool, "invalid_start", "pipeline takes true or false.")
+    looks = rule.get("agent") and a["tickets"] != "ask" and "look" not in rule and not _strict(c, p)
+    require(looks or not a.get("pipeline"), "invalid_start", "pipeline needs an agent that looks at every finished change: name one "
+            "in agent, leave look on and let tickets start. With the level regulated it stays off.")
+    if looks and a.get("pipeline", before.get("pipeline", False)):
+        rule["pipeline"] = True  # Without the look it is gone, and comes back only when somebody asks for it again.
     tell = a["tell"] if "tell" in a else before.get("tell")
     if tell and ("tell" in a or a["tickets"] != "ask"):
         import ticket_voice
@@ -561,6 +575,7 @@ def configure(c, a):
                      " A ticket that leaves something out waits for somebody to add it.") +
                     (" The factory makes the project's own checks faster by itself, one change at a time, and checks as much as before."
                      if rule.get("faster_checks") else "") +
+                    (PIPELINE if rule.get("pipeline") else "") +
                     (" A finished change waits until somebody sends it to the project's repository. The factory does not do that by itself yet."
                      if upstream.connected(c, p["id"]) else "") +
                     (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else "") +
