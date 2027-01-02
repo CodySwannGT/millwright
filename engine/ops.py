@@ -969,5 +969,12 @@ def handle(c, op, a):
         cmd = [sys.executable, c.root / "scripts/provision.py", "--config", a["config"]]
         if a.get("host"):
             cmd.extend(["--host", a["host"]])
-        return json.loads(subprocess.check_output(cmd, timeout=420))
+        # It asks this very factory, which could not answer while this request holds the database.
+        c.unlock()
+        try:
+            done = subprocess.run(cmd, capture_output=True, text=True, timeout=420)
+        finally:
+            c.lock()
+        require(not done.returncode, "provision_failed", (done.stderr.strip().splitlines() or ["no answer"])[-1][-300:])
+        return json.loads(done.stdout)
     return platform_action(c, op, a)

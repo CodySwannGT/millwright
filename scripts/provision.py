@@ -26,79 +26,54 @@ def run(*args, **kw):
     return p.stdout.decode()
 
 
-def requests(prefix):
-    """The requests and recovery drills of this installation that are running now, such as a backup."""
-    program = re.compile(re.escape(str(prefix)) + "/(current|versions/[a-f0-9]{64})/(engine/controller|scripts/rehearse)[.]py( |$)")
-    return {line.split()[0] for line in run("ps", "-axww", "-o", "pid=,command=").splitlines() if program.search(line)}
+def launchctl(*args):
+    return not subprocess.run(["launchctl", *args], capture_output=True).returncode
 
 
-def occupied(prefix, mw):
-    """Whether work runs that the end of the service would cut off. A tick or a question ends within seconds."""
-    if (any(x.get("state") == "active" for x in mw("list", kind="attempt"))
-            or any(x.get("state") == "running" and x.get("expires", 0) > time.time() for x in mw("list", kind="suite"))):
-        return True
-    left = requests(prefix)
-    for _ in range(10):
-        if not left:
-            break
-        time.sleep(2)
-        left &= requests(prefix)
-    return bool(left)
-
-
-def renew(prefix, label, file, data, add, mw):
-    """Replace a service's definition and start it again. Unloading ends everything that runs below the service, so this
-    happens only while nothing runs, and new work is paused meanwhile. Return False if it has to wait for that."""
-    name = add[2] + "/" + label
-
-    def loaded():
-        return not subprocess.run(["launchctl", "print", name], capture_output=True).returncode
-
-    def load(content):
-        if loaded():
-            run("launchctl", "bootout", name)
-        for _ in range(60):  # The supervisor stops the controller first.
-            if not loaded():
-                break
-            time.sleep(1)
-        new = file.with_name("." + file.name + ".new")
-        new.write_bytes(content)
-        new.replace(file)
-        run(*add)
-        run("launchctl", "print", name)
-
-    def settle(rev):
-        # Only our own pause ends here. A later change by somebody else stays as it is.
-        for left in reversed(range(10)):
-            try:
-                state = mw("status")["instance"]
-                if state["paused"] and state["rev"] == rev:
-                    mw("resume", expected=rev)
-                return
-            except (RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
-                if not left:
-                    raise RuntimeError("the factory is still paused, run resume") from None
-                time.sleep(3)  # The controller may still be starting.
-
-    state = mw("status")["instance"]
-    held = None if state["paused"] else mw("pause", expected=state["rev"], reason="maintenance")["rev"]
+def schedule(prefix, home, label, file, data=None):
+    """Have the definition of a service replaced by a launchd job of its own, as soon as nothing runs here. This may run
+    below that service itself, for example when `millwright provision` asked for it. Return whether that is under way."""
+    folder, job = prefix / "service-renewal", label + ".renew"
+    domain, unit = "gui/" + str(os.getuid()), file.with_name(job + ".plist")
     try:
-        if occupied(prefix, mw):
-            return False
+        record = json.loads((folder / "state.json").read_bytes())
+        going = record["label"] == label and record["state"] in ("waiting", "renewing", "returning")
+    except (OSError, ValueError, KeyError, TypeError):
+        going = False
+    if data is None and not going:
+        return False
+    if not going:
+        program = (prefix / "current").resolve() / "scripts/renew_service.py"
+        if not program.exists():
+            raise ValueError("update this installation first, it cannot renew its service yet")
         before = file.read_bytes()
-        try:
-            load(data)
-        except Exception:
-            load(before)
-            raise
+        folder.mkdir(mode=0o700, exist_ok=True)
+        new = dict(label=label, home=str(home), file=str(file), state="waiting", since=round(time.time()), at=round(time.time()),
+                   **{k: hashlib.sha256(v).hexdigest() for k, v in (("before", before), ("after", data))})
+        # The record comes last. Without it the rest means nothing.
+        for name, content in (("renew_service.py", program.read_bytes()), ("before.plist", before), ("after.plist", data),
+                              ("state.json", json.dumps(new).encode())):
+            path = folder / ("." + name + ".new")
+            path.write_bytes(content)
+            path.replace(folder / name)
+    if going and unit.exists() and launchctl("print", domain + "/" + job):
         return True
-    finally:
-        if held is not None:
-            settle(held)
+    unit.write_bytes(plistlib.dumps(dict(
+        Label=job, ProgramArguments=[sys.executable, "-IB", str(folder / "renew_service.py"), str(folder)], RunAtLoad=True,
+        KeepAlive=dict(SuccessfulExit=False), ThrottleInterval=15,
+        EnvironmentVariables=dict(MW_HOME=str(home), PATH=os.environ["PATH"]))))
+    launchctl("bootout", domain + "/" + job)  # One that has ended can still be listed.
+    for left in reversed(range(5)):
+        if launchctl("bootstrap", domain, str(unit)):
+            break
+        if not left:
+            raise RuntimeError("launchctl could not start the renewal, run this again")
+        time.sleep(1)
+    return True
 
 
-def register(prefix, home, cfg, mw):
-    """Return the labels of the services, and those whose definition waits to be renewed because something runs."""
+def register(prefix, home, cfg):
+    """Return the labels of the services, and those whose definition is being renewed."""
     key = "org.millwright." + hashlib.sha256(str(home).encode()).hexdigest()[:16]
     env = dict(MW_HOME=str(home), PATH=os.environ["PATH"])
     commands = {key: [sys.executable, str(prefix / "supervise.py"), str(prefix)]}
@@ -114,7 +89,7 @@ def register(prefix, home, cfg, mw):
             "--channel",
             cfg.get("channel", "stable"),
         ]
-    waiting = []
+    scheduled = []
     for label, argv in commands.items():
         old = None
         if platform.system() == "Darwin":
@@ -131,14 +106,20 @@ def register(prefix, home, cfg, mw):
             if label == key:
                 # Without this macOS gives the service, and everything it starts, less processor time and disk: the
                 # same tests took twice as long. Nobody waits for the updater, so that one keeps the limit.
+                if schedule(prefix, home, label, file):
+                    scheduled.append(label)
+                    continue
                 if file.exists():
                     try:
                         old = plistlib.loads(file.read_bytes())
                     except (ValueError, plistlib.InvalidFileException, xml.parsers.expat.ExpatError):
                         old = None  # Refused below.
-                    # Set up before the key was known here. Its own PATH stays, since that is what it runs with.
-                    if not isinstance(old, dict) or dict(old, EnvironmentVariables=dict(
-                            old.get("EnvironmentVariables") or {}, PATH=env["PATH"])) != unit:
+                    # Set up before the key was known here. It keeps what it runs with: its own Python and PATH.
+                    try:
+                        if dict(old, ProgramArguments=[argv[0], *old["ProgramArguments"][1:]],
+                                EnvironmentVariables=dict(old["EnvironmentVariables"], PATH=env["PATH"])) != unit:
+                            old = None
+                    except (KeyError, TypeError, ValueError):
                         old = None
                 unit = dict(old or unit, ProcessType="Interactive")
             data = plistlib.dumps(unit)
@@ -163,8 +144,8 @@ def register(prefix, home, cfg, mw):
             check = ["systemctl", "--user", "is-active", file.name]
         directory.mkdir(parents=True, exist_ok=True)
         if old is not None:
-            if not renew(prefix, label, file, data, add, mw):
-                waiting.append(label)
+            schedule(prefix, home, label, file, data)
+            scheduled.append(label)
             continue
         if file.exists() and file.read_bytes() != data:
             raise ValueError("existing unit differs, reconcile before replacing")
@@ -173,7 +154,7 @@ def register(prefix, home, cfg, mw):
         if subprocess.run(check, capture_output=True).returncode:
             run(*add)
         run(*check)
-    return list(commands), waiting
+    return list(commands), scheduled
 
 
 def local(config):
@@ -239,17 +220,17 @@ def local(config):
                 report["missing"] = missing
                 return report
     if config.get("service"):
-        report["services"], waiting = register(prefix, home, config, mw)
-        if waiting:
-            report["waiting"] = waiting
-            report["next"] = "run this again when nothing runs here, so the service can be renewed"
-            return report
+        report["services"], scheduled = register(prefix, home, config)
+        if scheduled:
+            report["scheduled"] = scheduled
     report["next"] = "reconcile integrations, commission worker and verify restart"
     if config.get("autonomous"):
         state = mw("status")["instance"]
         if not state["autonomous"]:
             mw("configure", expected=state["rev"], autonomous=True)
         report["next"] = "verify restart and review admission"
+    if report.get("scheduled"):
+        report["next"] += ". The service is renewed as soon as nothing runs here. health says under machine when that is done"
     return report
 
 
