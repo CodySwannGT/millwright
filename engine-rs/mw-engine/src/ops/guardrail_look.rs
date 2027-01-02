@@ -260,7 +260,13 @@ pub type Exported = (Map<String, Value>, Map<String, Value>);
 
 /// `export(p, pins, root)`: write the source an agent may read. Say which files were left out and
 /// which repositories cannot be read.
-pub fn export(p: &Value, pins: &Map<String, Value>, root: &Path) -> Result<Exported, Error> {
+/// `most`: how many left-out files it names by repository; None names them all.
+pub fn export(
+    p: &Value,
+    pins: &Map<String, Value>,
+    root: &Path,
+    most: Option<usize>,
+) -> Result<Exported, Error> {
     let mut left_out = Map::new();
     let mut unread = Map::new();
     let Value::Object(mirrors) = at(p, "mirrors")? else {
@@ -309,7 +315,9 @@ pub fn export(p: &Value, pins: &Map<String, Value>, root: &Path) -> Result<Expor
         if !skipped.is_empty() {
             let mut names = skipped.clone();
             names.sort();
-            names.truncate(20);
+            if let Some(most) = most {
+                names.truncate(most);
+            }
             left_out.insert(
                 repo.clone(),
                 json!({"count": skipped.len(), "names": names}),

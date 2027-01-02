@@ -1,6 +1,10 @@
 {
+ "engine/faster_checks.py": {
+  "sha256": "sha256:f0c814ec34747a3ec8932c4d267090a70e668ab89d69a7ad11cb3b5f74b16cc4",
+  "what": "The factory picks a faster-checks option by itself: Rust routes tick when a project's pick is due. What start.show says of it (summary), and whether a project's setting is strict, are ported."
+ },
  "engine/guardrail_look.py": {
-  "sha256": "sha256:cff969834f8d13389e004427827da4f18ce0d9d37f984d6c53487bc70bc13d6e",
+  "sha256": "sha256:00f25936439e93876a23ba333bd89c420f1fbea4eceb24f0df5fe53d6bf01a7b",
   "what": "Approved agents that look at a project's guardrails: the look run, its schedule and its answers, with the host's settings they are shown and may cite. Rust routes run and dispatch for a ticket that looks, and tick when one is scheduled."
  }
 }

@@ -209,6 +209,7 @@
    "modules": [
     "work",
     "signals",
+    "faster_checks",
     "second_look",
     "standing",
     "ticket_investigation",

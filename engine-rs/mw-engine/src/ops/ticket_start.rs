@@ -1195,6 +1195,10 @@ fn show(c: &mut Store, a: &Value) -> Result<Value, Error> {
     let pid = at(&p, "id")?.clone();
     out.insert("filling".into(), super::ticket_prepare::summary(c, &pid)?);
     out.insert("look".into(), super::second_look::summary(c, &pid)?);
+    out.insert(
+        "faster_checks".into(),
+        super::faster_checks::summary(c, &pid)?,
+    );
     out.insert("tell".into(), get(&rule, "tell")?);
     out.insert(
         "on_the_tickets".into(),
@@ -1213,8 +1217,19 @@ fn show(c: &mut Store, a: &Value) -> Result<Value, Error> {
 fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
     require(c.actor == c.role && c.role == "owner", "denied", "")?;
     let allowed = [
-        "project", "expected", "tickets", "limits", "waiting", "agent", "look", "tell", "approve",
-        "ready", "hold", "authors",
+        "project",
+        "expected",
+        "tickets",
+        "limits",
+        "waiting",
+        "agent",
+        "look",
+        "faster_checks",
+        "tell",
+        "approve",
+        "ready",
+        "hold",
+        "authors",
     ];
     require(
         a.as_object()
@@ -1286,6 +1301,25 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
     };
     if !truthy(&look) {
         rule.insert("look".into(), json!(false));
+    }
+    require(
+        py::get_opt(a, "faster_checks")?.is_none_or(Value::is_boolean),
+        "invalid_start",
+        "faster_checks takes true or false.",
+    )?;
+    let faster = match py::get_opt(a, "faster_checks")? {
+        Some(v) => v.clone(),
+        None => get_or(&before, "faster_checks", json!(true))?,
+    };
+    if !truthy(&faster) {
+        rule.insert("faster_checks".into(), json!(false));
+    } else if rule.get("agent").is_some_and(truthy)
+        && is(&tickets, "everything")
+        && !rule.contains_key("look")
+        && !super::faster_checks::strict(c, &p)?
+    {
+        // Only a yes to the preview that says so. One from before did not know of this.
+        rule.insert("faster_checks".into(), json!(true));
     }
     let tell = match py::get_opt(a, "tell")? {
         Some(v) => v.clone(),
@@ -1407,6 +1441,11 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
             } else {
                 " A ticket that leaves something out waits for somebody to add it."
             };
+            let faster = if truthy(&get(&rule, "faster_checks")?) {
+                " The factory makes the project's own checks faster by itself, one change at a time, and checks as much as before."
+            } else {
+                ""
+            };
             let writes = if truthy(&get(&rule, "tell")?) {
                 " The factory writes on the tickets. Whoever can read a ticket can read that, too."
             } else {
@@ -1414,7 +1453,7 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
             };
             let issues = super::ticket_issue::effect(c, &get(&rule, "tell")?)?;
             format!(
-                "Tickets start without another approval: at most {} and {} seconds of work in 24 hours, {} in cash.{fills}{writes}{issues}",
+                "Tickets start without another approval: at most {} and {} seconds of work in 24 hours, {} in cash.{fills}{faster}{writes}{issues}",
                 py::str(at(most, "day_tickets")?),
                 py::str(at(most, "day_seconds")?),
                 py::str(at(most, "day_cash")?)

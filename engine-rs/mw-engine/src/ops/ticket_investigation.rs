@@ -589,12 +589,12 @@ pub fn missing_inputs(c: &Store, t: &Value) -> Result<Vec<i64>, Error> {
     for (index, claim) in acceptance.iter().enumerate() {
         let spec = dict_get(py::get_default(t, "verification", &empty)?, claim)?;
         if let Some(Value::Object(m)) = &spec
-            && (m.contains_key("equals") || m.contains_key("contains"))
+            && let Some(literal) = ["equals", "contains", "lacks"]
+                .iter()
+                .find_map(|k| m.get(*k))
         {
-            let fallback = m.get("contains").cloned().unwrap_or(Value::Null);
-            let literal = m.get("equals").cloned().unwrap_or(fallback);
             literals.retain(|(i, _)| *i != index as i64);
-            literals.push((index as i64, literal));
+            literals.push((index as i64, literal.clone()));
         }
     }
     if literals.is_empty() {

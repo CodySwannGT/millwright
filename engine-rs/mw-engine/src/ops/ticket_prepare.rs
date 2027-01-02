@@ -142,6 +142,49 @@ pub fn notes(c: &Store, t: &Value) -> Result<Map<String, Value>, Error> {
             json!({"fields": mine, "assumptions": at(&row, "assumptions")?}),
         );
     }
+    // What a person expects may be private, so a brief has only its fingerprint. An agent's words
+    // are for whoever does the work, also when somebody said yes to them: nobody can guess them
+    // sign by sign. That agent saw the person's words as well, so what it only copied from there
+    // stays out.
+    let how = get(t, "verification")?;
+    let how = if truthy(&how) { how } else { json!({}) };
+    let words = get(&row, "words")?;
+    if mine.iter().any(|k| k == "verification") || (truthy(&how) && eq(&words, &json!(dig(&how)?)))
+    {
+        let private = py::iterate(&get_or(&row, "private", json!([]))?)?;
+        let mut texts = Vec::new();
+        for (n, claim) in py::iterate(at(t, "acceptance")?)?.iter().enumerate() {
+            let Some(spec) = py::value::dict_get(&how, claim)?.filter(|v| v.is_object()) else {
+                continue;
+            };
+            if !TEXTS.iter().any(|k| spec.get(*k).is_some()) {
+                continue;
+            }
+            let mut marks = Vec::new();
+            for k in TEXTS {
+                if let Some(v) = spec.get(k) {
+                    marks.push(json!(dig(v)?));
+                }
+            }
+            if marks.iter().any(|m| private.iter().any(|p| eq(p, m))) {
+                continue;
+            }
+            let mut entry = Map::new();
+            entry.insert("index".into(), json!(n));
+            for k in ["path", "contains", "lacks", "equals"] {
+                if let Some(v) = spec.get(k) {
+                    entry.insert(k.into(), v.clone());
+                }
+            }
+            texts.push(Value::Object(entry));
+        }
+        if !texts.is_empty() {
+            out.insert(
+                "looked_for".into(),
+                json!({"texts": texts, "meaning": LOOKED_FOR}),
+            );
+        }
+    }
     Ok(out)
 }
 
@@ -225,6 +268,31 @@ const PASSING: [&str; 7] = [
     "CREDENTIAL_SCOPE",
 ];
 pub(crate) const RUNS: i64 = 3;
+/// `FORM`: only these go back to the agent, once: the report is badly made, and saying it better
+/// settles that. Whatever else is refused, a person hears of it at once. Another try could hide a
+/// password that stands somewhere, or a wish to go beyond what is allowed.
+const FORM: [&str; 15] = [
+    "invalid_report",
+    "invalid_assumptions",
+    "too_many_questions",
+    "invalid_question",
+    "invalid_value",
+    "invalid_scope",
+    "invalid_acceptance",
+    "invalid_instructions",
+    "invalid_risk",
+    "invalid_verification",
+    "invalid_verification_path",
+    "scope_too_wide",
+    "still_incomplete",
+    "nothing_would_change",
+    "only_what_is_gone",
+];
+/// `LONG`, `TOLD`: an entry may be this long. Agents count badly, so the guide asks for less.
+const LONG: usize = 300;
+/// `TEXTS`: the verification texts the factory looks for.
+const TEXTS: [&str; 3] = ["contains", "lacks", "equals"];
+const LOOKED_FOR: &str = "The factory looks for exactly these texts in these files, each for the result with that index. `contains` has to be there and `lacks` has to be gone because the work is done that way. Never put one in, or write one differently, just for the check, for example in a comment. If one does not fit good work, say so and leave it as it is.";
 const QUESTIONS: usize = 3;
 const ASSUMPTIONS: usize = 10;
 const PATHS: usize = 20;
@@ -287,6 +355,8 @@ Describe only what was asked for. Leave out anything else you notice.
    and list it under `assumptions`.
 5. Ask only when a wrong guess would cost much or cannot be undone, or when only a person can know. Always recommend
    an answer.
+6. When `refused` is there, somebody has made this report before, and it could not be used. `refused` says why. Yours is
+   the last one that is taken. Put that right and check the rest against the rules below.
 
 Write `report.json` in this folder and change nothing else:
 
@@ -299,11 +369,23 @@ Write `report.json` in this folder and change nothing else:
      "assumptions": ["Sunday stays closed, because the ticket does not mention it."],
      "ask": []}
 
-- `scope` lists the files that may change, each starting with the repository's folder name. Name files or a narrow
-  folder, never a whole repository.
+- `scope` lists the files that may change, each starting with the repository's folder name. Name files, or a narrow
+  folder as `site/images/*`, never a whole repository.
 - Each entry of `acceptance` is one result that somebody can see. `verification` says for each how to tell: a list of
-  names from `checks`, or `{"check": "NAME", "cases": ["..."]}`, or a file with `contains` or `equals`. Prefer a check
-  when it is about behavior. Text in a file proves only that the text is there.
+  names from `checks`, or `{"check": "NAME", "cases": ["..."]}`, or a file and one text. Prefer a check when it is about
+  behavior. A text proves only that it is there or gone:
+  - `{"path": "...", "contains": "..."}`: it is there afterwards. Whoever does the work has to hit it sign by sign. So
+    choose one that every good solution has: short, on one line, and no name that somebody has yet to choose.
+  - `{"path": "...", "lacks": "..."}`: it is gone afterwards. This fits whatever is removed or replaced. Copy it from the
+    source as it stands there now, with as much around it as it takes to mean only this place. It would also be true if
+    somebody deleted everything around it. So each file with a `lacks` needs another entry with a `contains`, for what is
+    there afterwards: the new text or, when nothing takes its place, what stands next to it today and has to stay.
+  - `{"path": "...", "equals": "..."}`: the whole file.
+  The file has to be in `scope`. Apart from that, what nobody is to touch needs no entry.
+- At least one of these texts has to show the change: a `contains` that is not there now, or a `lacks` that is. Otherwise
+  the finished work looks the same as today's source, and nobody can tell that it was done.
+- `scope` and `acceptance` have at most 20 entries with at most 250 characters each. What needs more words belongs in
+  `instructions`. When `instructions` is not in `fill_in`, leave it out: then it is written already.
 - `instructions` has at most 4000 characters. Leave out names of people, credentials and private details.
 - `risk` may be set to `high` when the change could lose data, open access or cost money. Otherwise leave it out.
 - With questions, leave `fill` empty. You get the answers later and can finish then. At most three:
@@ -437,8 +519,13 @@ fn gaps(
     let mut found = work::blockers(c, t, false, &s("local"), false, reads)?;
     found.sort();
     found.dedup();
+    // Nobody but the agent that wrote such a scope can be expected to put it right.
+    let row = record_or_empty(c, KIND, at(t, "id")?)?;
+    let scope = by_agent(t, &row)?.iter().any(|k| k == "scope");
     if !found.is_empty()
-        && found.iter().all(|g| GAPS.contains(&g.as_str()))
+        && found
+            .iter()
+            .all(|g| GAPS.contains(&g.as_str()) || (scope && g == "invalid_scope"))
         && ticket_start::reasons(c, p, t, true, None, None)?.is_empty()
     {
         Ok(found)
@@ -552,11 +639,27 @@ fn failed(c: &Store, given: &Value, why: &Value) -> Result<(), Error> {
             &row,
             json!({"state": "failed", "why": why, "key": null, "after": now() + 3600}),
         )
+    } else if refused_once(&row, why)? {
+        // A badly made report: say what was wrong with it, once.
+        let refused = py::merge(at(&row, "refused")?, json!({"again": true}));
+        py::merge(
+            &row,
+            json!({"state": "waiting", "key": null, "refused": refused}),
+        )
     } else {
         py::merge(&row, json!({"state": "failed", "why": why}))
     };
     put(c, KIND, at(&row, "id")?, &row, None)?;
     Ok(())
+}
+
+/// The `elif` of `_failed` for a badly made report: the same refusal as last time, not yet said
+/// again, with a try left.
+fn refused_once(row: &Value, why: &Value) -> Result<bool, Error> {
+    let refused = get_or(row, "refused", json!({}))?;
+    Ok(eq(&get(&refused, "why")?, why)
+        && !truthy(at(at(row, "refused")?, "again")?)
+        && py::lt(at(row, "runs")?, &json!(RUNS))?)
 }
 
 /// `_start(c, p, rule)`.
@@ -638,9 +741,15 @@ fn start(c: &mut Store, p: &Value, rule: &Value) -> Result<(), Error> {
             "filled": get_or(&row, "filled", json!({}))?,
             "assumptions": get_or(&row, "assumptions", json!([]))?, "at": now(),
         });
-        let replace = get(&row, "replace")?;
-        if truthy(&replace) {
-            data["replace"] = replace;
+        for k in ["replace", "words", "private"] {
+            let v = get(&row, k)?;
+            if truthy(&v) {
+                data[k] = v;
+            }
+        }
+        let refused = get(&row, "refused")?;
+        if same && truthy(&refused) {
+            data["refused"] = refused;
         }
         put(c, KIND, at(&t, "id")?, &data, None)?;
         return Ok(());
@@ -742,8 +851,45 @@ pub fn prepare(c: &mut Store, t: &Value, slot: &Value) -> Result<Value, Error> {
     let p = c.need_id("project", at(&p, "id")?)?;
     let target = c.need_id("ticket", at(&target, "id")?)?;
     let report = json!(root.join("report.json").to_string_lossy());
-    let data = super::intake::load(&report, REPORT, "invalid_report")?;
-    let result = record(c, &p, &target, &data)?;
+    let taken = super::intake::load(&report, REPORT, "invalid_report")
+        .and_then(|data| record(c, &p, &target, &data));
+    let result = match taken {
+        Ok(result) => result,
+        // A badly made report goes back to the agent once, with what was wrong with it.
+        Err(e) if e.exception.is_none() && FORM.contains(&e.code.as_str()) => {
+            // Python's message is the code when there is none.
+            let message = if e.message.is_empty() {
+                e.code.clone()
+            } else {
+                e.message.clone()
+            };
+            let shown = dir.0.to_string_lossy();
+            let detail = if message.contains(shown.as_ref()) || !clean(&json!(message))? {
+                String::new()
+            } else {
+                message.chars().take(500).collect()
+            };
+            let id = at(&target, "id")?;
+            let current = c.need_id(KIND, id)?;
+            let again = truthy(&get(&row, "refused")?);
+            let refused = json!({"why": e.code, "detail": detail, "again": again});
+            put(
+                c,
+                KIND,
+                id,
+                &py::merge(&current, json!({"refused": refused})),
+                None,
+            )?;
+            return Err(e);
+        }
+        Err(e) => return Err(e),
+    };
+    let id = at(&target, "id")?;
+    let mut current = c.need_id(KIND, id)?;
+    if let Value::Object(m) = &mut current {
+        m.remove("refused");
+    }
+    put(c, KIND, id, &current, None)?;
     drop(dir);
     work::finish(
         c,
@@ -787,7 +933,7 @@ fn packet(
     root: &Path,
 ) -> Result<Vec<u8>, Error> {
     let pins = super::guardrail_answers::pins(p)?;
-    let (left_out, unread) = super::guardrail_look::export(p, &pins, root)?;
+    let (left_out, unread) = super::guardrail_look::export(p, &pins, root, Some(20))?;
     let alert = super::ticket_investigation::current(c, p, target)?;
     let fill_in = fields(target, row)?;
     let mut packet = Map::new();
@@ -862,6 +1008,14 @@ fn packet(
     packet.insert("alert".into(), alert);
     packet.insert("left_out".into(), Value::Object(left_out));
     packet.insert("unread_repositories".into(), Value::Object(unread));
+    let refused = get(row, "refused")?;
+    if truthy(&refused) {
+        let mut told = Map::new();
+        for k in ["why", "detail"] {
+            told.insert(k.into(), at(&refused, k)?.clone());
+        }
+        packet.insert("refused".into(), Value::Object(told));
+    }
     let name = super::trackers::opened_in(c, p, target)?;
     if truthy(&name) {
         packet.insert("opened_in".into(), name);
@@ -902,14 +1056,34 @@ fn strings(value: &Value, most: usize, length: usize, code: &str) -> Result<Vec<
     let ok = match value {
         Value::Array(a) => {
             a.len() <= most
-                && a.iter().all(|v| {
-                    v.as_str()
-                        .is_some_and(|v| !py::strip(v).is_empty() && py::len(v) <= length)
-                })
+                && a.iter()
+                    .all(|v| v.as_str().is_some_and(|v| !py::strip(v).is_empty()))
         }
         _ => false,
     };
-    require(ok, code, "")?;
+    require(
+        ok,
+        code,
+        &format!("This takes a list of at most {most} texts."),
+    )?;
+    let long: Vec<String> = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(n, v)| {
+            let n_chars = py::len(v.as_str().unwrap_or_default());
+            (n_chars > length).then(|| format!("{} has {n_chars}", n + 1))
+        })
+        .collect();
+    require(
+        long.is_empty(),
+        code,
+        &format!(
+            "An entry has at most {length} characters. Number {}.",
+            long.join(", ")
+        ),
+    )?;
     Ok(value
         .as_array()
         .into_iter()
@@ -1005,7 +1179,7 @@ pub fn record(c: &mut Store, p: &Value, t: &Value, data: &[u8]) -> Result<Value,
     let assumptions = strings(
         &get_or(&report, "assumptions", json!([]))?,
         ASSUMPTIONS,
-        300,
+        LONG,
         "invalid_assumptions",
     )?;
     let ask = get_or(&report, "ask", json!([]))?;
@@ -1015,6 +1189,12 @@ pub fn record(c: &mut Store, p: &Value, t: &Value, data: &[u8]) -> Result<Value,
         "",
     )?;
     if truthy(&ask) {
+        // Nobody asked for it, so nobody is asked about it.
+        require(
+            !is(&get(t, "keeps_checks")?, "picked"),
+            "needs_a_person",
+            "",
+        )?;
         let asked = ask_people(c, p, t, &py::iterate(&ask)?, 300)?;
         let n = asked.len();
         let row = py::merge(
@@ -1067,18 +1247,35 @@ pub fn record(c: &mut Store, p: &Value, t: &Value, data: &[u8]) -> Result<Value,
     }
     for name in ["scope", "acceptance"] {
         if let Some(v) = changes.get(name) {
-            let kept = strings(v, PATHS, 300, &format!("invalid_{name}"))?;
+            let kept = strings(v, PATHS, LONG, &format!("invalid_{name}"))?;
             changes.insert(name.into(), json!(kept));
         }
     }
     if let Some(scope) = changes.get("scope") {
+        // A name that ends with a slash is a whole folder.
         let scope: Vec<String> = scope
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|v| v.as_str().map(str::to_string))
+            .filter_map(|v| v.as_str())
+            .map(|name| {
+                if name.ends_with('/') {
+                    format!("{name}*")
+                } else {
+                    name.to_string()
+                }
+            })
             .collect();
+        changes.insert("scope".into(), json!(scope));
         narrow(p, &scope)?;
+        if is(&get(t, "keeps_checks")?, "picked") {
+            let closed = super::publication::closed(c, at(p, "id")?)?;
+            require(
+                !super::scopes::overlaps(&json!(scope), &json!(closed))?,
+                "pipeline_closed",
+                "",
+            )?;
+        }
     }
     let changes = Value::Object(changes);
     let whole = whole(c, t, &changes)?;
@@ -1156,11 +1353,75 @@ fn whole(c: &mut Store, t: &Value, changes: &Value) -> Result<Value, Error> {
     super::ticket_refinement::amend(c, &mut preview, &both)?;
     let mut left: Vec<String> = work::blockers(c, &preview, false, &s("local"), false, None)?
         .into_iter()
-        .filter(|g| GAPS.contains(&g.as_str()))
+        .filter(|g| GAPS.contains(&g.as_str()) || g == "invalid_scope")
         .collect();
     left.sort();
     left.dedup();
-    require(left.is_empty(), "still_incomplete", &left.join(", "))?;
+    let p = c.need_id("project", at(t, "project")?)?;
+    let mut which = Vec::new();
+    if left.iter().any(|g| g == "unverified_acceptance") {
+        let plan = super::ticket_refinement::plan(c, &p, &preview, None)?;
+        for row in py::iterate(at(&plan, "unresolved")?)? {
+            if !py::within(&row, &s("index"))? {
+                continue;
+            }
+            let number = py::str(&py::add(at(&row, "index")?, &json!(1))?);
+            let reason = py::str(at(&row, "reason")?);
+            which.push(if py::within(&row, &s("field"))? {
+                format!(
+                    "number {number} in {}: {reason}",
+                    py::str(at(&row, "field")?)
+                )
+            } else {
+                format!("result number {number}: {reason}")
+            });
+        }
+    }
+    let detail = if which.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", which[..which.len().min(5)].join(", "))
+    };
+    require(
+        left.is_empty(),
+        "still_incomplete",
+        &format!("{}{detail}", left.join(", ")),
+    )?;
+    let verifies = py::within(changes, &s("verification"))?;
+    require(
+        !verifies || !super::ticket_refinement::nothing_new(c, &p, &preview)?,
+        "nothing_would_change",
+        "Every text in verification, or one with must_change, is true of the source as it is now. So nobody could tell that the work was done. Name one that is not there yet, or with lacks one that has to go.",
+    )?;
+    let how = get_or(&preview, "verification", json!({}))?;
+    let mut gone = Vec::new();
+    let mut there = Vec::new();
+    for v in obj(&how)?.values() {
+        if v.is_object() {
+            if py::within(v, &s("lacks"))? {
+                gone.push(at(v, "path")?.clone());
+            }
+            if py::within(v, &s("contains"))? {
+                there.push(at(v, "path")?.clone());
+            }
+        }
+    }
+    let mut alone: Vec<String> = Vec::new();
+    for path in gone {
+        let path = text_of(&path)?.to_string();
+        if !there.iter().any(|x| is(x, &path)) && !alone.contains(&path) {
+            alone.push(path);
+        }
+    }
+    alone.sort();
+    require(
+        !verifies || alone.is_empty(),
+        "only_what_is_gone",
+        &format!(
+            "That a text is gone is also true when everything around it was deleted. Name with contains what is there afterwards, the new text or what has to stay, in {}",
+            alone[..alone.len().min(5)].join(", ")
+        ),
+    )?;
     Ok(both)
 }
 
@@ -1180,6 +1441,31 @@ fn fill(
         "ticket.revise",
         &json!({"ticket": at(t, "id")?, "expected": at(t, "rev")?, "changes": whole}),
     )?;
+    let old = get(t, "verification")?;
+    let old = if truthy(&old) { old } else { json!({}) };
+    let mut row = row.clone();
+    if truthy(&old)
+        && !by_agent(t, &row)?.iter().any(|k| k == "verification")
+        && !eq(&get(&row, "words")?, &json!(dig(&old)?))
+    {
+        // A person's. The agent saw it.
+        let mut private = Vec::new();
+        for how in obj(&old)?.values() {
+            if how.is_object() {
+                for k in TEXTS {
+                    if let Some(v) = how.get(k) {
+                        let d = dig(v)?;
+                        if !private.contains(&d) {
+                            private.push(d);
+                        }
+                    }
+                }
+            }
+        }
+        private.sort();
+        row = py::merge(&row, json!({"private": private}));
+    }
+    let row = &row;
     let mut filled = obj(at(row, "filled")?)?.clone();
     for k in obj(changes)?.keys() {
         let mark = if agreed.iter().any(|a| is(a, k)) {
@@ -1194,10 +1480,13 @@ fn fill(
         more.insert("assumptions".into(), a.clone());
     }
     let row_now = py::merge(row, Value::Object(more));
-    let row_now = py::merge(
+    let mut row_now = py::merge(
         &row_now,
         json!({"state": "filled", "revision": at(&saved, "rev")?, "at": now(), "filled": filled}),
     );
+    if py::within(changes, &s("verification"))? {
+        row_now["words"] = json!(dig(at(&saved, "verification")?)?);
+    }
     put(c, KIND, at(t, "id")?, &row_now, None)?;
     let mut names: Vec<&String> = obj(changes)?.keys().collect();
     names.sort();

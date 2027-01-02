@@ -151,7 +151,7 @@ pub fn validate(t: &Value) -> Result<(), Error> {
             || match v {
                 Value::String(s) => {
                     op == "equals"
-                        || (op == "contains" && !py::strip(s).is_empty())
+                        || ((op == "contains" || op == "lacks") && !py::strip(s).is_empty())
                         || (op == "sha256"
                             && s.len() == 64
                             && s.bytes()
@@ -519,8 +519,87 @@ pub fn matches(files: &Files, spec: &Value) -> Result<bool, Error> {
             let needle = text("contains")?;
             needle.is_empty() || data.windows(needle.len()).any(|w| w == needle.as_slice())
         })
+        || (spec.get("lacks").is_some() && {
+            let needle = text("lacks")?;
+            !(needle.is_empty() || data.windows(needle.len()).any(|w| w == needle.as_slice()))
+        })
         || (spec.get("sha256").is_some()
             && py::eq(&json!(sha256_hex(data)), py::at(spec, "sha256")?)))
+}
+
+/// `nothing_new(c, project, ticket)`: whether no work could ever count as a change: every text
+/// that should show it is true of today's source, or one that must.
+pub fn nothing_new(c: &Store, project: &Value, ticket: &Value) -> Result<bool, Error> {
+    let plan = plan(c, project, ticket, None)?;
+    let rows = py::iterate(py::at(&plan, "criteria")?)?;
+    let mut told = Vec::new();
+    for r in &rows {
+        if py::within(r, &json!("path"))? {
+            let acceptance = py::at(ticket, "acceptance")?;
+            let claim = match (acceptance, py::at(r, "index")?.as_u64()) {
+                (Value::Array(list), Some(i)) => list
+                    .get(i as usize)
+                    .ok_or_else(|| Error::raised("IndexError"))?,
+                _ => return Err(Error::new(FALLBACK, "criterion index")),
+            };
+            let spec = lookup(py::at(ticket, "verification")?, claim)?
+                .ok_or_else(|| Error::raised("KeyError"))?;
+            told.push((r, spec.clone()));
+        }
+    }
+    if told.is_empty() {
+        return Ok(false);
+    }
+    // validate() lets only text paths through.
+    let mut include = HashSet::new();
+    for (_, spec) in &told {
+        match py::at(spec, "path")? {
+            Value::String(p) => {
+                include.insert(p.clone());
+            }
+            _ => return Err(Error::new(FALLBACK, "a path that is not text")),
+        }
+    }
+    let files = (|| -> Result<Vec<(String, i64, Vec<u8>)>, Error> {
+        let pins = delivery_heads(project)?;
+        let mut git = super::delivery::git_fn;
+        delivery_inputs::source(project, &pins, &mut git, Some(&include))
+    })();
+    let files = match files {
+        Ok(files) => files,
+        // It is looked at again when the change is checked.
+        Err(e)
+            if py::is_error(&e)
+                || ["OSError", "TimeoutExpired", "ValueError"]
+                    .iter()
+                    .any(|cls| py::raised(&e, cls)) =>
+        {
+            return Ok(false);
+        }
+        Err(e) => return Err(e),
+    };
+    let mut true_ = Vec::new();
+    for (r, spec) in &told {
+        if matches(&files, spec)? {
+            true_.push(*r);
+        }
+    }
+    // A linked example can fail before and pass afterwards. That does not help a text that has
+    // to show a change of its own.
+    for r in &true_ {
+        if py::truthy(py::get(r, "must_change", &Value::Null)?) {
+            return Ok(true);
+        }
+    }
+    if true_.len() != told.len() {
+        return Ok(false);
+    }
+    for r in &rows {
+        if py::within(r, &json!("link"))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn delivery_heads(p: &Value) -> Result<Value, Error> {

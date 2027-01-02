@@ -123,7 +123,7 @@ const HELD: &str = "held for a later stage: ";
 
 /// Python modules with a change since their port that Rust hands to Python (engine-rs/routed.json,
 /// where each entry names the change). `tests/sources.rs` keeps the two lists equal.
-pub const ROUTED: &[&str] = &["guardrail_look"];
+pub const ROUTED: &[&str] = &["faster_checks", "guardrail_look"];
 
 /// A path that reaches a routed change: the request goes to Python before any effect, and the
 /// fallback record names the module, so how often Python still serves it can be counted.

@@ -513,6 +513,9 @@ pub struct Submit {
     pub noticed_in: Value,
     /// `opened_by=None`: who outside the factory opened it (`outside.open`).
     pub opened_by: Value,
+    /// `keeps_checks=None`: another agent has to find that as much is checked as before
+    /// (`second_look.missing`): "chosen" by a person, "picked" by the factory.
+    pub keeps_checks: Value,
 }
 
 const SUBMIT_KEYS: &str = "priority dependencies rules acceptance verification scope risk value source profile profiles routing recovery budget max_attempts role parent kind objective prd requirements exclusions execution edits scenario canary feature before note design area tools effort model mandatory exclude_identities min_quality experiment conflicts external tracker_revision instructions";
@@ -647,6 +650,9 @@ pub fn submit(c: &mut Store, a: &Value, o: &Submit) -> Result<Value, Error> {
     }
     if truthy(&o.instrument) {
         t["instrument"] = o.instrument.clone();
+    }
+    if truthy(&o.keeps_checks) {
+        t["keeps_checks"] = o.keeps_checks.clone();
     }
     if truthy(&o.release) {
         t["release_request"] = o.release.clone();
@@ -2710,6 +2716,22 @@ fn run_stages(
                 );
             }
         }
+        if super::second_look::missing(c, &need(c, "ticket", tid)?)? {
+            t = need(c, "ticket", tid)?;
+            let draft = if truthy(&get(&t, "edits")?) {
+                Value::Null
+            } else {
+                left(c, &t, slot)?
+            };
+            let sent = truthy(&draft);
+            return finish(
+                c,
+                slot,
+                "repair",
+                &s("look_required"),
+                json!({"checkpoint": draft, "sent_back": sent}),
+            );
+        }
         t = transition(
             c,
             &t,
@@ -4458,6 +4480,10 @@ fn tick_routes(c: &Store) -> Result<(), Error> {
     let paused = truthy(at(&sys, "paused")?);
     if super::guardrail_look::scheduled(c)? {
         return Err(crate::routed(super::guardrail_look::ROUTE));
+    }
+    // faster_checks.schedule: it picks, follows and measures in Python.
+    if super::faster_checks::scheduled(c)? {
+        return Err(crate::routed(super::faster_checks::ROUTE));
     }
     if truthy(at(&sys, "autonomous")?) && !paused {
         run_routes(c, &json!({}))?;

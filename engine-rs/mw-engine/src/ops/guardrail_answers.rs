@@ -2345,9 +2345,16 @@ fn pipeline(
     Ok((says, shows))
 }
 
-/// `work.submit(c, a)`.
-fn work_submit(c: &mut Store, a: &Value) -> Result<Value, Error> {
-    super::work::submit(c, a, &super::work::Submit::default())
+/// `work.submit(c, a, keeps_checks=...)`.
+fn work_submit(c: &mut Store, a: &Value, keeps_checks: Value) -> Result<Value, Error> {
+    super::work::submit(
+        c,
+        a,
+        &super::work::Submit {
+            keeps_checks,
+            ..Default::default()
+        },
+    )
 }
 
 /// `choose(c, p, a, risks)`: record the client's pick. It opens unapproved work and changes
@@ -2517,6 +2524,13 @@ pub fn choose(
                 ]).collect::<Vec<_>>(),
                 "scope": [], "authorized": false,
             }),
+            // The factory picks one by itself only in its tick (faster_checks, Python's), so this
+            // is "chosen", never "picked". Another agent has to find that it checks as much.
+            if checks && py::eq(py::get(&offer, "effect", &Value::Null)?, &json!("same")) {
+                json!("chosen")
+            } else {
+                Value::Null
+            },
         )?;
         choice["offer"] = offer;
         choice["ticket"] = py::at(&task, "id")?.clone();

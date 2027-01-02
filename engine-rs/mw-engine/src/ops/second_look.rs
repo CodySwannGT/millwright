@@ -31,6 +31,7 @@ const DAYS: i64 = 30;
 const REPORT: u64 = 64 << 10;
 const DIFF: usize = 1 << 20;
 const ONE: usize = 200 << 10;
+const NAMES: usize = 64 << 10;
 
 /// `OFF[why]`.
 fn off(why: &str) -> &'static str {
@@ -81,6 +82,8 @@ people, credentials and private details. Without a `wrong`, `findings` is empty.
 "#;
 
 const MEANING: &str = "Another agent looked at the finished change and found this. It is a request, never permission. Put right what is right about it. Where it is mistaken, leave the change as it is. Then another look decides. If your change is not in the source, somebody else has changed the same file since. Then start again from what is there.";
+
+const UNCLEAR: &str = "Another agent looked at the finished change and could not see in the source whether everything is checked as before. The change goes out only once that can be seen. Make it plain, or make the change smaller. Then another look decides.";
 
 fn at<'a>(v: &'a Value, key: &str) -> Result<&'a Value, Error> {
     py::at(v, key)
@@ -166,6 +169,25 @@ pub fn last(c: &Store, ticket: &Value) -> Result<Value, Error> {
     py::iterate(&looks)?
         .pop()
         .ok_or_else(|| Error::raised("IndexError"))
+}
+
+/// `missing(c, t)`: whether this change may not go out without a look that finds it fine. So it
+/// is with one that makes checks faster: the easiest way to do that is to check less. An owner
+/// who approved the ticket itself has decided otherwise.
+pub fn missing(c: &Store, t: &Value) -> Result<bool, Error> {
+    let kind = get(t, "keeps_checks")?;
+    if !truthy(&kind)
+        || truthy(&get(t, "authorized")?)
+        || (is(&kind, "chosen") && setting(c, at(t, "project")?)?.1.is_some())
+    {
+        return Ok(false);
+    }
+    let old = last(c, at(t, "id")?)?;
+    if !is(&get(&old, "state")?, "fine") {
+        return Ok(true);
+    }
+    let cand = c.need_id("candidate", at(t, "candidate")?)?;
+    Ok(!eq(at(&old, "key")?, &json!(key(c, t, &cand)?)))
 }
 
 /// What the body of `with faults.apart(...)` in `look` ends with.
@@ -622,6 +644,196 @@ fn diff(p: &Value, cand: &Value) -> Result<(Vec<u8>, Vec<Value>), Error> {
     Ok((shown.concat(), hidden))
 }
 
+/// `_added(diff)`: the lines the change adds, as text.
+fn added(diff: &[u8]) -> String {
+    let lines: Vec<&[u8]> = diff
+        .split(|&b| b == b'\n')
+        .filter_map(|line| line.strip_prefix(b"+"))
+        .collect();
+    String::from_utf8_lossy(&lines.join(&b'\n')).into_owned()
+}
+
+/// `_names(left_out, added)`: every file that was left out, by name. Where they are too many,
+/// first those in a folder or of a kind that the change names. A change can reach such a file
+/// without its name, as `sh parts/*.sh` does. Only whoever looks can notice that.
+fn names(left_out: &Map<String, Value>, added: &str) -> Result<Map<String, Value>, Error> {
+    let words: std::collections::HashSet<&str> = crate::pylib::re::Regex::new(r"[\w.-]+")
+        .finditer(added)
+        .iter()
+        .map(|m| m.as_str())
+        .collect();
+    let far = |name: &str| -> bool {
+        let parts: Vec<&str> = name.split('/').collect();
+        let (last, folders) = parts.split_last().expect("split gives one part at least");
+        let kind = match last.rfind('.') {
+            Some(i) => &last[i + 1..],
+            None => last,
+        };
+        !(folders.iter().any(|f| words.contains(f)) || added.contains(&format!("*.{kind}")))
+    };
+    let mut result = Map::new();
+    for (repo, left) in left_out {
+        let mut given = Vec::new();
+        for name in py::iterate(at(left, "names")?)? {
+            given.push(text_of(&name)?.to_string());
+        }
+        given.sort_by(|a, b| (far(a), a).cmp(&(far(b), b)));
+        let mut room = (NAMES / left_out.len()) as i64;
+        let mut kept = Vec::new();
+        for name in given {
+            room -= name.len() as i64 + 8;
+            if room < 0 {
+                break;
+            }
+            kept.push(name);
+        }
+        let mut left = obj(left)?.clone();
+        left.insert("names".into(), json!(kept));
+        result.insert(repo.clone(), Value::Object(left));
+    }
+    Ok(result)
+}
+
+/// The two names in git's `Binary files A and B differ`, as `(.+) and (.+) differ$` finds them:
+/// the first as long as it can be.
+fn binary_names(line: &[u8]) -> Option<(&[u8], &[u8])> {
+    let middle = line
+        .strip_prefix(b"Binary files ")?
+        .strip_suffix(b" differ")?;
+    (1..middle.len().saturating_sub(5))
+        .rev()
+        .find(|&i| &middle[i..i + 5] == b" and ")
+        .map(|i| (&middle[..i], &middle[i + 5..]))
+}
+
+/// `_unseen(p, cand, diff, hidden, unread, source)`: which parts of the change the agent could not
+/// read, each with the reason. What it says about them is a guess. So is what it says about a file
+/// that the change newly names, such as a script that runs from now on.
+fn unseen(
+    p: &Value,
+    cand: &Value,
+    diff: &[u8],
+    hidden: &[Value],
+    unread: &Map<String, Value>,
+    source: &Path,
+) -> Result<Vec<String>, Error> {
+    let mut found: Vec<(String, String)> = Vec::new();
+    let setdefault = |found: &mut Vec<(String, String)>, name: String, why: &str| {
+        if !found.iter().any(|(n, _)| *n == name) {
+            found.push((name, why.to_string()));
+        }
+    };
+    for x in hidden {
+        let name = text_of(at(x, "file")?)?.to_string();
+        let why = text_of(at(x, "why")?)?.to_string();
+        match found.iter_mut().find(|(n, _)| *n == name) {
+            Some(entry) => entry.1 = why,
+            None => found.push((name, why)),
+        }
+    }
+    for line in diff.split(|&b| b == b'\n') {
+        if let Some((a, b)) = binary_names(line) {
+            let name = if b != b"/dev/null" { b } else { a };
+            let start = name.iter().position(|&c| c != b'"').unwrap_or(name.len());
+            let end = name
+                .iter()
+                .rposition(|&c| c != b'"')
+                .map_or(start, |i| i + 1);
+            let name = &name[start..end.max(start)];
+            let after = match name.iter().position(|&c| c == b'/') {
+                Some(i) => &name[i + 1..],
+                None => &name[name.len()..],
+            };
+            setdefault(
+                &mut found,
+                String::from_utf8_lossy(after).into_owned(),
+                "not shown as text",
+            );
+        }
+    }
+    let added = added(diff);
+    let pins = obj(at(cand, "pins")?)?;
+    let mut repos: Vec<&String> = pins.keys().filter(|r| !unread.contains_key(*r)).collect();
+    repos.sort();
+    let mirrors = at(p, "mirrors")?;
+    let empty = json!([]);
+    for repo in repos {
+        let listed = super::delivery::git_bytes(
+            text_of(at(mirrors, repo)?)?,
+            &["ls-tree", "-rz", "--name-only", text_of(&pins[repo])?],
+            None,
+        )?;
+        let listed = String::from_utf8_lossy(&listed).into_owned();
+        let mut paths: Vec<&str> = listed.split('\0').collect();
+        paths.pop();
+        let changed = py::get_default(at(cand, "changed")?, repo, &empty)?;
+        for path in paths {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            if source.join(repo).join(path).is_file() {
+                continue;
+            }
+            let named = py::within(changed, &json!(path))?
+                || (added.contains(name)
+                    && crate::pylib::re::Regex::new(&format!(
+                        r"(?<![\w.-]){}(?![\w-])",
+                        literal(name)
+                    ))
+                    .is_match(&added));
+            if named {
+                setdefault(
+                    &mut found,
+                    format!("{repo}/{path}"),
+                    "not in the source that could be read",
+                );
+            }
+        }
+    }
+    let mut unread: Vec<&String> = unread.keys().collect();
+    unread.sort();
+    Ok(found
+        .into_iter()
+        .chain(
+            unread
+                .into_iter()
+                .map(|r| (r.clone(), "this repository cannot be read".to_string())),
+        )
+        .map(|(name, why)| format!("{name}: {why}"))
+        .collect())
+}
+
+/// `re.escape(text)`, for the characters that mean something in a pattern.
+fn literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ".^$*+?{}[]\\|()".contains(ch) {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// `_not_shown(unseen)`: for whoever works on it again. A long name keeps its end.
+fn not_shown(unseen: &[String]) -> String {
+    let ends: Vec<String> = unseen
+        .iter()
+        .take(3)
+        .map(|x| {
+            let chars: Vec<char> = x.chars().collect();
+            chars[chars.len().saturating_sub(90)..].iter().collect()
+        })
+        .collect();
+    let more = if unseen.len() > 3 {
+        format!("; and {} more", unseen.len() - 3)
+    } else {
+        String::new()
+    };
+    format!(
+        "Whoever looked did not get to see this: {}{more}. So nobody can say that as much is checked as before. Leave such files out of this change or make their part smaller. If that is not possible, stop and say so.",
+        ends.join("; ")
+    )
+}
+
 /// `approved(c, t)`: the owner's yes still holds, and the ticket still waits for this look at this
 /// change.
 pub fn approved(c: &Store, t: &Value) -> Result<bool, Error> {
@@ -677,12 +889,13 @@ pub fn judge(c: &mut Store, t: &Value, slot: &Value) -> Result<Value, Error> {
     let root = base.join(&name);
     std::fs::create_dir(&root).map_err(|e| py::os_error(&e))?;
     let pins = obj(at(&cand, "pins")?)?.clone();
-    let (left_out, unread) = super::guardrail_look::export(&p, &pins, &root)?;
+    let (left_out, unread) = super::guardrail_look::export(&p, &pins, &root, None)?;
     let (change, hidden) = diff(&p, &cand)?;
+    let left_out = names(&left_out, &added(&change))?;
     let mut shown = packet(c, &p, &target, at(&given, "key")?)?;
     shown.insert("not_in_change_diff".into(), json!(hidden));
     shown.insert("left_out".into(), Value::Object(left_out));
-    shown.insert("unread_repositories".into(), Value::Object(unread));
+    shown.insert("unread_repositories".into(), Value::Object(unread.clone()));
     let text = py::dumps(
         &Value::Object(shown),
         &py::Dumps {
@@ -705,7 +918,19 @@ pub fn judge(c: &mut Store, t: &Value, slot: &Value) -> Result<Value, Error> {
     super::agents::launch(c, t, &w, slot, None, None)?;
     let report = json!(root.join("report.json").to_string_lossy());
     let data = super::intake::load(&report, REPORT, "invalid_report")?;
-    let result = read(&target, &data)?;
+    let mut result = read(&target, &data)?;
+    let unseen = unseen(&p, &cand, &change, &hidden, &unread, &root.join("source"))?;
+    if !unseen.is_empty() {
+        result["not_shown"] = json!(unseen[..unseen.len().min(KEPT)]);
+        if truthy(&get(&target, "keeps_checks")?) && !is(at(&result, "state")?, "wrong") {
+            result["state"] = json!("cannot_tell");
+            result["answers"]["asked"] = json!("cannot_tell");
+            let mut findings = vec![json!({"question": "asked", "what": not_shown(&unseen)})];
+            findings.extend(py::iterate(at(&result, "findings")?)?);
+            findings.truncate(FINDINGS);
+            result["findings"] = json!(findings);
+        }
+    }
     drop(dir);
     work::finish(
         c,
@@ -853,7 +1078,13 @@ pub fn read(t: &Value, data: &[u8]) -> Result<Value, Error> {
         .flatten()
         .filter_map(|x| x["question"].as_str())
         .collect();
-    let same = wrong.iter().all(|q| asked.contains(q)) && asked.iter().all(|q| wrong.contains(q));
+    let open: Vec<&str> = QUESTIONS
+        .iter()
+        .copied()
+        .filter(|q| is(&m[*q], "cannot_tell"))
+        .collect();
+    let same = wrong.iter().all(|q| asked.contains(q))
+        && asked.iter().all(|q| wrong.contains(q) || open.contains(q));
     let text = mw_core::canonical(found).map_err(|_| Error::raised("ValueError"))?;
     require(
         same && !super::delivery_checks::SECRET.is_match(text.as_bytes()),
@@ -862,7 +1093,7 @@ pub fn read(t: &Value, data: &[u8]) -> Result<Value, Error> {
     )?;
     let state = if !wrong.is_empty() {
         "wrong"
-    } else if QUESTIONS.iter().any(|q| is(&m[*q], "cannot_tell")) {
+    } else if !open.is_empty() {
         "cannot_tell"
     } else {
         "fine"
@@ -887,6 +1118,24 @@ pub fn read(t: &Value, data: &[u8]) -> Result<Value, Error> {
 pub fn notes(c: &Store, t: &Value) -> Result<Map<String, Value>, Error> {
     let old = last(c, at(t, "id")?)?;
     let mut out = Map::new();
+    if is(&get(&old, "state")?, "cannot_tell") && truthy(&get(t, "keeps_checks")?) {
+        let answers = at(&old, "answers")?;
+        let mut unclear = Vec::new();
+        for q in QUESTIONS {
+            if is(at(answers, q)?, "cannot_tell") {
+                unclear.push(q);
+            }
+        }
+        let mut said = Map::new();
+        said.insert("meaning".into(), json!(UNCLEAR));
+        said.insert("not_clear".into(), json!(unclear));
+        let findings = at(&old, "findings")?;
+        if truthy(findings) {
+            said.insert("findings".into(), findings.clone());
+        }
+        out.insert("untrusted_second_look".into(), Value::Object(said));
+        return Ok(out);
+    }
     if is(&get(&old, "state")?, "wrong") {
         out.insert(
             "untrusted_second_look".into(),
@@ -902,7 +1151,7 @@ pub fn shown(c: &Store, t: &Value) -> Result<Map<String, Value>, Error> {
     let mut out = Map::new();
     if truthy(&old) {
         let mut word = Map::new();
-        for k in ["state", "why", "findings", "at"] {
+        for k in ["state", "why", "findings", "not_shown", "at"] {
             let v = get(&old, k)?;
             if truthy(&v) {
                 word.insert(k.into(), v);
@@ -1504,5 +1753,219 @@ for i, step in enumerate(spec["steps"]):
         );
         assert!(split_pieces(b"").is_empty());
         assert_eq!(backslashed(b"a\xffb"), "a\\xffb");
+    }
+    /// test_second_look.py's test_what_is_missing_to_tell_can_be_said.
+    #[test]
+    fn what_is_missing_to_tell_can_be_said() {
+        let t = json!({"id": "MW-1"});
+        let gap = json!({"question": "broken", "what": "The browser tests are not in the source."});
+        let report = json!({"ticket": "MW-1", "asked": "fine", "broken": "cannot_tell", "extra": "fine", "findings": [gap]});
+        let read_with = |more: Value| read(&t, py::merge(&report, more).to_string().as_bytes());
+        let got = read_with(json!({})).unwrap();
+        assert_eq!(
+            (&got["state"], &got["findings"]),
+            (&json!("cannot_tell"), &json!([gap]))
+        );
+        assert_eq!(
+            read_with(json!({"findings": []})).unwrap()["findings"],
+            json!([])
+        );
+        let both = json!([gap, {"question": "asked", "what": "Sunday is missing."}]);
+        let got = read_with(json!({"asked": "wrong", "findings": both})).unwrap();
+        assert_eq!(
+            (&got["state"], got["findings"].as_array().unwrap().len()),
+            (&json!("wrong"), 2)
+        );
+        for wrong in [
+            json!({"findings": both}),
+            json!({"asked": "wrong"}),
+            json!({"broken": "fine"}),
+            json!({"asked": "wrong", "findings": [gap]}),
+            json!({"extra": "wrong", "findings": both}),
+        ] {
+            assert_eq!(
+                read_with(wrong.clone()).unwrap_err().code,
+                "invalid_report",
+                "{wrong}"
+            );
+        }
+    }
+
+    /// The `_names` part of test_second_look.py's
+    /// test_the_change_is_shown_without_keys_and_without_what_is_too_long.
+    #[test]
+    fn whoever_looks_gets_the_name_of_every_file_that_was_left_out() {
+        let many: Vec<String> = (0..9000).map(|i| format!("a/{i:05}.png")).collect();
+        let names_of = |added: &str, files: &[String]| -> Value {
+            let mut left = Map::new();
+            left.insert("site".into(), json!({"count": files.len(), "names": files}));
+            names(&left, added).unwrap()["site"].clone()
+        };
+        let two = ["b.key".to_string(), "a.png".to_string()];
+        assert_eq!(
+            names_of("", &two),
+            json!({"count": 2, "names": ["a.png", "b.key"]})
+        );
+        let mut all = many.clone();
+        all.push("z/parts/one.sh".into());
+        for added in [
+            "for f in z/parts/*; do sh $f; done",
+            "run-parts z/parts",
+            "sh *.sh",
+        ] {
+            let got = names_of(added, &all);
+            assert_eq!(
+                (&got["names"][0], &got["count"]),
+                (&json!("z/parts/one.sh"), &json!(9001)),
+                "{added}"
+            );
+            assert!(got.to_string().len() < 70 << 10, "{added}");
+            assert!(got["names"].as_array().unwrap().len() > 2000, "{added}");
+        }
+        assert_eq!(names_of("sh other.sh", &all)["names"][0], "a/00000.png");
+        let mut left = Map::new();
+        left.insert("a".into(), json!({"count": 9000, "names": many}));
+        left.insert("b".into(), json!({"count": 1, "names": ["x.key"]}));
+        assert_eq!(names(&left, "").unwrap()["b"]["names"], json!(["x.key"]));
+    }
+
+    /// The `_unseen` part of test_second_look.py's
+    /// test_the_change_is_shown_without_keys_and_without_what_is_too_long.
+    #[test]
+    fn what_whoever_looks_could_not_see_is_named() {
+        let dir = work::TempDir::new().unwrap();
+        let root = dir.0.canonicalize().unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(["-c", "user.name=a", "-c", "user.email=a@example.invalid"])
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-qb", "main"]);
+        for (name, text) in [
+            ("a b.txt", "x\n".repeat(30)),
+            ("key.txt", format!("{}{}", "AKIA", "ABCDEFGHIJKLMNOP\n")),
+            ("lock.txt", "1\n".into()),
+            ("old.bin", "\0a".into()),
+        ] {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        std::fs::create_dir(root.join("deep")).unwrap();
+        std::fs::write(root.join("deep/odd [1.txt"), "1\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "1"]);
+        let first = git(&["rev-parse", "HEAD"]);
+        let p = json!({"mirrors": {"site": root.to_string_lossy()}});
+        let source = root.join(".git/source");
+        let hidden = vec![
+            json!({"file": "site/key.txt", "why": "may hold a credential"}),
+            json!({"file": "site/lock.txt", "why": "too long"}),
+        ];
+        let shown: &[u8] = b"diff --git before/site/a b.txt after/site/a b.txt\n+  y\nBinary files before/site/old.bin and after/site/old.bin differ\n";
+        let seen = |changed: &[&str], diff: &[u8], hidden: &[Value], unread: &[&str]| {
+            let cand = json!({"pins": {"site": first}, "changed": {"site": changed}});
+            let unread: Map<String, Value> = unread
+                .iter()
+                .map(|r| (r.to_string(), json!("source_unavailable")))
+                .collect();
+            unseen(&p, &cand, diff, hidden, &unread, &source).unwrap()
+        };
+        let known = [
+            "site/key.txt: may hold a credential",
+            "site/lock.txt: too long",
+        ];
+        let old = "site/old.bin: not shown as text";
+        assert_eq!(
+            seen(&["a b.txt"], shown, &hidden, &[]),
+            [
+                known[0],
+                known[1],
+                old,
+                "site/a b.txt: not in the source that could be read"
+            ]
+        );
+        assert_eq!(
+            seen(&["a b.txt"], shown, &hidden, &["site"]),
+            [
+                known[0],
+                known[1],
+                old,
+                "site: this repository cannot be read"
+            ]
+        );
+        std::fs::create_dir_all(source.join("site")).unwrap();
+        std::fs::write(source.join("site/a b.txt"), "x\n").unwrap();
+        // A file that is left out counts once the change names it. Before that, and in a line
+        // that was there already, it does not.
+        let left = "site/lock.txt: not in the source that could be read";
+        let cases: [(&[u8], &[&str]); 9] = [
+            (b"+run: sh ./lock.txt\n", &[left]),
+            (b"+[\"lock.txt\"]", &[left]),
+            (b"+lock.txt", &[left]),
+            (b" run: sh ./lock.txt\n+x", &[]),
+            (b"-sh lock.txt", &[]),
+            (b"+sh padlock.txt", &[]),
+            (b"+sh lock.txt-old", &[]),
+            (b"+sh my-lock.txt", &[]),
+            (b"+++ after/site/b.txt\n+lock", &[]),
+        ];
+        for (line, found) in cases {
+            assert_eq!(
+                seen(&["a b.txt"], line, &[], &[]),
+                found,
+                "{}",
+                String::from_utf8_lossy(line)
+            );
+        }
+        assert_eq!(seen(&[], b"+sh lock.txt", &[], &[]), [left]);
+        assert_eq!(
+            seen(&[], b"+sh 'odd [1.txt'", &[], &[]),
+            ["site/deep/odd [1.txt: not in the source that could be read"]
+        );
+        // One that only got another name has no line of its own.
+        assert_eq!(
+            seen(
+                &["lock.txt"],
+                b"rename from a\nrename to lock.txt\n",
+                &[],
+                &[]
+            ),
+            [left]
+        );
+        // A file that the change took away is not missing. A picture that it took away was not
+        // shown.
+        assert_eq!(
+            seen(
+                &["a b.txt", "gone.txt"],
+                b"Binary files before/site/a.png and /dev/null differ\n",
+                &[],
+                &[]
+            ),
+            ["site/a.png: not shown as text"]
+        );
+        assert_eq!(
+            seen(
+                &["a b.txt"],
+                b"Binary files before/site/a.png and after/site/b.png differ\n",
+                &[],
+                &[]
+            ),
+            ["site/b.png: not shown as text"]
+        );
+        assert!(seen(&["a b.txt"], b"+Binary files a and b differ\n", &[], &[]).is_empty());
+        assert!(
+            not_shown(&["x".repeat(100), "b".into(), "c".into(), "d".into()]).starts_with(
+                &format!(
+                    "Whoever looked did not get to see this: {}; b; c; and 1 more.",
+                    "x".repeat(90)
+                )
+            )
+        );
     }
 }

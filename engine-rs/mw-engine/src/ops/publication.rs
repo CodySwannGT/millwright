@@ -233,6 +233,35 @@ fn run(argv: &[String], env: &[(&str, String)]) -> Result<(bool, Vec<u8>), Error
 }
 
 /// `invoke(c, r, *args)`: one git command against a registered remote, with its credential.
+/// `closed`: files that the factory cannot send out by itself. GitHub takes them only with a
+/// right that the App never asks for.
+pub fn closed(c: &Store, project: &Value) -> Result<Vec<String>, Error> {
+    let yes = json!(true);
+    let mut sends: Vec<(String, Vec<bool>)> = Vec::new();
+    for r in c.all("git_remote")? {
+        if py::eq(item(&r, "project")?, project)
+            && py::truthy(py::get(&r, "enabled", &yes)?)
+            && has(item(&r, "actions")?, "publish")?
+        {
+            // A dict key: a list or a dict cannot be one.
+            let repo = item(&r, "repo")?;
+            py::hashable(repo)?;
+            let repo = text(repo)?.to_string();
+            let app = py::truthy(get(&r, "github_app")?);
+            match sends.iter_mut().find(|(name, _)| *name == repo) {
+                Some((_, apps)) => apps.push(app),
+                None => sends.push((repo, vec![app])),
+            }
+        }
+    }
+    sends.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(sends
+        .into_iter()
+        .filter(|(_, apps)| apps.iter().all(|a| *a))
+        .map(|(repo, _)| repo + "/.github/workflows/*")
+        .collect())
+}
+
 pub fn invoke(c: &mut Store, r: &Value, args: &[&str]) -> Result<String, Error> {
     let project = c.need_value("project", item(r, "project")?)?;
     let path = py::value::getitem_value(item(&project, "mirrors")?, item(r, "repo")?)?.clone();

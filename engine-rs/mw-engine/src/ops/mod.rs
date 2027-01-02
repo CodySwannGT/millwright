@@ -55,6 +55,7 @@ pub mod execution;
 pub mod execution_docker;
 pub mod execution_firecracker;
 pub mod execution_study;
+pub mod faster_checks;
 pub mod faults;
 pub mod feedback;
 pub mod feedback_readiness;
