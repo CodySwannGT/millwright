@@ -2,13 +2,14 @@
 """Have an installed factory apply a reviewed local change, then build and test its exact tree."""
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+import handover
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -100,19 +101,17 @@ print("controller operations and canonical ordering verified")
     if "quality.scan" in operations:
         policy["quality"] = dict(packs=["python", "react"], protected=["py.dynamic-shell", "py.sql-value"])
     project = rpc("project.adopt", id="millwright", repos=dict(factory=str(seed)), policy=policy)
-    # One request holds 16 MiB at most. A controller that says, typed, that it takes a change from a file gets it so.
-    change = patch
-    if feature := described.get("features", {}).get("edit_file"):
-        if len(patch.encode()) > feature["max_bytes"]:
-            raise SystemExit(f"The change is {len(patch.encode())} bytes; the controller takes {feature['max_bytes']} from a file")
-        handed = out / "change.patch"
-        handed.write_text(patch)
-        change = dict(file=str(handed), sha256=hashlib.sha256(patch.encode()).hexdigest())
-    ticket = rpc("ticket.submit", id="SELF-" + tree[:12], title=args.title, project="millwright",
-                 authorized=True, scope=["factory/" + path for path in paths], edits=[dict(factory=change)],
-                 acceptance=["Load controller operations", "Preserve canonical ordering", eligibility],
-                 verification={"Load controller operations": ["controller"], "Preserve canonical ordering": ["controller"],
-                               eligibility: ["promotion"]})
+    # One request holds 16 MiB at most. A controller that says, typed, that it takes a change from a file gets it so; with
+    # one that does not, a change too large for a request stops here, before anything is sent.
+    def submission(edit):
+        return dict(id="SELF-" + tree[:12], title=args.title, project="millwright",
+                    authorized=True, scope=["factory/" + path for path in paths], edits=[dict(factory=edit)],
+                    acceptance=["Load controller operations", "Preserve canonical ordering", eligibility],
+                    verification={"Load controller operations": ["controller"], "Preserve canonical ordering": ["controller"],
+                                  eligibility: ["promotion"]})
+
+    change = handover.edit(patch, described, out, lambda edit: dict(schema=1, op="ticket.submit", args=submission(edit)))
+    ticket = rpc("ticket.submit", **submission(change))
     for path in args.usage:
         interval = json.loads(path.read_bytes())
         require("feedback.usage" in operations and interval["ticket"] == ticket["id"], "usage scope")
