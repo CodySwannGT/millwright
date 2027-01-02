@@ -268,6 +268,23 @@ class Alone(Reports):
         self.assertEqual((self.why("2"), self.waits(error)), (["capacity"], []))
         self.assertEqual(work.order(self.c)[0]["id"], error["ticket"])
 
+    def test_the_time_and_money_of_an_error_count_as_its_part_of_the_day(self):
+        """An error has worked for 600 seconds and cost 2. So 300 of the 900 seconds are still kept, and no more of the money."""
+        limits = dict(day_tickets=20, day_seconds=4500, day_cash=10)
+        self.set(limits=limits)
+        error = self.report()
+        self.assertEqual(self.waits(error), [])
+        slot = self.c.call("claim", dict(ticket=error["ticket"]))
+        self.offset += 600
+        work.finish(self.c, self.c.need("attempt", slot["id"]), "superseded", "done")
+        self.wanted("1", "2")
+        self.begin("1")
+        money = self.c.need("reservation", slot["id"])
+        self.c.put("reservation", slot["id"], dict(money, debit=dict(money.get("debit", {}), cash=2)))
+        usage = ticket_start.Usage(self.c)
+        self.assertEqual([usage.full(self.of("2"), limits, seconds, cash) for seconds, cash in (
+            (3300, 0), (3800, 0), (900, 7.5), (900, 8.5))], [False, True, False, True])
+
     def test_what_is_kept_of_a_day(self):
         nothing = dict(tickets=0, seconds=0, cash=0)
         large = dict(day_tickets=20, day_seconds=28800, day_cash=10)
