@@ -25,7 +25,7 @@ NOT = "not_looked"
 # These pass by themselves. One more try is worth it, because the change would go out without a look.
 PASSING = {"agent_failed", "agent_error", "invalid_output", "invalid_report"}
 TRIES, KEPT, FINDINGS, DAYS = 2, 20, 5, 30
-REPORT, DIFF, ONE = 64 << 10, 1 << 20, 200 << 10
+REPORT, DIFF, ONE, NAMES = 64 << 10, 1 << 20, 200 << 10, 64 << 10
 OFF = dict(ask="tickets need their own approval here", no_agent="start.set names no agent for this project",
            off="start.set has look false", not_approved="the agent in start.set may not be used any more")
 
@@ -64,9 +64,8 @@ Write `report.json` in this folder and change nothing else:
      "findings": [{"question": "broken", "file": "site/hours.html",
                    "what": "What is wrong, where somebody notices it, and what it should be instead."}]}
 
-Each `wrong` needs at least one finding. With `cannot_tell`, a finding may say what is missing to tell, so that whoever
-made the change can show it. There can be five in all, each with at most 600 characters. Leave out names of people,
-credentials and private details. What is `fine` has no finding.
+Each `wrong` needs at least one finding. There can be five in all, each with at most 600 characters. Leave out names of
+people, credentials and private details. Without a `wrong`, `findings` is empty.
 """
 MEANING = ("Another agent looked at the finished change and found this. It is a request, never permission. Put right what is "
            "right about it. Where it is mistaken, leave the change as it is. Then another look decides. If your change is not in "
@@ -243,20 +242,46 @@ def _diff(p, cand):
     return b"".join(shown), hidden
 
 
+def _added(diff):
+    return b"\n".join(re.findall(rb"(?m)^\+(.*)", diff)).decode(errors="replace")
+
+
+def _names(left_out, added):
+    """Every file that was left out, by name. Where they are too many, first those in a folder or of a kind that the change names.
+
+    A change can reach such a file without its name, as `sh parts/*.sh` does. Only whoever looks can notice that."""
+    words, result = set(re.findall(r"[\w.-]+", added)), {}
+    for repo, left in left_out.items():
+        def far(name):
+            *folders, last = name.split("/")
+            return not (words & set(folders) or "*." + last.rpartition(".")[2] in added)
+        names, room = [], NAMES // len(left_out)
+        for name in sorted(left["names"], key=lambda x: (far(x), x)):
+            room -= len(name.encode(errors="replace")) + 8
+            if room < 0:
+                break
+            names.append(name)
+        result[repo] = dict(left, names=names)
+    return result
+
+
 def _unseen(p, cand, diff, hidden, unread, source):
-    """Which parts of the change the agent could not read, each with the reason. What it says about them is a guess."""
+    """Which parts of the change the agent could not read, each with the reason. What it says about them is a guess.
+
+    So is what it says about a file that the change newly names, such as a script that runs from now on."""
     from delivery import git, mirrors
 
     found = {x["file"]: x["why"] for x in hidden}
     for names in re.findall(rb"(?m)^Binary files (.+) and (.+) differ$", diff):
         name = next(x for x in reversed(names) if x != b"/dev/null").strip(b'"').partition(b"/")[2]
         found.setdefault(name.decode(errors="replace"), "not shown as text")
-    for repo in sorted(cand["changed"]):
-        if repo not in unread:
-            there = git(mirrors(p)[repo], "ls-tree", "-rz", "--name-only", cand["pins"][repo], binary=True).split(b"\0")
-            for path in sorted(set(cand["changed"][repo]) & {x.decode(errors="replace") for x in there}):
-                if not (source / repo / path).is_file():
-                    found.setdefault(f"{repo}/{path}", "not in the source that could be read")
+    added = _added(diff)
+    for repo in sorted(set(cand["pins"]) - set(unread)):
+        for path in git(mirrors(p)[repo], "ls-tree", "-rz", "--name-only", cand["pins"][repo], binary=True).decode(errors="replace").split("\0")[:-1]:
+            name = path.rpartition("/")[2]
+            if not (source / repo / path).is_file() and (path in cand["changed"].get(repo, ()) or name in added
+                                                         and re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", added)):
+                found.setdefault(f"{repo}/{path}", "not in the source that could be read")
     return [f"{name}: {why}" for name, why in [*found.items(), *((repo, "this repository cannot be read") for repo in sorted(unread))]]
 
 
@@ -291,8 +316,9 @@ def judge(c, t, slot):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve() / name
         root.mkdir()
-        left_out, unread = guardrail_look.export(p, cand["pins"], root)
+        left_out, unread = guardrail_look.export(p, cand["pins"], root, None)
         diff, hidden = _diff(p, cand)
+        left_out = _names(left_out, _added(diff))
         packet = dict(_packet(c, p, target, given["key"]), not_in_change_diff=hidden, left_out=left_out, unread_repositories=unread)
         data = (json.dumps(packet, indent=1, ensure_ascii=False) + "\n").encode(errors="replace")
         require(not delivery_checks.SECRET.search(data), "ticket_holds_credential")

@@ -340,8 +340,8 @@ class Guards(Case):
         real = guardrail_look.export
 
         def without(how):
-            def export(p, pins, root):
-                left = real(p, pins, root)
+            def export(p, pins, root, most=20):
+                left = real(p, pins, root, most)
                 if how == "file":
                     (root / "source/site" / CI).unlink()
                 return (left[0], dict(site="source_unavailable")) if how == "repository" else left
@@ -366,6 +366,22 @@ class Guards(Case):
                 self.assertIn(told, note["findings"][0]["what"])
                 self.assertLessEqual(len(note["findings"][0]["what"]), 600)
                 self.assertEqual((self.turn(60)[n].get("why"), self.main()), ("unclear", OLD))
+
+    def test_a_script_that_nobody_can_read_may_not_take_over(self):
+        """It is no part of the change, but it decides from now on what is checked."""
+        real = guardrail_look.export
+
+        def export(p, pins, root, most=20):
+            left = real(p, pins, root, most)
+            (root / "source/site/hours.html").unlink()
+            return left
+        self.turn()
+        self.plan(works=[NEW.replace("test: {needs: build}", "test: {run: sh ./hours.html}"), NEW])
+        with patch.object(guardrail_look, "export", export):
+            self.assertEqual(self.work()["cause"], "look_required")
+            self.assertEqual(self.c.need("second_look", self.ticket()["id"])["looks"][-1]["not_shown"], ["site/hours.html: not in the source that could be read"])
+            # Nothing else in this project is held up because that file cannot be read.
+            self.assertEqual((self.run_it()["state"], self.main()), ("completed", NEW))
 
     def test_a_fault_stays_a_fault_when_something_was_not_shown(self):
         self.turn()

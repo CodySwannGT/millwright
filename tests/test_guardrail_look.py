@@ -202,11 +202,12 @@ class Look(shared.Case):
         real = intake._export
 
         def export(p, name, *rest):
-            return (fail if name == "web" else real)(p, name, *rest)
+            return [*(fail if name == "web" else real)(p, name, *rest), *(f"{n:02}.png" for n in range(30))]
 
         with patch.object(intake, "_export", export):
             asked = self.look(project="m")
         self.assertEqual(asked["unread_repositories"], dict(web="source_unavailable"))
+        self.assertEqual((asked["left_out"]["src"]["count"] >= 30, len(asked["left_out"]["src"]["names"])), (True, 20))  # Enough for these questions.
         self.assertEqual(sorted(x.name for x in (self.folder / "source").iterdir()), ["src"])
         guide = (self.folder / "README.md").read_text()
         self.assertTrue("`unread_repositories`" in guide and "`left_out`" in guide)
