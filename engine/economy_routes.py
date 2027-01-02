@@ -8,6 +8,7 @@ from collections import defaultdict
 from statistics import mean, median
 import math
 
+import upstream
 from core import digest, now, require
 
 
@@ -25,7 +26,7 @@ def episodes(reservations, tickets, corrections, incidents):
         # Keep every debit, but never match either review outcome to release work.
         review = bool(t.get("review_target"))
         complete = not review and t["state"] == "completed" and not adverse
-        pending = review or (not adverse and t["state"] not in ("completed", "cancelled", "rejected", "suspended"))
+        pending = review or not adverse and (upstream.waiting(t) or t["state"] not in ("completed", "cancelled", "rejected", "suspended"))
         known = all(r.get("coverage") == "reported" and not r.get("unpriced") for r in group)
         repairs = defaultdict(float)
         for attempt in group[1:]:

@@ -12,6 +12,7 @@ from core import canonical, digest, now, require, safe
 import blind_checks
 import faults
 import machine_room
+import upstream
 from ops import pending_publications, write
 
 HOST_INTERVAL = 300
@@ -440,6 +441,8 @@ def investigate(c, policy, deep):
     # Not an alert: the factory is well, and alerts hold up its updates.
     if blind := [dict(row, project=p["id"]) for p in c.all("project") for row in blind_checks.of(p.get("policy", {}))]:
         report["never_pass"] = blind
+    if waits := upstream.report(c):
+        report["not_sent"] = waits
     report["machine"] = machine_room.report(c)
     return report
 
