@@ -8,6 +8,7 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 
 import delivery_checks
@@ -242,6 +243,30 @@ def _diff(p, cand):
     return b"".join(shown), hidden
 
 
+def _unseen(p, cand, diff, hidden, unread, source):
+    """Which parts of the change the agent could not read, each with the reason. What it says about them is a guess."""
+    from delivery import git, mirrors
+
+    found = {x["file"]: x["why"] for x in hidden}
+    for names in re.findall(rb"(?m)^Binary files (.+) and (.+) differ$", diff):
+        name = next(x for x in reversed(names) if x != b"/dev/null").strip(b'"').partition(b"/")[2]
+        found.setdefault(name.decode(errors="replace"), "not shown as text")
+    for repo in sorted(cand["changed"]):
+        if repo not in unread:
+            there = git(mirrors(p)[repo], "ls-tree", "-rz", "--name-only", cand["pins"][repo], binary=True).split(b"\0")
+            for path in sorted(set(cand["changed"][repo]) & {x.decode(errors="replace") for x in there}):
+                if not (source / repo / path).is_file():
+                    found.setdefault(f"{repo}/{path}", "not in the source that could be read")
+    return [f"{name}: {why}" for name, why in [*found.items(), *((repo, "this repository cannot be read") for repo in sorted(unread))]]
+
+
+def _not_shown(unseen):
+    """For whoever works on it again. A long name keeps its end."""
+    names = "; ".join(x[-90:] for x in unseen[:3]) + (f"; and {len(unseen) - 3} more" if len(unseen) > 3 else "")
+    return (f"Whoever looked did not get to see this: {names}. So nobody can say that as much is checked as before. Leave such files "
+            "out of this change or make their part smaller. If that is not possible, stop and say so.")
+
+
 def approved(c, t):
     """The owner's yes still holds, and the ticket still waits for this look at this change."""
     given, target = t["consultation"], c.get("ticket", t["consultation"]["prepares"], {})
@@ -276,6 +301,11 @@ def judge(c, t, slot):
         intake._place(root, "README.md", GUIDE.encode())
         agents.launch(c, t, dict(paths={name: str(root)}, bases={}), slot)  # This asks for `approved` again when the agent is done.
         result = read(target, intake._load(str(root / "report.json"), REPORT, "invalid_report"))
+        if unseen := _unseen(p, cand, diff, hidden, unread, root / "source"):
+            result = dict(result, not_shown=unseen[:KEPT])
+            if target.get("keeps_checks") and result["state"] != "wrong":
+                result.update(state="cannot_tell", answers=dict(result["answers"], asked="cannot_tell"),
+                              findings=[dict(question="asked", what=_not_shown(unseen)), *result["findings"]][:FINDINGS])
     return work.finish(c, slot, "completed", "change looked at", judged=result)
 
 
@@ -337,7 +367,7 @@ def notes(c, t):
 def shown(c, t):
     """For `explain`: the last word about this ticket's change."""
     old = last(c, t["id"])
-    return dict(second_look={k: old[k] for k in ("state", "why", "findings", "at") if old.get(k)}) if old else {}
+    return dict(second_look={k: old[k] for k in ("state", "why", "findings", "not_shown", "at") if old.get(k)}) if old else {}
 
 
 def _became(c, ticket, looks):

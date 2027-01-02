@@ -277,7 +277,111 @@ class Picks(Case):
         self.assertEqual(len(self.turn(700)), 1)
 
 
+    def test_an_earlier_yes_does_not_cover_it(self):
+        """Whoever approved the setting before the factory could do this never agreed to it."""
+        plain = self.setting()
+        for why, lost in (("not_asked", ("faster_checks",)), ("not_asked", ("faster_checks", "look"))):
+            rule = self.c.need("ticket_start", "docs")
+            self.c.put("ticket_start", "docs", {k: v for k, v in rule.items() if k not in ("rev", *lost)})
+            self.assertEqual(self.turn(), [])
+            self.assertEqual((self.shown()["on"], self.shown()["why"]), (False, faster_checks.WHY[why]))
+        # The next yes does, without naming it, and the preview has said so.
+        self.assertIn("checks faster by itself", self.set(**plain)["effect"])
+        self.assertEqual((self.shown()["on"], len(self.turn())), (True, 1))
+
+    def level(self, tier):
+        ask = dict(project="docs", expected=self.c.call("assurance.plan", dict(project="docs"))["revision"], settings=dict(tier=tier))
+        self.c.call("assurance.configure", dict(ask, approve=self.c.call("assurance.configure", ask)["approve"]))
+
+    def test_a_level_that_wants_proof_leaves_the_pick_to_a_person(self):
+        self.level("regulated")
+        self.assertEqual((self.turn(), self.shown()["why"]), ([], faster_checks.WHY["regulated"]))
+        # A yes given under that level said nothing about it. So it does not count once the level is looser.
+        self.assertNotIn("checks faster by itself", self.set(**self.setting())["effect"])
+        self.level("standard")
+        self.assertEqual((self.turn(), self.shown()["why"]), ([], faster_checks.WHY["not_asked"]))
+        self.set(**self.setting())
+        self.assertEqual(len(self.turn()), 1)
+        self.level("regulated")
+        self.assertEqual([x["why"] for x in self.turn()], ["regulated"])
+        # What cannot be read is no looser level.
+        self.c.put("assurance", "docs", dict(self.c.need("assurance", "docs"), settings="?"))
+        self.assertEqual(self.shown()["why"], faster_checks.WHY["regulated"])
+
+    def test_there_is_one_at_a_time(self):
+        """Also when another question has an offer of its own, which nothing else would hold back."""
+        self.answer(offer(), offer("browser"))
+        self.answer(offer("unit"), question="shipping.acted-on")
+        for _ in range(3):
+            self.assertEqual([x["title"] for x in self.turn()], ["Do not let lint wait"])
+        self.assertEqual(len([t for t in self.c.all("ticket") if t.get("kind") == "guardrail"]), 1)
+        work.transition(self.c, self.ticket(), "cancelled", "no")
+        self.assertEqual([x["title"] for x in self.turn()], ["Do not let lint wait", "Do not let browser wait"])
+
+    def test_one_that_somebody_closed_makes_room_for_the_next(self):
+        self.answer(offer(), offer("browser"), offer("unit"))
+        for n, op in enumerate(("ticket.cancel", "ticket.reject")):
+            self.turn()
+            t = self.ticket()
+            self.c.call(op, dict(ticket=t["id"], expected=t["rev"], reason="Not now"))
+            self.turn()
+            self.assertEqual([x.get("end") for x in self.picks()], ["dropped"] * (n + 1) + [None])
+            self.assertEqual(self.shown()["picked"][n]["state"], "dropped")
+            self.assertTrue(self.shown()["picked"][n]["why"])
+
+    def test_the_wait_before_is_the_middle_of_the_last_weeks(self):
+        self.history(30, 10, 20)
+        self.assertEqual(self.turn()[0]["before"], dict(site=15))
+
+
 class Guards(Case):
+    def test_what_was_not_shown_cannot_be_fine(self):
+        """The other agent says that all is well, and has not seen all of the change."""
+        real = guardrail_look.export
+
+        def without(how):
+            def export(p, pins, root):
+                left = real(p, pins, root)
+                if how == "file":
+                    (root / "source/site" / CI).unlink()
+                return (left[0], dict(site="source_unavailable")) if how == "repository" else left
+            return patch.object(guardrail_look, "export", export)
+
+        big = NEW + "# " + "x" * (second_look.ONE + 10) + "\n"
+        self.answer(*(offer(str(n)) for n in range(4)))
+        for n, (how, work_, told) in enumerate((
+                (None, big, f"site/{CI}: too long"), (None, NEW + "# \0\n", f"site/{CI}: not shown as text"),
+                ("file", NEW, f"site/{CI}: not in the source that could be read"), ("repository", NEW, "site: this repository cannot be read"))):
+            with self.subTest(told=told), without(how):
+                self.turn()
+                self.plan(works=[work_, work_ + "#\n"])
+                t = self.work()
+                self.assertEqual((t["state"], t["cause"], self.main()), ("repair", "look_required", OLD), getattr(self, "error", None))
+                seen = self.c.need("second_look", t["id"])["looks"][-1]
+                self.assertEqual((seen["state"], seen["answers"]["asked"], seen["not_shown"]), ("cannot_tell", "cannot_tell", [told]))
+                self.assertEqual(self.c.call("explain", dict(ticket=t["id"]))["second_look"]["not_shown"], [told])
+                self.run_it()
+                note = self.read("worked")[1]["untrusted_second_look"]
+                self.assertEqual(note["not_clear"], ["asked"])
+                self.assertIn(told, note["findings"][0]["what"])
+                self.assertLessEqual(len(note["findings"][0]["what"]), 600)
+                self.assertEqual((self.turn(60)[n].get("why"), self.main()), ("unclear", OLD))
+
+    def test_a_fault_stays_a_fault_when_something_was_not_shown(self):
+        self.turn()
+        gap = dict(question="broken", what="The tests are skipped now.")
+        self.plan(looks=[dict(broken="wrong", findings=[gap])], works=[NEW + "# " + "x" * (second_look.ONE + 10) + "\n"])
+        self.assertEqual(self.work()["cause"], "second_look")
+        seen = self.c.need("second_look", self.ticket()["id"])["looks"][-1]
+        self.assertEqual((seen["state"], seen["findings"], len(seen["not_shown"])), ("wrong", [gap], 1))
+
+    def test_many_parts_that_were_not_shown_still_fit_into_one_finding(self):
+        said = second_look._not_shown([f"site/{'deep/' * 60}{n}.txt: too long" for n in range(9)])
+        self.assertLessEqual(len(said), 600)
+        self.assertIn("0.txt: too long", said)
+        self.assertIn("and 6 more", said)
+        self.assertIn("see this: a: too long; b: too long. So", second_look._not_shown(["a: too long", "b: too long"]))
+
     def test_without_a_look_it_does_not_go_out(self):
         self.turn()
         self.plan(looks=["fail", "fail", dict(asked="cannot_tell")])

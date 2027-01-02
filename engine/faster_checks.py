@@ -7,6 +7,7 @@ and named in `start.show`. When the last changes saved less time than they took,
 from datetime import datetime, timezone
 from statistics import median
 
+import assurance
 import check_history
 import guardrail_answers as answers
 import guardrail_look
@@ -21,6 +22,8 @@ FIRST, EVERY, LAST, STUCK = 8 * DAY, 7 * DAY, 42 * DAY, 14 * DAY
 KEPT, WEEKS, WORSE = 20, 4, 1.5
 WHY = dict(no_agent="start.set names no agent for this project", ask="tickets need their own approval here",
            chosen="only chosen tickets start here", off="start.set has look false", faster_off="start.set has faster_checks false",
+           regulated="the level regulated wants a proof that no check was removed. Pick one yourself with guardrail.choose",
+           not_asked="nobody has said yes to this here yet. Send start.set again and approve its preview",
            needs_a_person="it needs somebody's decision", unclear="another agent could not see whether as much is checked as before", attempt_limit="the agents did not manage it", stuck="nothing came of it in time",
            pipeline_closed="it changes files that the code host does not let the factory change",
            tries_used_up="the agent that gets tickets ready could not describe it", not_approved="the agent in start.set may not be used any more", not_worth_it="the last two saved less time than they took")
@@ -29,7 +32,13 @@ WHY = dict(no_agent="start.set names no agent for this project", ask="tickets ne
 def setting(c, project):
     """Why the factory picks nothing here. None when it does."""
     rule, why = second_look.setting(c, project)
-    return why or ("chosen" if rule["tickets"] != "everything" else "faster_off" if rule.get("faster_checks") is False else None)
+    return why or ("chosen" if rule["tickets"] != "everything" else "faster_off" if rule.get("faster_checks") is False
+                   else "regulated" if strict(c, c.need("project", project)) else None if rule.get("faster_checks") else "not_asked")
+
+
+def strict(c, p):
+    """This level wants a proof that no check was removed. The factory has only another agent's word for it."""
+    return bool(assurance.stored(c, p)) and (assurance.settings_of(c, p) or {}).get("tier") not in ("prototype", "standard")
 
 
 def schedule(c):

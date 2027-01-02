@@ -622,6 +622,11 @@ class Words(Case):
             self.assertEqual((self.go()["state"], getattr(self, "error", None)), ("completed", None))
         self.assertEqual((self.read("saw")[0]["text_unread"], self.last()["state"]), ("http_503", "fine"))
 
+    def test_what_was_not_shown_is_kept_and_does_not_stop_an_ordinary_change(self):
+        with patch.object(second_look, "ONE", 10):
+            self.assertEqual(self.go()["state"], "completed")
+        self.assertEqual((self.last()["state"], [x.rpartition(": ")[2] for x in self.last()["not_shown"]]), ("fine", ["too long"]))
+
     def test_the_change_is_shown_without_keys_and_without_what_is_too_long(self):
         root = Path(self.enterContext(shared.shared.tempfile.TemporaryDirectory()))
         git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=a", "-c", "user.email=a@example.invalid", *a],
@@ -643,6 +648,18 @@ class Words(Case):
         self.assertIn(b"+  y\n", shown)
         self.assertNotIn(b"AKIA", shown)
         self.assertEqual(hidden, [dict(file="site/key.txt", why="may hold a credential"), dict(file="site/lock.txt", why="too long")])
+        source = root / ".git/source"
+        unseen = lambda changed=("a b.txt",), diff=shown, unread=(): second_look._unseen(
+            p, dict(cand, changed={"site": list(changed)}), diff, hidden, dict.fromkeys(unread, "source_unavailable"), source)
+        known = ["site/key.txt: may hold a credential", "site/lock.txt: too long"]
+        self.assertEqual(unseen(), [*known, "site/old.bin: not shown as text", "site/a b.txt: not in the source that could be read"])
+        self.assertEqual(unseen(unread=["site"]), [*known, "site/old.bin: not shown as text", "site: this repository cannot be read"])
+        (source / "site").mkdir(parents=True)
+        (source / "site/a b.txt").write_text("x\n")
+        # A file that the change took away is not missing. A picture that it took away was not shown.
+        self.assertEqual(unseen(["a b.txt", "gone.txt"], b"Binary files before/site/a.png and /dev/null differ\n"), [*known, "site/a.png: not shown as text"])
+        self.assertEqual(unseen(diff=b"Binary files before/site/a.png and after/site/b.png differ\n"), [*known, "site/b.png: not shown as text"])
+        self.assertEqual(unseen(diff=b"+Binary files a and b differ\n"), known)
         self.c.put("project", "other", dict(p, id="other", policy={}))
         t = dict(title="T", project="other")
         key = lambda cand, **more: second_look._key(self.c, dict(t, **more), cand)

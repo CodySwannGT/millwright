@@ -418,6 +418,11 @@ def faster(c, project):
     return faster_checks.summary(c, project)
 
 
+def _strict(c, p):
+    import faster_checks
+    return faster_checks.strict(c, p)
+
+
 def voice(c, project):
     import ticket_voice
     return ticket_voice.summary(c, project)
@@ -480,6 +485,8 @@ def configure(c, a):
     require(type(a.get("faster_checks", True)) is bool, "invalid_start", "faster_checks takes true or false.")
     if not a.get("faster_checks", before.get("faster_checks", True)):
         rule["faster_checks"] = False
+    elif rule.get("agent") and a["tickets"] == "everything" and "look" not in rule and not _strict(c, p):
+        rule["faster_checks"] = True  # Only a yes to the preview that says so. One from before did not know of this.
     tell = a["tell"] if "tell" in a else before.get("tell")
     if tell and ("tell" in a or a["tickets"] != "ask"):
         import ticket_voice
@@ -522,7 +529,7 @@ def configure(c, a):
                         "." if "look" in rule else ", and looks at every finished change before it goes out.") if rule.get("agent") else
                      " A ticket that leaves something out waits for somebody to add it.") +
                     (" The factory makes the project's own checks faster by itself, one change at a time, and checks as much as before."
-                     if rule.get("agent") and a["tickets"] == "everything" and not {"look", "faster_checks"} & set(rule) else "") +
+                     if rule.get("faster_checks") else "") +
                     (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else "") +
                     issues(c, rule.get("tell")))
     require(a["approve"] == approval, "approval_changed")
