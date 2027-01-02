@@ -79,4 +79,4 @@ Only selected files enter the network-disabled workload. Patterns use Python fnm
 
 ## Millwright itself
 
-The installed quality_gate.py reads a committed Millwright checkout with the Python and React packs and rejects errors without a debt allowance. The self-development command runs this gate on the built commit. Compatible installed controllers also enable these packs during ticket verification. The Linux workflow runs the installed gate on every checked revision.
+The installed `millwright quality-gate` reads a committed Millwright checkout with the Python and React packs and rejects errors without a debt allowance. The self-development command runs this gate on the built commit. Compatible installed controllers also enable these packs during ticket verification. The Linux workflow runs the installed gate on every checked revision.

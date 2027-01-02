@@ -16,6 +16,19 @@ use std::{
     thread,
     time::Duration,
 };
+mod argparse;
+mod ci;
+mod engine;
+mod enroll;
+mod evidence;
+mod gateway;
+mod mcp;
+mod operator;
+mod pyj;
+mod quality;
+mod review;
+mod session;
+mod tunnel;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LIMIT: u64 = 16 << 20;
 fn home() -> PathBuf {
@@ -57,15 +70,10 @@ fn command(mut cmd: Command, v: &Value) -> Result<Value> {
     }
     Ok(serde_json::from_slice(&result.stdout)?)
 }
+/// Serve one request in this process: the Rust engine, or the Python controller when Rust declines
+/// or `MW_ENGINE=python` (src/engine.rs).
 fn local(v: &Value, timer: bool) -> Result<Value> {
-    let mut cmd = Command::new("python3");
-    cmd.args(["-I", "-B"])
-        .arg(root()?.join("engine/controller.py"))
-        .env("MW_HOME", home());
-    if timer {
-        cmd.arg("--service-poll");
-    }
-    command(cmd, v)
+    engine::serve(v, &root()?, &home(), timer, &mut engine::record)
 }
 fn socket() -> PathBuf {
     home().join("mw.sock")
@@ -73,7 +81,7 @@ fn socket() -> PathBuf {
 fn send(v: &Value) -> Result<Value> {
     match UnixStream::connect(socket()) {
         Ok(mut s) => {
-            s.write_all(&serde_json::to_vec(v)?)?;
+            s.write_all(&serde_json::to_vec(&engine::sorted(v))?)?;
             s.shutdown(std::net::Shutdown::Write)?;
             let mut out = Vec::new();
             s.read_to_end(&mut out)?;
@@ -132,19 +140,37 @@ fn serve() -> Result<()> {
             .parent()
             .is_some_and(|x| x.file_name().is_some_and(|x| x == "versions"))
     {
+        // Started before `engine::prepare`, with this process's own umask and environment.
+        let update = Command::new("python3")
+            .arg("-IB")
+            .arg(base.join("scripts/update_host.py"))
+            .stdout(Stdio::null())
+            .spawn();
         thread::spawn(move || {
-            let _ = Command::new("python3")
-                .arg("-IB")
-                .arg(base.join("scripts/update_host.py"))
-                .stdout(Stdio::null())
-                .status();
+            if let Ok(mut child) = update {
+                let _ = child.wait();
+            }
         });
+    }
+    // The in-process engine needs the controller's process settings before any request thread.
+    // Also when the operator chose Python: the setting is read at each request, and can change.
+    if mw_engine::stage::entry("controller") {
+        engine::prepare(&home());
     }
     // Autonomous polling is explicitly enabled by commission and local policy.
     thread::spawn(|| {
         let mut poll = Value::Null;
+        // The poll runs every 5 seconds: record its fallback when the reason changes, not each time.
+        let mut last = String::new();
+        let mut once = |home: &std::path::Path, op: &str, why: &str| {
+            if last != why {
+                last = why.to_string();
+                engine::record(home, op, why);
+            }
+        };
         loop {
-            let reply = local(&json!({"schema":1,"op":"tick","args":{},"poll":poll}), true);
+            let q = json!({"schema":1,"op":"tick","args":{},"poll":poll});
+            let reply = root().and_then(|r| engine::serve(&q, &r, &home(), true, &mut once));
             poll = Value::Null;
             match reply {
                 Ok(r) if r["ok"] == true => {
@@ -181,7 +207,7 @@ fn serve() -> Result<()> {
                 let r = local(&q, false).unwrap_or_else(
                     |e| json!({"ok":false,"reason":"interrupted","message":e.to_string()}),
                 );
-                let _ = s.write_all(r.to_string().as_bytes());
+                let _ = s.write_all(engine::sorted(&r).to_string().as_bytes());
             }
             n.fetch_sub(1, Ordering::SeqCst);
         });
@@ -313,6 +339,54 @@ fn run() -> Result<bool> {
             ("ci", Some("history")) => ("ci_history.py", 2),
             _ => ("infrastructure.py", 0),
         };
+        // Ported helpers run in this process once the stage switches them on, unless the operator
+        // chose Python (src/engine.rs).
+        let on = |entry: &str| engine::rust(&home(), entry);
+        {
+            match script {
+                "ci_baseline.py" if on("ci") => return Ok(ci::baseline_main(&words[skip..])),
+                "ci_outcomes.py" if on("ci") => {
+                    return Ok(ci::observe_main(&root()?, &words[skip..]));
+                }
+                "ci_collect.py" if on("ci") => {
+                    // Python exits 2 on a refusal, as the script does.
+                    let code = ci::collect_main(&root()?, &words[skip..]);
+                    if code > 1 {
+                        std::io::stdout().flush()?;
+                        std::process::exit(code.into());
+                    }
+                    return Ok(code == 0);
+                }
+                // A value Rust cannot hold exactly goes to the script before any effect.
+                "enroll.py" if on("enroll") => match enroll::main(&root()?, &words[skip..]) {
+                    Ok(code) => {
+                        // Python exits 2 on a refusal or a usage error, as the script does.
+                        if code > 1 {
+                            std::io::stdout().flush()?;
+                            std::process::exit(code.into());
+                        }
+                        return Ok(code == 0);
+                    }
+                    Err(why) => engine::record(&home(), "enroll", why),
+                },
+                // A command line Rust does not reproduce goes to the script before any effect.
+                "session.py" if on("session") => match session::main(&words[skip..]) {
+                    Ok(ok) => return Ok(ok),
+                    Err(why) => engine::record(&home(), "session", why),
+                },
+                "gateway.py" if on("gateway") => match gateway::main(&root()?, &words[skip..]) {
+                    Ok(ok) => return Ok(ok),
+                    Err(why) => engine::record(&home(), "gateway", why),
+                },
+                "operator_agent.py" if on("operator") => {
+                    match operator::main(&root()?, &words[skip..]) {
+                        Ok(ok) => return Ok(ok),
+                        Err(why) => engine::record(&home(), "operator_agent", why),
+                    }
+                }
+                _ => {}
+            }
+        }
         let mut cmd = Command::new("python3");
         cmd.args(["-I", "-B"])
             .arg(root()?.join("scripts").join(script))
@@ -338,6 +412,18 @@ fn run() -> Result<bool> {
             ))
         {
             cmd.env_remove("MW_HOME");
+        }
+        if matches!(script, "enroll.py" | "ci_collect.py") {
+            // Their Rust ports exit 2 on a refusal or a usage error, as the scripts do: so does
+            // the script itself here, under MW_ENGINE=python or after a fallback.
+            let status = cmd.status()?;
+            match status.code() {
+                Some(code) if code > 1 => {
+                    std::io::stdout().flush()?;
+                    std::process::exit(code);
+                }
+                _ => return Ok(status.success()),
+            }
         }
         if matches!(words[0].as_str(), "gateway" | "door") {
             // Stop the actual socket owner when an operator terminates the service.
@@ -390,11 +476,11 @@ fn run() -> Result<bool> {
                 if !answer.ends_with('\n') {
                     println!(
                         "{}",
-                        json!({
+                        engine::sorted(&json!({
                             "schema": 1, "ok": false, "reason": "incomplete_setup",
                             "message": "Input ended before setup was submitted.",
                             "next": "Retry setup --guided or supply a JSON file with --config."
-                        })
+                        }))
                     );
                     return Ok(false);
                 }
@@ -412,11 +498,7 @@ fn run() -> Result<bool> {
         if host.is_some() {
             return Err("embedded mode requires a local checkout".into());
         }
-        let mut cmd = Command::new("python3");
-        cmd.args(["-I", "-B"])
-            .arg(root()?.join("engine/embedded.py"))
-            .env_remove("MW_HOME");
-        command(cmd, &q)?
+        engine::embedded(&q, &root()?, &home())?
     } else if let Some(h) = host {
         if h.starts_with('-')
             || !h
@@ -435,14 +517,19 @@ fn run() -> Result<bool> {
             "millwright",
             "rpc",
         ]);
-        let mut response = command(cmd, &q)?;
+        let mut response = command(cmd, &engine::sorted(&q))?;
         if q["op"] == "preview" && response["ok"] == true {
-            let mut tunnel = Command::new("python3");
-            tunnel
-                .args(["-I", "-B"])
-                .arg(root()?.join("engine/ops_tunnel.py"))
-                .args([&h, "start"]);
-            response["result"] = command(tunnel, &response["result"])?;
+            response["result"] = if engine::rust(&home(), "tunnel") {
+                tunnel::start(&h, &response["result"])?
+            } else {
+                let mut tunnel = Command::new("python3");
+                tunnel
+                    .args(["-I", "-B"])
+                    .arg(root()?.join("engine/ops_tunnel.py"))
+                    .args([&h, "start"]);
+                // With sorted keys, as the binary handed it before it linked the engine's ordered maps.
+                command(tunnel, &engine::sorted(&response["result"]))?
+            };
         }
         response
     } else {
@@ -454,6 +541,8 @@ fn run() -> Result<bool> {
         }
         send(&q)?
     };
+    // Keys print sorted, as they did before the binary linked the engine's ordered maps.
+    let result = engine::sorted(&result);
     if pretty {
         println!("{}", serde_json::to_string_pretty(&result)?)
     } else {
@@ -461,14 +550,103 @@ fn run() -> Result<bool> {
     }
     Ok(result["ok"] == true)
 }
+/// Run `scripts/SCRIPT` as the Python engine of a local command, named `prog` as the command is, so
+/// its usage and errors read as the Rust command's do. Its exit status is the command's.
+fn script_as(install: &std::path::Path, script: &str, prog: &str, args: &[String]) -> ExitCode {
+    // exec, not runpy: argparse names the program after argv[0] only when __main__ has no spec.
+    const RUN: &str = "import sys; sys.path[:0] = [sys.argv[1], sys.argv[2]]; ref = sys.argv[3]; \
+        sys.argv = [sys.argv[4], *sys.argv[5:]]; \
+        exec(compile(open(ref, 'rb').read(), ref, 'exec'), {'__name__': '__main__', '__file__': ref})";
+    let status = Command::new("python3")
+        .args(["-I", "-B", "-c", RUN])
+        .arg(install.join("scripts"))
+        .arg(install.join("engine"))
+        .arg(install.join("scripts").join(script))
+        .arg(prog)
+        .args(args)
+        .status();
+    match status.map(|s| s.code()) {
+        Ok(Some(code)) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        Ok(None) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("python3: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
 fn main() -> ExitCode {
+    // The loopback preview service that `--host ALIAS preview` starts. Internal: stdout carries
+    // only its port to the parent.
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().is_some_and(|x| x == tunnel::SERVE) && mw_engine::stage::entry("tunnel") {
+        return match tunnel::serve_main(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    // The operator's engine choice (src/engine.rs, docs/engine.md), in every stage.
+    if args.first().is_some_and(|w| w == "engine") {
+        let (out, code) = engine::command(&home(), &args[1..]);
+        println!("{}", engine::sorted(&out));
+        return ExitCode::from(code);
+    }
+    // Local signers for independent auditors: no controller, home, network or fallback. Before
+    // their stage, or when the operator chose Python, they run the scripts they replace, under the
+    // same command name.
+    let python = |entry: &str, words: usize, script: &str, prog: &str| -> Option<ExitCode> {
+        if engine::rust(&home(), entry) {
+            return None;
+        }
+        Some(match root() {
+            Ok(install) => script_as(&install, script, prog, &args[words..]),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        })
+    };
+    if args.len() >= 2 && args[0] == "metrics" && args[1] == "page" {
+        return python(
+            "metrics_page",
+            2,
+            "evidence_page.py",
+            "millwright metrics page",
+        )
+        .unwrap_or_else(|| ExitCode::from(evidence::main(&args[2..]) as u8));
+    }
+    if args.len() >= 2 && args[0] == "review" && review::is_command(&args[1]) {
+        return python("review", 1, "reviewer.py", "millwright review")
+            .unwrap_or_else(|| ExitCode::from(review::main(&args[1..]) as u8));
+    }
+    if args.first().is_some_and(|w| w == "quality-gate") {
+        if let Some(code) = python(
+            "quality_gate",
+            1,
+            "quality_gate.py",
+            "millwright quality-gate",
+        ) {
+            return code;
+        }
+        return match root() {
+            Ok(install) => ExitCode::from(quality::main(&install, &args[1..]) as u8),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run() {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
             println!(
                 "{}",
-                json!({"ok":false,"schema":1,"reason":"transport","message":e.to_string(),"next":"inspect status and reconcile"})
+                engine::sorted(
+                    &json!({"ok":false,"schema":1,"reason":"transport","message":e.to_string(),"next":"inspect status and reconcile"})
+                )
             );
             ExitCode::from(2)
         }

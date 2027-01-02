@@ -1,0 +1,6 @@
+{
+ "engine/guardrail_look.py": {
+  "sha256": "sha256:cff969834f8d13389e004427827da4f18ce0d9d37f984d6c53487bc70bc13d6e",
+  "what": "Approved agents that look at a project's guardrails: the look run, its schedule and its answers, with the host's settings they are shown and may cite. Rust routes run and dispatch for a ticket that looks, and tick when one is scheduled."
+ }
+}

@@ -4,18 +4,17 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
 
-from helper import Factory, ROOT
+from helper import BIN, Factory
 from test_control import git, patch, repo
 
 RULE = "millwright.code-review"
 
 
 def bridge(*args, error=False):
-    result = subprocess.run([sys.executable, "-IB", ROOT / "scripts/reviewer.py", *args],
+    result = subprocess.run([BIN, "review", *args],
                             capture_output=True, text=True, timeout=30)
     if error:
         if result.returncode != 1 or result.stdout or "Traceback" in result.stderr:

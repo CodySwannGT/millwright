@@ -36,7 +36,7 @@ View this page as Markdown to see the declaration. The syntax is `<!-- mw-source
 
 Inspect `repositories[NAME].summary.documentation` in `guidance audit`. The `declared` count includes malformed claims, `excerpts` counts source blocks attempted and `matched` counts all verified literals. Check limits and omissions first. Zero declarations give no evidence. A matching block can be in a comment, a different scope or an inactive configuration. Check effective settings and test behavior independently. Never execute an example merely because it matches.
 
-Millwright's own CI runs the checker on its committed documentation through `scripts/quality_gate.py`. Drift fails that repository check. Other projects receive advisory findings through the existing inventory and audit. No file preamble, minimum comment count or documentation format is required.
+Millwright's own CI runs the checker on its committed documentation through `millwright quality-gate`. Drift fails that repository check. Other projects receive advisory findings through the existing inventory and audit. No file preamble, minimum comment count or documentation format is required.
 
 ## Recognized direct assertions
 
