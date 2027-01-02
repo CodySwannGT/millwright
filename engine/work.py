@@ -78,6 +78,17 @@ def drafted(t):
     return bool(t.get("checkpoint")) and t.get("drafted") == t["checkpoint"]
 
 
+def edit_files(c, edits):
+    """Only the owner names a file of the controller's host for an edit. It is checked now, and again when the ticket runs."""
+    import agents
+
+    for choice in edits if isinstance(edits, list) else []:
+        for patch in choice.values() if isinstance(choice, dict) else []:
+            if isinstance(patch, dict):
+                require(c.role == "owner", "DENIED", "Only the owner names a file for an edit")
+                agents.edit_file(patch)
+
+
 def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None, ask=False,
            noticed_in=None, opened_by=None, keeps_checks=None):
     project = c.need("project", a["project"])
@@ -164,6 +175,7 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
             t["monitor"] = monitor
     for key in ("dependencies", "rules", "scope", "acceptance"):
         require(isinstance(t[key], list) and all(isinstance(v, str) and v for v in t[key]), "invalid_" + key)
+    edit_files(c, t.get("edits"))
     ticket_refinement.validate(t)
     check_attempt_limit(t["max_attempts"])
     require(type(t["priority"]) is int, "bounds")
@@ -680,7 +692,7 @@ def explain(c, t, preview=False, *, reads=None):
         elif reason == "suspended" and t["cause"] == blind_checks.CAUSE:
             wake.append(blind_checks.wake(c, t))
         elif reason == "suspended" and t["cause"] == upstream.CAUSE:
-            wake.append(upstream.NEXT)
+            wake.append(upstream.then(c, t["project"], upstream.missing(c, c.need("candidate", t["candidate"]))))
         elif reason == "suspended" and cut_off.ending(c, t):
             wake.append("its earlier run has to end first")
         else:
@@ -1341,6 +1353,10 @@ def set_aside(c, t, slot, code, **fields):
             except (Error, OSError):
                 pass
         return finish(c, slot, "ready", code, spared=spare(c, t, slot["id"]), **fields)
+    if (code == "ineligible" and t["state"] == "integrating" and fields.get("checkpoint")
+            and movable(c, t, dict(slot, automatic=True))):
+        # Somebody holds it back, and the work is finished and checked. When it goes on, nobody pays for it again.
+        fields["drafted"] = fields["checkpoint"]
     return finish(c, slot, "suspended", code, **fields)
 
 
@@ -1360,8 +1376,9 @@ def interrupted(c, t, slot, code, checkpoint):
              and not c.get("pr", t["candidate"]) and not slot.get("launching")
              and slot["version"] == t.get("version", 0)
              and slot["intent"] != knowledge.pins(c, t))
-    if code == "stale_attempt" and checkpoint and t["state"] == "integrating" and upstream.missing(c, c.need("candidate", t["candidate"])):
-        # Nobody sent it in time. It is still finished, and the wait for that was no work.
+    if (code in ("stale_attempt", "ineligible") and checkpoint and t["state"] == "integrating"
+            and upstream.missing(c, c.need("candidate", t["candidate"]))):
+        # Nobody sent it in time, or somebody holds it back. It is still finished, and the wait for that was no work.
         c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=t["updated"]))
         return finish(c, slot, "suspended", upstream.CAUSE, checkpoint=checkpoint)
     # Something else landed first. The draft is still good and moves to the new base without another session.
@@ -1559,6 +1576,8 @@ def handle(c, op, a):
                     "ports" not in c.get("pr", t.get("candidate", ""), {}), "lane_landed")
         changes = a["changes"]
         worker_policy.validate(changes)
+        if "edits" in changes:
+            edit_files(c, changes["edits"])
         if "execution" in changes:
             import execution
             execution.validate(changes["execution"], ticket=True)
@@ -1791,6 +1810,7 @@ def handle(c, op, a):
             import friction
 
             ticket_start.resume(c)
+            upstream.resume(c)
             agent_limit.resume(c)
             cut_off.resume(c)
             blind_checks.resume(c)

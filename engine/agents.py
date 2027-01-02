@@ -5,6 +5,7 @@ import json
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -166,10 +167,40 @@ def patches(c, t, w):
     out = {}
     for name, patch in choice.items():
         require(name in w["paths"], "repo")
-        if patch and "\n" not in patch:
+        if isinstance(patch, dict):
+            patch = edit_file(patch)
+        elif patch and "\n" not in patch:
             patch = (c.root / "examples/edits" / safe(patch)).read_text()
         out[name] = patch
     return out
+
+
+EDIT_FILE = 128 << 20
+
+
+def edit_file(ref):
+    """A patch too large for one request, handed over as a file with its digest: `{"file": "/absolute/path", "sha256": hex}`.
+
+    The owner names the file when the ticket is submitted. It is read when the ticket runs and must still be the same bytes."""
+    require(isinstance(ref, dict) and ref.keys() == {"file", "sha256"} and isinstance(ref["file"], str)
+            and os.path.isabs(ref["file"]) and "\0" not in ref["file"] and isinstance(ref["sha256"], str)
+            and len(ref["sha256"]) == 64 and set(ref["sha256"]) <= set("0123456789abcdef"), "invalid_edit_file")
+    try:
+        fd = os.open(ref["file"], os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        raise Error("invalid_edit_file", "The file of an edit cannot be read: " + ref["file"]) from None
+    # Checked on the descriptor before Python wraps it: open() refuses a folder with its own error.
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise Error("invalid_edit_file", "The file of an edit is no regular file")
+    with os.fdopen(fd, "rb") as f:
+        data = f.read(EDIT_FILE + 1)
+    require(len(data) <= EDIT_FILE, "invalid_edit_file", f"The file of an edit is over {EDIT_FILE >> 20} MiB")
+    require(digest(data) == ref["sha256"], "edit_file_changed", "The file of an edit is not the one that was named")
+    try:
+        return data.decode()
+    except UnicodeDecodeError:
+        raise Error("invalid_edit_file", "The file of an edit is not UTF-8") from None
 
 
 def inspect(provider):
