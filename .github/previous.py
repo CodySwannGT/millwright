@@ -387,7 +387,9 @@ def source(root, old, published):
     run("git", "-C", repo, "fetch", "-q", "--depth", "1", SOURCE.as_uri(), "HEAD:refs/heads/candidate")
     diff = ("git", "-C", repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames")
     paths = run(*diff, "--name-only", "-z", "main", "candidate", "--").split("\0")[:-1]
-    require(paths, "nothing changed since the published version")
+    if not paths:
+        print("Nothing changed since the published version, so there is nothing to take in", flush=True)
+        return
     patch = subprocess.run([*diff, "--binary", "main", "candidate", "--"], stdout=subprocess.PIPE, check=True, timeout=120)
     try:
         patch = patch.stdout.decode()
@@ -430,7 +432,10 @@ def main():
         require(current["revision"] == os.environ["GITHUB_SHA"], "wrong candidate commit")
     selection = selected()
     prior = selection[1]
-    require(prior["revision"] != current["revision"] and prior["sha256"] != current["sha256"], "same build twice")
+    if prior["revision"] == current["revision"]:
+        print("This is the source of the published release", prior["version"], "itself. There is no change to check.", flush=True)
+        return
+    require(prior["sha256"] != current["sha256"], "same build twice")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         old = previous(root, selection)
