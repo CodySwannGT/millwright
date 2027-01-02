@@ -54,6 +54,8 @@ def cut(stage, published, folder):
     def git(*args):
         return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.strip()
 
+    if git("rev-parse", "--is-shallow-repository") == "true":
+        raise SystemExit("A cut needs the branch's whole history: this checkout is shallow")
     # A checkout of one branch has no origin/main, even with its full history: fetch it then.
     if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "-q", "--verify", "origin/main^{commit}"],
                       capture_output=True).returncode:

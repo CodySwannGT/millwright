@@ -314,6 +314,16 @@ def main(argv):
                 print(f"    {words}: {' '.join(ops[kind])}")
     if rest:
         print(f"What the last release leaves out of {head[:12]}: {len(rest)} files, main's own changes since {published[:12]}")
+    # The published program applies a release with `git apply --whitespace=error` (engine/offline.py), and refuses
+    # a trailing space, a space before a tab or a blank line at the end of a file. So does this, for every release.
+    spaces = []
+    for base, row in zip([published] + [r["commit"] for r in rows], rows):
+        done = subprocess.run(["git", "-C", str(ROOT), "-c", "core.whitespace=", "diff", "--check", base, row["commit"]],
+                              capture_output=True, text=True)
+        if done.returncode:
+            spaces.append(f"{row['group']}:\n{done.stdout.strip()}")
+    if spaces:
+        raise SystemExit("Landing: the published program would refuse these whitespace errors:\n" + "\n".join(spaces))
     if "--json" in options:
         Path(options["--json"]).write_text(json.dumps(rows, indent=1) + "\n")
     blocks = generated(rows, head, published, merged)

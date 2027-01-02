@@ -159,7 +159,7 @@ jobs:
         with:
           persist-credentials: false
           # A cut is built over the published release's commit, with main as the branch last merged it.
-          fetch-depth: ${{ matrix.tree == 'cut' && 0 || 1 }}
+          fetch-depth: ${{ matrix.tree == 'cut' && '0' || '1' }} # Strings: a number 0 is false here, and 1 would win.
       # The Rust engine reproduces CPython 3.14, and its tests compare it with a live python3.
       - name: Install the Python the Rust engine reproduces, for its tests only
         id: python314
