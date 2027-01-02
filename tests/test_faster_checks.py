@@ -753,12 +753,15 @@ class Pipeline(Case):
         self.c.put("github_app", "app", dict(id="app", project="docs", repo="site", enabled=enabled, actions=actions,
                                              github=dict(permissions=dict(pull_requests="write"))))
 
-    def done(self):
-        """A pick that went all the way."""
-        self.turn()
-        t = self.work()
-        self.assertEqual((t["state"], self.main()), ("completed", NEW), t["cause"])
+    def waits(self, t):
+        """It is finished, and the project lives elsewhere. So it waits until somebody sends it."""
+        self.assertEqual((t["state"], t["cause"], self.main()), ("suspended", "not_sent", OLD))
         return t, self.c.need("candidate", t["candidate"])
+
+    def done(self):
+        """A pick that went as far as the factory brings it by itself."""
+        self.turn()
+        return self.waits(self.work())
 
     def asks(self, t, cand, remote=None):
         try:
@@ -771,13 +774,31 @@ class Pipeline(Case):
     def state(self):
         return self.c.call("start.show", dict(project="docs"))["pipeline"]
 
-    def test_a_pick_goes_from_the_offer_to_main_and_gets_the_right_only_then(self):
+    def test_a_pick_goes_from_the_offer_to_a_finished_change_and_gets_the_right_only_then(self):
         self.assertEqual((self.state(), publication.closed(self.c, "docs")), (dict(on=True, closed=[]), []))
         t, cand = self.done()
         self.assertIn("Name each file of the pipeline", t["instructions"])
         self.assertEqual(self.asks(t, cand), dict(workflows="write"))
         self.assertEqual(self.asks(t, cand, dict(self.remote, github_app=None)), {}, "Another connection has its own rights.")
         self.assertEqual(self.asks(t, dict(cand, changed=dict(site=["hours.html"]))), {})
+
+    def test_it_is_sent_on_top_of_what_others_did_without_another_look(self):
+        t, old = self.done()
+        desk, away = self.c.home.parent / "desk", self.c.home.parent / "away.git"
+        git(self.c.home, "clone", "-q", "--bare", "--no-local", str(self.c.need("project", "docs")["mirrors"]["site"]), str(away))
+        git(self.c.home, "clone", "-q", "--no-local", str(away), str(desk))
+        (desk / "lesson.md").write_text("Never open on Sunday\n")
+        git(desk, "add", ".")
+        git(desk, "commit", "-qm", "a developer's change")
+        git(desk, "push", "-q", "origin", "HEAD:main")
+        self.c.call("git.connect", dict(id="reads", project="docs", repo="site", actions=["fetch"], url=str(away), zero_charge=True, expected=0))
+        self.c.call("git.fetch", dict(id="reads", expected=self.c.need("git_remote", "reads")["rev"]))
+        found = self.c.call("run", dict(ticket=t["id"], until="verify"))
+        cand = self.c.need("candidate", found["candidate"])
+        self.assertEqual((found["state"], cand["changed"]), ("integrating", old["changed"]))
+        self.assertNotEqual(cand["bases"], old["bases"])
+        self.assertEqual(self.asks(self.c.need("ticket", t["id"]), cand), dict(workflows="write"))
+        self.assertEqual([x["state"] for x in self.c.need("second_look", t["id"])["looks"]], ["fine"])
 
     def test_every_reason_keeps_the_right_back(self):
         t, cand = self.done()
@@ -822,7 +843,7 @@ class Pipeline(Case):
             t = self.run_it()
             self.assertEqual((t["state"], t["cause"], self.main()), ("repair", "look_required", OLD))
             self.offset += 400
-        self.assertEqual((self.run_it()["state"], self.main()), ("completed", NEW))
+        self.waits(self.run_it())
         self.assertEqual(self.read("worked")[2]["untrusted_second_look"]["not_clear"], ["asked"])
 
     def test_a_look_from_before_the_yes_is_made_again(self):
@@ -838,7 +859,7 @@ class Pipeline(Case):
         self.c.put("git_remote", "app", self.remote)
         self.assertEqual(self.c.need("ticket_start", "docs"), rule)
         self.offset += 400
-        self.assertEqual(self.run_it()["state"], "completed")
+        self.waits(self.run_it())
         looks = self.c.need("second_look", t["id"])["looks"]
         self.assertEqual([(x["state"], x.get("pipeline")) for x in looks], [("fine", None), ("fine", True)])
 
