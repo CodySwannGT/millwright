@@ -876,6 +876,36 @@ class Pipeline(Case):
         self.offset += 400
         self.waits(self.run_it())
 
+    def test_sending_by_itself_asks_for_the_right_as_well(self):
+        """Nobody is there who would see that the files of the pipeline go out. So the owner's answer counts at that moment."""
+        import follow
+
+        t, cand = self.done()
+        asked, there = [], {}
+
+        def away(c, r, *args, rights=None, **_):
+            asked.append((args[0], rights))
+            if args[0] == "push":
+                sha, ref = args[-1].split(":")
+                there[ref] = sha
+            return f"{there[args[-1]]}\t{args[-1]}" if args[0] == "ls-remote" and args[-1] in there else ""
+
+        def send():
+            asked.clear()
+            box = self.c.get(follow.BOX, t["id"])
+            if box:
+                self.c.put(follow.BOX, t["id"], dict(box, again=0))
+            with patch.object(publication, "invoke", away), patch.object(publication, "check_bases", lambda *_, **__: None):
+                follow._send(self.c, self.c.need("ticket", t["id"]), "send")
+            return [rights for what, rights in asked if what == "push"], self.c.need(follow.BOX, t["id"])["problem"]
+
+        self.set(**self.setting(), pipeline=False)
+        self.assertEqual(send(), ([], "pipeline_closed"))
+        self.assertEqual(self.c.all("git_effect"), [])
+        self.set(**self.setting(), pipeline=True)
+        self.assertEqual(send(), ([dict(workflows="write")], None))
+        self.assertEqual(there, {"refs/heads/agent/" + t["id"]: cand["pins"]["site"]})
+
     def test_a_look_from_before_the_yes_is_made_again(self):
         """Without the yes, a change could be found fine although a part of it had not been shown."""
         rule = self.c.need("ticket_start", "docs")

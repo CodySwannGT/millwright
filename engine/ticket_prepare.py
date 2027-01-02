@@ -1,7 +1,7 @@
 """An agent fills in what a ticket leaves out. A person is asked only for what nobody else can decide.
 
-Plain code picks the ticket and checks the report. The agent works without a network in a folder that holds the
-ticket's text and the source. That text is fetched for this and not kept. What it says is a request, never permission.
+Plain code picks the ticket and checks the report. The agent works in a folder that holds the ticket's
+text and the source. That text is fetched for this and not kept. What it says is a request, never permission.
 """
 import json
 from pathlib import Path

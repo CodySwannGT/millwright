@@ -9,6 +9,7 @@ from functools import cached_property
 
 from core import digest, now, require
 import faults
+import spend_cap
 import upstream
 from operations import TICKET_START as OPS
 from trackers import link
@@ -45,6 +46,7 @@ NEXT = {
     "agent_limit": "nothing. The agent used up its limit. It is tried again by itself, at most an hour later",
     "agent_stuck": "a look at the agent. It says for more than a week that its limit is used up. Sign it in again or change it with profile.put",
     "no_agent": "an enrolled agent that may work on this project, with profile.put. A worker on another machine can take it as well",
+    spend_cap.CAUSE: spend_cap.NEXT,
 }
 
 
@@ -77,17 +79,19 @@ def ordinary(p, t):
     return not p.get("delivery_lane") and not t.get("own_approval") and t["role"] == "implementation" and not any(t.get(k) for k in OWN_APPROVAL)
 
 
-def crew(c, p, cash=0):
-    """Enrolled agents that may change this project. One that costs money for each run needs that much in the ticket's budget."""
+def crew(c, p, cash=0, enforced=True):
+    """Enrolled agents that may change this project. One that costs money for each run needs that much in the ticket's budget, and
+    something that ends the run there. With `enforced` false, those that lack only that. With None, both."""
     allowed = p["policy"].get("profiles")
     return sorted(x["id"] for x in c.all("profile")
                   if x.get("enabled") and x.get("authorized") and x["provider"] != "offline" and x.get("expires", 0) > now()
                   and "implementation" in x.get("roles", ["implementation"]) and not x.get("resume")
                   and (not x.get("projects") or p["id"] in x["projects"]) and (not allowed or x["id"] in allowed)
-                  and (not x.get("metered") or x["enforced_cash"] <= cash))
+                  and (not x.get("metered") or x["enforced_cash"] <= cash)
+                  and (enforced is None or spend_cap.enforced(x) == enforced))
 
 
-def workers(c, p, t):
+def workers(c, p, t, enforced=True):
     """Who may work on a ticket that starts by itself and names nobody. None when that is settled in another way.
 
     Worked out each time and never saved on the ticket: agents come and go, and somebody may still name one.
@@ -96,7 +100,27 @@ def workers(c, p, t):
             or not active(c, p["id"]) or not ordinary(p, t)):
         return None
     cash = (t.get("budget") or {}).get("cash", 0)
-    return crew(c, p, cash if type(cash) in (int, float) else 0)
+    # A finished change only moves to what is there now. That starts no agent, so it costs nothing.
+    return crew(c, p, cash if type(cash) in (int, float) else 0, None if moves(t) else enforced)
+
+
+def moves(t):
+    """Whether this change is finished and only has to go to what is there now, or to the project's own repository."""
+    import work
+
+    return work.drafted(t) or upstream.waiting(t)
+
+
+def uncapped(c, p, t):
+    """Whether this ticket has an agent, and nothing would end its runs at what they may cost."""
+    if moves(t):
+        return False
+    found = workers(c, p, t)
+    if found is None:
+        named = [c.get("profile", key, {}) for key in t.get("profiles") or [t.get("profile") or "offline"]]
+        able = [x for x in named if x.get("enabled") and x.get("expires", now()) >= now() and p["id"] in (x.get("projects") or [p["id"]])]
+        return bool(able) and not any(map(spend_cap.enforced, able))
+    return not found and bool(workers(c, p, t, enforced=False))
 
 
 def portable(c, p, t):
@@ -188,6 +212,7 @@ class Usage:
     def __init__(self, c):
         self.c = c
         self.errors = {}  # The part of it that went to reported errors.
+        self.took = {}  # The seconds of each ticket so far, on any day.
 
     @cached_property
     def reported(self):
@@ -211,6 +236,7 @@ class Usage:
                 for row in rows:
                     row["tickets"].add(a["ticket"])
             end = work.ends(a, at) if a["state"] == "active" else a.get("ended", a["expires"])
+            self.took[a["ticket"]] = self.took.get(a["ticket"], 0) + work.worked(dict(a, ended=end) if a["state"] != "active" else a)
             if end > since:
                 # Of work that began earlier, only the part within these 24 hours counts. When it cost what is not known.
                 # Waiting for others is no work.
@@ -221,6 +247,11 @@ class Usage:
 
     def of(self, project):
         return self.projects.get(project, dict(tickets=set(), seconds=0, cash=0))
+
+    def rest(self, t, seconds):
+        """What this ticket may still take of the time it asks for. Its earlier tries are in the count of their day already."""
+        self.of(t["project"])  # Counts everything once.
+        return max(0, seconds - self.took.get(t["id"], 0))
 
     def full(self, t, limits, seconds, cash, starts=True):
         """Whether the day has no room for this ticket. Some of it is kept for reported errors, which cannot wait until tomorrow.
@@ -320,7 +351,8 @@ def reasons(c, p, t, *, admit=True, usage=None, rule=None):
     if t.get("depth", 0) > limits["chain"]:
         why.append("start_chain")
     if admit and not why:
-        if (usage or Usage(c)).full(t, limits, seconds, cash):
+        usage = usage or Usage(c)
+        if usage.full(t, limits, usage.rest(t, seconds), cash):
             why.append("start_day")
     return ["authorization", *why] if why else []
 
@@ -456,6 +488,11 @@ def pipeline(c, project):
     return publication.opened(c, project)
 
 
+def connection(c, project):
+    import follow
+    return follow.summary(c, project)
+
+
 def _strict(c, p):
     import faster_checks
     return faster_checks.strict(c, p)
@@ -486,22 +523,22 @@ def show(c, a):
     p = c.need("project", a["project"])
     rule = c.get(KIND, p["id"])
     if not rule:
-        return dict(project=p["id"], revision=0, tickets="ask", limits=LIMITS, people=people(c, p["id"]),
+        return dict(project=p["id"], revision=0, tickets="ask", limits=LIMITS, people=people(c, p["id"]), **spend_cap.told(c, p["id"]),
                     next="Every ticket waits for ticket.revise with authorized. Preview start.set to change that.")
     used = Usage(c).of(p["id"])
     return dict(project=p["id"], revision=rule["rev"], tickets=rule["tickets"], limits=rule["limits"],
-                **{k: rule[k] for k in NAMES}, agents=crew(c, p),
+                **{k: rule[k] for k in NAMES}, agents=crew(c, p), **spend_cap.told(c, p["id"]),
                 last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
                 now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None,
                 stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]), look=looked(c, p["id"]),
-                faster_checks=faster(c, p["id"]), pipeline=pipeline(c, p["id"]),
+                faster_checks=faster(c, p["id"]), pipeline=pipeline(c, p["id"]), upstream=connection(c, p["id"]),
                 tell=rule.get("tell"), on_the_tickets=voice(c, p["id"]), people=people(c, p["id"]),
                 warnings=voice_warnings(c, p["id"], rule), meaning=NEXT)
 
 
 def configure(c, a):
     require(c.actor == c.role == "owner", "denied")
-    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "look", "faster_checks", "pipeline", "tell", "approve", *NAMES}, "invalid_start")
+    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "look", "faster_checks", "pipeline", "upstream", "tell", "approve", *NAMES}, "invalid_start")
     p = c.need("project", a["project"])
     before = c.get(KIND, p["id"], {})
     require(type(a.get("expected")) is int and a["expected"] == before.get("rev", 0), "stale_revision")
@@ -531,6 +568,14 @@ def configure(c, a):
             "in agent, leave look on and let tickets start. With the level regulated it stays off.")
     if looks and a.get("pipeline", before.get("pipeline", False)):
         rule["pipeline"] = True  # Without the look it is gone, and comes back only when somebody asks for it again.
+    import follow
+    most = follow.most(c, p["id"])
+    far = a.get("upstream", before.get("upstream", most if a["tickets"] != "ask" else None))
+    require(far in (None, False, *follow.FAR), "invalid_start", "upstream takes follow, send or false.")
+    require("upstream" not in a or not far or far == most or (far, most) == ("follow", "send"), "no_connection",
+            "No connection of this project allows that. git.connect or the GitHub App's actions say what it may do.")
+    if far is not None:
+        rule["upstream"] = far  # Like the one above: only a yes to the preview that says so.
     tell = a["tell"] if "tell" in a else before.get("tell")
     if tell and ("tell" in a or a["tickets"] != "ask"):
         import ticket_voice
@@ -565,7 +610,7 @@ def configure(c, a):
     approval = digest([c.instance, "start.set", proposal])
     if "approve" not in a:
         most = rule["limits"]
-        return dict(applied=False, **proposal, now=now_open, agents=crew(c, p), meaning=NEXT, approve=approval,
+        return dict(applied=False, **proposal, now=now_open, agents=crew(c, p), **spend_cap.told(c, p["id"]), meaning=NEXT, approve=approval,
                     effect="Every ticket waits for an approval." if a["tickets"] == "ask" else
                     f"Tickets start without another approval: at most {most['day_tickets']} and "
                     f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash." +
@@ -576,8 +621,7 @@ def configure(c, a):
                     (" The factory makes the project's own checks faster by itself, one change at a time, and checks as much as before."
                      if rule.get("faster_checks") else "") +
                     (PIPELINE if rule.get("pipeline") else "") +
-                    (" A finished change waits until somebody sends it to the project's repository. The factory does not do that by itself yet."
-                     if upstream.connected(c, p["id"]) else "") +
+                    follow.effect(c, p["id"], rule.get("upstream")) +
                     (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else "") +
                     issues(c, rule.get("tell")))
     require(a["approve"] == approval, "approval_changed")

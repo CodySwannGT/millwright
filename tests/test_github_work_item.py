@@ -296,6 +296,20 @@ class GitHubWorkItem(unittest.TestCase):
         github_app.tracker(c, route, "/repos/Shop/web/pulls/43", dict(body=text), "PATCH")
         self.assertEqual(self.asked(), ["PATCH /pulls/43"])
 
+    def test_only_the_pull_requests_of_the_factorys_own_branches_can_be_listed(self):
+        self.again()
+        c, route = self.c, self.c.need("route", "source")
+        start, rest = "/repos/Shop/web/pulls?state=all&head=Shop:", "&per_page=100"
+        for path, body, method in ((start + "main" + rest, None, None), (start + "agent/MW-1" + rest + "&page=2", None, None),
+                                   (start + "agent/MW-1" + rest, None, "DELETE"), (start + "agent/MW-1" + rest, dict(state="closed"), "PATCH"),
+                                   ("/repos/Shop/other/pulls?state=all&head=Shop:agent/MW-1" + rest, None, None)):
+            with self.subTest(path=path, method=method), self.assertRaises(Error):
+                github_app.tracker(c, route, path, body, method)
+        self.assertEqual(self.asked(), [])
+        github_app.tracker(c, route, start + "agent/MW-1" + rest, None, None)
+        self.assertEqual(self.asked(), ["GET /pulls?state=all&head=Shop:agent/MW-1" + rest])
+        self.assertEqual(self.app.grant.call_args.args[1]["permissions"], {"pull_requests": "read"})
+
     def test_the_answer_about_another_pull_request_changes_nothing(self):
         _, _, args = self.again()
         self.live["number"] = 44

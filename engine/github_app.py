@@ -313,8 +313,9 @@ def bind(c, app):
     base = dict(project=app["project"], github_app=ident, enabled=app["enabled"])
     git = sorted(set(actions) & {"fetch", "publish"}) if app["enabled"] else []
     if git or c.get("git_remote", ident):
+        ended = {} if git or not c.get("git_remote", ident).get("ended") else {"ended": True}  # Only these rights connect it again.
         c.put("git_remote", ident, dict(base, repo=app["repo"], actions=git,
-              url="https://github.com/" + app["repository"] + ".git"))
+              url="https://github.com/" + app["repository"] + ".git", **ended))
     names = {"issues": "issue", "publish": "pr", "sync": "sync"}
     enabled = sorted(names[k] for k in actions if k in names) if app["enabled"] else []
     if enabled or c.get("route", ident):
@@ -417,6 +418,9 @@ def tracker(c, route, path, body, method):
         ticket = c.get("source", digest([route["project"], route["id"] + "/" + one[1]]), {}).get("ticket")
         require(ticket and unquote(one[2]) in (c.get("ticket_voice", ticket, {}).get("leaving") or ()), "github_denied")
         return api(c, app, "DELETE", suffix, {"issues": "write"})
+    if re.fullmatch(r"/pulls\?state=all&head=[\w.-]+:agent/[\w.-]+&per_page=100", suffix):
+        require("publish" in app["actions"] and body is None and method in (None, "GET"), "github_denied")
+        return api(c, app, "GET", suffix, {"pull_requests": "read"})
     if one := re.fullmatch(r"/pulls/(\d+)", suffix):
         require("publish" in app["actions"], "github_denied")
         if body is None:

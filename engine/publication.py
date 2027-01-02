@@ -10,6 +10,7 @@ from pathlib import Path
 import delivery
 import ops
 import scopes
+import upstream
 from core import Error, canonical, digest, require, safe
 from operations import PUBLICATION as OPS
 
@@ -26,7 +27,8 @@ WHY = dict(
     not_looked="no other agent has looked at this change as it is now and found it fine")
 
 
-def invoke(c, r, *args, rights=None):
+def invoke(c, r, *args, rights=None, apart=False, limit=60):
+    """`apart`: others may write while this waits for the other machine. Whoever asks for it looks again afterwards."""
     path = c.need("project", r["project"])["mirrors"][r["repo"]]
     app = r.get("github_app")
     env = dict(
@@ -52,23 +54,31 @@ def invoke(c, r, *args, rights=None):
             GIT_CONFIG_KEY_0="http.extraheader",
             GIT_CONFIG_VALUE_0="Authorization: Basic " + auth,
         )
-    proc = subprocess.run(
-        [
-            "git",
-            "-C",
-            path,
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "http.followRedirects=false",
-            "-c",
-            "credential.helper=",
-            *args,
-        ],
-        env=env,
-        capture_output=True,
-        timeout=60,
-    )
+    if apart:
+        c.unlock()
+    try:
+        proc = subprocess.run(
+            [
+                "git",
+                "-C",
+                path,
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "credential.helper=",
+                *args,
+            ],
+            env=env,
+            capture_output=True,
+            timeout=limit,
+        )
+    except subprocess.TimeoutExpired:
+        raise Error("git_remote_error", args[0] + " took too long")
+    finally:
+        if apart:
+            c.lock()
     require(proc.returncode == 0, "git_remote_error", args[0])
     return proc.stdout.decode().strip()
 
@@ -144,8 +154,8 @@ def opened(c, project):
                 **({"right_missing": lacks, "next": WHY["no_right"]} if lacks and not why else {}))
 
 
-def head(c, r, ref):
-    row = invoke(c, r, "ls-remote", "--refs", r["url"], ref)
+def head(c, r, ref, **how):
+    row = invoke(c, r, "ls-remote", "--refs", r["url"], ref, **how)
     if not row:
         return ""
     sha, name = row.split()
@@ -153,7 +163,7 @@ def head(c, r, ref):
     return sha
 
 
-def observed_base(c, project, repo, base):
+def observed_base(c, project, repo, base, *, behind=False):
     """A mirror alone cannot attest which remote supplied its current tip."""
     seen = c.get("git_observation", digest([project["id"], repo]), {})
     remote = c.get("git_remote", seen.get("remote", ""), {})
@@ -161,14 +171,25 @@ def observed_base(c, project, repo, base):
             and (remote["project"], remote["repo"]) == (project["id"], repo)
             and seen["remote_revision"] == remote["rev"] and seen["project_revision"] == project["rev"]
             and seen["ref"] == "refs/heads/" + project["branch"]
-            and seen["pin"] == base == delivery.heads(project)[repo], "untracked_commit")
-    return {k: seen[k] for k in ("remote", "remote_revision", "project_revision", "ref", "pin")}
+            and seen["pin"] == delivery.heads(project)[repo], "untracked_commit")
+    # What was merged there since does not take away where this one began.
+    require(base == seen["pin"] or behind and delivery.within(project["mirrors"][repo], base, seen["pin"]), "untracked_commit")
+    return dict({k: seen[k] for k in ("remote", "remote_revision", "project_revision", "ref")}, pin=base)
 
 
-def check_bases(c, remote, branch, candidate, upstream):
+def check_bases(c, remote, branch, candidate, upstream, *, behind=False):
+    """`behind`: for a change that waits to be sent or merged, others may have merged something meanwhile. A pull request
+    bears that as long as both still go together."""
     repo = remote["repo"]
-    require(head(c, remote, "refs/heads/" + branch) == candidate["bases"][repo], "stale_base")
-    for other, seen in upstream.items():
+    tip, base = head(c, remote, "refs/heads/" + branch), candidate["bases"][repo]
+    if behind and tip != base:
+        project = c.need("project", candidate["project"])
+        mirror = project["mirrors"][repo]
+        require(tip == delivery.heads(project)[repo] and delivery.within(mirror, base, tip), "stale_base", "fetch first")
+        require(delivery.joined(mirror, tip, candidate["pins"][repo]) != "conflict", "rebase_required", "somebody changed the same lines")
+    else:
+        require(tip == base, "stale_base")
+    for other, seen in upstream.items() if not behind else ():
         if other != repo:
             source = c.need("git_remote", seen["remote"])
             require(head(c, source, seen["ref"]) == seen["pin"], "stale_base")
@@ -194,7 +215,7 @@ def check_pull_request(c, effect):
     require(proof["passed"] and proof["key"] == key and proof["verifier"] == c.instance, "proof_required")
     same_proof(proof, effect)
     require(head(c, remote, effect["ref"]) == effect["sha"], "stale_remote")
-    check_bases(c, remote, project["branch"], candidate, manifest["reconciliation"].get("upstream", {}))
+    check_bases(c, remote, project["branch"], candidate, manifest["reconciliation"].get("upstream", {}), behind=upstream.waiting(ticket))
     return ticket, remote["repo"]
 
 
@@ -289,6 +310,86 @@ def pull_body(t, p, cand, proof, target):
                 body=canonical(delivery.disclosure(t, p, cand, proof)))
 
 
+def fetch(c, r, p, **how):
+    """Take in what was merged there. Only forward: what this copy has alone is never overwritten."""
+    repo, ref = r["repo"], "refs/heads/" + p["branch"]
+    base = delivery.heads(p)[repo]
+    observed = head(c, r, ref, **how)
+    require(observed, "missing_remote")
+    invoke(c, r, "fetch", "--no-tags", "--no-recurse-submodules", r["url"], ref, **how)
+    if how:
+        require(c.get("git_remote", r["id"]) == r and c.need("project", p["id"]) == p, "stale_revision")
+    require(invoke(c, r, "rev-parse", "FETCH_HEAD") == observed, "stale_remote")
+    try:
+        invoke(c, r, "merge-base", "--is-ancestor", base, observed)
+    except Error as e:
+        raise Error(e.code, e.message, next="The factory's copy has commits that the project's repository lacks, for example because a "
+                    "change that landed here was squashed there. docs/factory-github.md says how to bring both together") from e
+    if files := p.get("preserved_assets", {}).get(repo):
+        import quality_assets
+
+        quality_assets.verify(p["mirrors"][repo], observed, files, delivery.git)
+    invoke(c, r, "update-ref", ref, observed, base)
+    c.event("source.refresh", r["id"], dict(project=p["id"], repo=repo, prior=base, current=observed))
+    result = c.call("ontology.index", dict(project=p["id"]))
+    c.put("git_observation", digest([p["id"], repo]),
+          dict(project=p["id"], repo=repo, project_revision=p["rev"], remote=r["id"],
+               remote_revision=r["rev"], ref=ref, pin=observed))
+    return result
+
+
+def mark(c, r, ref, sha):
+    return digest([c.instance, r["id"], r["rev"], ref, sha])
+
+
+def pulls(c, route, ticket):
+    """Every pull request from the branch of this ticket, as the code host has it now."""
+    import signals
+
+    branch = "agent/" + safe(ticket)
+    rows = signals.http(c, route, f"/repos/{route['target']}/pulls?state=all&head={route['target'].split('/')[0]}:{branch}&per_page=100")
+    require(isinstance(rows, list) and all(isinstance(x, dict) and type(x.get("number")) is int for x in rows), "invalid_page")
+    found = []
+    for x in rows:
+        if x["head"]["ref"] != branch:
+            continue
+        sign = re.search(" mw-([a-f0-9]{64})", str(x.get("body")))
+        found.append(dict(number=x["number"], receipt=x["id"], sha=x["head"]["sha"], open=x["state"] == "open", merged=bool(x.get("merged_at")),
+                          commit=x.get("merge_commit_sha"), mark=sign[1] if sign else None))
+    return found
+
+
+def request(c, route, effect, args):
+    """Open the pull request for a change that waited, or bring the text of the open one up to date.
+
+    What the code host has counts. So a lost answer leads to no second one, and a change that was checked again stays in
+    the pull request that people already look at."""
+    import signals
+
+    eid = digest([c.instance, route["id"], "pr", effect["id"]])
+    found, old = pulls(c, route, effect["ticket"]), c.get("effect", eid)
+    there = next((x for x in found if x["open"]), None) or next((x for x in found if x["sha"] == effect["sha"]), None)
+    if not there:
+        if old and old["state"] == "uncertain":
+            c.put("effect", eid, dict(old, state="retry", after=0, reason="not_there"), old["rev"])
+        return c.call("integrations.send", args)
+    mine = c.get("effect", there["mark"] or "", {})
+    if mine.get("action") == "pr" and mine["route"] == route["id"]:
+        if mine["state"] != "delivered" or "number" not in mine:
+            mine = c.put("effect", mine["id"], dict(mine, state="delivered", number=there["number"], receipt=there["receipt"]), mine["rev"])
+        return signals.reword(c, route, mine, args["body"]) if there["open"] and mine["fingerprint"] != digest(args["body"]) else mine
+    # Somebody else opened it for this branch. Its text is theirs.
+    return old if old and old["state"] == "delivered" else c.put("effect", eid, dict(
+        route=route["id"], revision=route["rev"], project=route["project"], state="delivered", action="pr", text="not ours",
+        fingerprint=digest(args["body"]), number=there["number"], receipt=there["receipt"]))
+
+
+def own(c, r, ref, sha):
+    """Whether the factory itself put this commit on its own branch. Then nobody else's work is lost when it is replaced."""
+    return bool(sha) and any(e["remote"] == r["id"] and e["ref"] == ref and e["state"] == "confirmed" and e["sha"] == sha
+                             for e in c.all("git_effect"))
+
+
 def handle(c, op, a):
     ident = safe(a["id"])
     if op == "git.connect":
@@ -320,27 +421,18 @@ def handle(c, op, a):
             a.get("expected", 0),
         )
     r = c.need("git_remote", ident)
+    if op == "git.disconnect":
+        require(r["rev"] == a["expected"], "stale_revision")
+        # An older version sees from the missing actions that this has ended.
+        return c.put("git_remote", ident, dict({k: v for k, v in r.items() if k != "enabled"}, actions=[], ended=True))
     require(r["rev"] == a["expected"] and op.split(".")[1] in r["actions"], "denied")
     p = c.need("project", r["project"])
     repo = r["repo"]
     if op == "git.fetch":
-        ref = "refs/heads/" + p["branch"]
-        base = delivery.heads(p)[repo]
-        observed = head(c, r, ref)
-        require(observed, "missing_remote")
-        invoke(c, r, "fetch", "--no-tags", "--no-recurse-submodules", r["url"], ref)
-        require(invoke(c, r, "rev-parse", "FETCH_HEAD") == observed, "stale_remote")
-        invoke(c, r, "merge-base", "--is-ancestor", base, observed)
-        if files := p.get("preserved_assets", {}).get(repo):
-            import quality_assets
+        import follow
 
-            quality_assets.verify(p["mirrors"][repo], observed, files, delivery.git)
-        invoke(c, r, "update-ref", ref, observed, base)
-        c.event("source.refresh", ident, dict(project=p["id"], repo=repo, prior=base, current=observed))
-        result = c.call("ontology.index", dict(project=p["id"]))
-        c.put("git_observation", digest([p["id"], repo]),
-              dict(project=p["id"], repo=repo, project_revision=p["rev"], remote=ident,
-                   remote_revision=r["rev"], ref=ref, pin=observed))
+        result = fetch(c, r, p)
+        follow.settle(c, p["id"])
         return result
     cand = c.need("candidate", a["candidate"])
     ticket = c.need("ticket", cand["ticket"])
@@ -358,9 +450,9 @@ def handle(c, op, a):
         app = review_target(c, t, target_review)
         require(ident == target_review["remote"] and a.get("route") == target_review["route"]
                 and set(cand["changed"]) == {repo}, "review_target")
-    upstream = manifest["reconciliation"].get("upstream", {})
-    if repo in upstream:
-        require(upstream[repo]["remote"] == ident, "wrong_upstream")
+    behind, others = upstream.waiting(t), manifest["reconciliation"].get("upstream", {})
+    if repo in others:
+        require(others[repo]["remote"] == ident, "wrong_upstream")
     proof = delivery.report(c, cand["id"], key)
     target = "refs/heads/agent/" + safe(t["id"])
     # Check the disclosure and destination before exposing even a mature branch.
@@ -372,12 +464,20 @@ def handle(c, op, a):
                 and route["enabled"] and "pr" in route["actions"]
                 and r["url"].removesuffix(".git").endswith("/" + route["target"]), "route")
         body = pull_body(t, p, cand, proof, target)
-        clean(body["body"], limit=5000)
-        clean(t["id"] + " " + t["title"])
+        try:
+            clean(body["body"], limit=5000)
+            clean(t["id"] + " " + t["title"])
+        except Error:
+            if not upstream.waiting(t):
+                raise
+            # Nobody is there to choose other words. What does not fit or may not be shown stays in the factory.
+            import signals
+            body.update(title=t["id"] + " " + signals.heading(t["title"]),
+                        body=canonical(dict(claims=[], ticket=t["id"], evidence=proof["run"], pins=cand["pins"], shortened=True)))
     prior = a.get("previous", "")
     require(not prior or re.fullmatch(r"[a-f0-9]{40,64}", prior), "expected_ref")
     expected = cand["pins"][repo]
-    eid = digest([c.instance, ident, r["rev"], target, expected])
+    eid = mark(c, r, target, expected)
     effect = c.get("git_effect", eid)
     if target_review:
         plan = review_plan(c, a, t, cand, proof, app, eid, body)
@@ -388,7 +488,7 @@ def handle(c, op, a):
                                                 "the plan as it is now, and have that one approved.")
         require(bool(effect) == bool(t.get("review_submission")), "effect_conflict")
         if not effect:
-            check_bases(c, r, p["branch"], cand, upstream)
+            check_bases(c, r, p["branch"], cand, others)
             require(head(c, r, target) == prior, "stale_remote")
         if t.get("review_submission") != plan:
             c.put("ticket", t["id"], dict(t, review_submission=plan), t["rev"])
@@ -420,9 +520,9 @@ def handle(c, op, a):
     current = head(c, r, target)
     if current != expected:
         require(current == prior and effect["state"] == "pending", "stale_remote")
-        check_bases(c, r, p["branch"], cand, upstream)
-        delivery.guard(c, t["id"], cand["attempt"])
-        if prior:
+        check_bases(c, r, p["branch"], cand, others, behind=behind)
+        delivery.guard(c, t["id"], cand["attempt"], waiting=behind)
+        if prior and not (behind and own(c, r, target, prior)):
             invoke(c, r, "merge-base", "--is-ancestor", prior, expected)
         invoke(
             c,
@@ -443,10 +543,14 @@ def handle(c, op, a):
         if effect.get("earlier_proofs") and sent and sent["state"] != "retry" and not target_review:
             import signals
             result = dict(push=effect, pull_request=signals.reword(c, route, sent, body))
+        elif behind:
+            result = dict(push=effect, pull_request=request(c, route, effect, args))
+            upstream.went(c, c.need("ticket", t["id"]), cand)
         else:
             result = dict(push=effect, pull_request=c.call("integrations.send", args))
         if target_review:
             c.commit()  # Preserve the recipient response even if the independent read fails.
             result["review_handoff"] = confirm_review(c, plan, effect, result["pull_request"])
         return result
+    upstream.went(c, c.need("ticket", t["id"]), cand)
     return effect

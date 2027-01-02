@@ -56,6 +56,7 @@ ECONOMY_LEARN = {
 
 PUBLICATION = {
     "git.connect": "Register private Git boundary {id,project,repo,url,credential?,actions,expected?,zero_charge}",
+    "git.disconnect": "Let the project live only in the factory from now on {id,expected}. What waited to be sent lands here. To pause, use git.connect without actions",
     "git.fetch": "Observe remote branch {id,expected}, advance private mirror only by fast-forward",
     "git.publish": "Publish verified branch, preview review-only work {id,candidate,expected,previous?,route?,approve?}",
 }
@@ -226,6 +227,7 @@ AGENTS = {
     "profile.probe": "Check native login status in authorized Docker account {id}",
     "profile.inspect": "Discover installed clients {provider:codex|claude|offline|external}",
     "profile.put": "Enroll approved profile {id,provider,image,argv?,model?,expires,authorized,network?,volume?,response_edits?}",
+    "profile.enable": "Turn an enrolled agent on or off {id,enabled,expected?}",
     "workspace.storage": "Verify compact or expanded settled checkout {attempt,mode,reserve?,approve?}",
     "workspace.recover": "Preview or rebuild missing settled checkouts {attempt,checkpoint?,approve?}",
     "workspace.list": "Inspect attempt locations {ticket?}",
@@ -429,7 +431,7 @@ TICKET_START = {
     "start.show": "Read which tickets may start without their own approval, the limits, what the others wait for, how often people were needed, what another agent found in finished changes and which checks were made faster {project}",
     "start.set": "Preview or approve one standing yes for a project's tickets {project,expected,tickets:everything|chosen|ask,"
                  "limits?:{ticket_seconds,ticket_cash,day_tickets,day_seconds,day_cash,chain},ready?:[status or label],"
-                 "hold?:[status or label],authors?:[login],agent?:{profile,revision,until,seconds},look?:true|false,faster_checks?:true|false,pipeline?:true|false,tell?:{ask,open:true|{private_lists:[ID]},working,person,done},waiting?:leave|include,approve?}",
+                 "hold?:[status or label],authors?:[login],agent?:{profile,revision,until,seconds},look?:true|false,faster_checks?:true|false,pipeline?:true|false,upstream?:follow|send|false,tell?:{ask,open:true|{private_lists:[ID]},working,person,done},waiting?:leave|include,approve?}",
 }
 
 LANES = {
