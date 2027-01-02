@@ -668,8 +668,7 @@ class Voice(Case):
         t = self.of(self.KEY)
         self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(instructions="By hand.")))
         self.new(self.KEY, body="Another text")
-        self.answers = [dict(fill=dict(instructions="Say Password: there"))]
-        self.turn()
+        self.insist(dict(fill=dict(instructions="Say Password: there")), self.KEY)
         self.speak(later=200)
         note, = self.notes[self.KEY]
         self.assertIn("(`question_cannot_be_sent`). Somebody who runs the factory has to look at it.", note["text"])
@@ -847,8 +846,13 @@ class Voice(Case):
 
     def test_when_an_agent_gives_up_the_ticket_says_so_once(self):
         self.turn_on(tell=TELL)
-        self.answers = ["broken"]
+        self.answers = ["broken", "broken"]
         self.new()
+        self.turn()
+        # The agent hears what was wrong and tries once more. That is no news for anybody.
+        self.speak()
+        self.speak(later=400)
+        self.assertEqual(self.notes, {})
         self.turn()
         self.speak()
         self.speak(later=4000)

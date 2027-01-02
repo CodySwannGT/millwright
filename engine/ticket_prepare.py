@@ -27,6 +27,7 @@ FIELDS = ("value", "scope", "acceptance", "verification", "instructions", "risk"
 CHANGED = {None, "prepare_not_approved", "ticket_changed", "ineligible", "stale_intent", "stale_policy", "profile_changed", "scope", "quota"}
 PASSING = {"unavailable", "agent_failed", "driver_lost", "launch_reconcile", "stale_attempt", "budget_exhausted", "CREDENTIAL_SCOPE"}
 RUNS, QUESTIONS, ASSUMPTIONS, PATHS, REPORT = 3, 3, 10, 20, 256 << 10
+LONG, TOLD = 300, 250  # An entry may be this long. Agents count badly, so the guide asks for less.
 # Only this puts in what the factory showed. Whatever else somebody answers is for the agent to read.
 YES = {"yes", "yes please", "yes thanks", "yes thank you", "yes do it", "yep", "yeah", "y", "ok", "ok thanks", "okay", "okay thanks",
        "sure", "agreed", "as recommended", "go ahead", "looks good", "sounds good"}
@@ -58,6 +59,8 @@ Describe only what was asked for. Leave out anything else you notice.
    and list it under `assumptions`.
 5. Ask only when a wrong guess would cost much or cannot be undone, or when only a person can know. Always recommend
    an answer.
+6. When `refused` is there, somebody has made this report before, and it could not be used. `refused` says why. Yours is
+   the last one that is taken. Put that right and check the rest against the rules below.
 
 Write `report.json` in this folder and change nothing else:
 
@@ -70,16 +73,18 @@ Write `report.json` in this folder and change nothing else:
      "assumptions": ["Sunday stays closed, because the ticket does not mention it."],
      "ask": []}
 
-- `scope` lists the files that may change, each starting with the repository's folder name. Name files or a narrow
-  folder, never a whole repository.
+- `scope` lists the files that may change, each starting with the repository's folder name. Name files, or a narrow
+  folder as `site/images/*`, never a whole repository.
 - Each entry of `acceptance` is one result that somebody can see. `verification` says for each how to tell: a list of
   names from `checks`, or `{"check": "NAME", "cases": ["..."]}`, or a file with `contains` or `equals`. Prefer a check
   when it is about behavior. Text in a file proves only that the text is there.
+- `scope` and `acceptance` have at most @PATHS@ entries with at most @TOLD@ characters each. What needs more words belongs in
+  `instructions`. When `instructions` is not in `fill_in`, leave it out: then it is written already.
 - `instructions` has at most 4000 characters. Leave out names of people, credentials and private details.
 - `risk` may be set to `high` when the change could lose data, open access or cost money. Otherwise leave it out.
 - With questions, leave `fill` empty. You get the answers later and can finish then. At most three:
   `{"question": "...", "recommendation": "...", "options": ["...", "..."], "why": "..."}`
-"""
+""".replace("@PATHS@", str(PATHS)).replace("@TOLD@", str(TOLD))
 
 
 def validate(c, project, value):
@@ -136,7 +141,9 @@ def _gaps(c, p, t, reads=None):
     import work
 
     found = set(work.blockers(c, t, False, reads=reads))
-    return found if found and found <= GAPS and not ticket_start.reasons(c, p, t) else set()
+    # Nobody but the agent that wrote such a scope can be expected to put it right.
+    known = GAPS | ({"invalid_scope"} if "scope" in _by_agent(t, c.get(KIND, t["id"], {})) else set())
+    return found if found and found <= known and not ticket_start.reasons(c, p, t) else set()
 
 
 def approved(c, t):
@@ -187,7 +194,8 @@ def _next(c, project, rule):
 
 
 def _failed(c, given, why):
-    """Something else changed: no try is used up. A fault that can pass: try again later. A bad report: leave it."""
+    """Something else changed: no try is used up. A fault that can pass: try again later. A bad report: say what was wrong
+    with it, once. After that it is for a person."""
     row = c.get(KIND, given["prepares"])
     if not row or row["key"] != given["key"] or row["state"] != "queued":
         return
@@ -195,6 +203,8 @@ def _failed(c, given, why):
         row = dict(row, state="waiting", key=None, runs=row["runs"] - 1, after=now() + 300)
     elif why in PASSING or why.startswith("http_"):
         row = dict(row, state="failed", why=why, key=None, after=now() + 3600)
+    elif row.get("refused", {}).get("why") == why and not row["refused"]["again"] and row["runs"] < RUNS:
+        row = dict(row, state="waiting", key=None, refused=dict(row["refused"], again=True))
     else:
         row = dict(row, state="failed", why=why)
     c.put(KIND, row["id"], row)
@@ -234,7 +244,8 @@ def _start(c, p, rule):
         c.put(KIND, t["id"], dict(project=p["id"], key=key, text=ticket_start.text(t), state="queued", task=task["id"],
                                   runs=(row["runs"] if same else 0) + 1, gaps=sorted(gaps), filled=row.get("filled", {}),
                                   assumptions=row.get("assumptions", []), at=now(),
-                                  **({"replace": row["replace"]} if row.get("replace") else {})))
+                                  **({"replace": row["replace"]} if row.get("replace") else {}),
+                                  **({"refused": row["refused"]} if same and row.get("refused") else {})))
         return
 
 
@@ -288,6 +299,7 @@ def prepare(c, t, slot):
                        if (d := _decision(c, r, p["id"], knowledge))],
             alert={k: alert[k] for k in ("question", "proposal", "signals") if alert.get(k)} if target.get("episode") else None,
             left_out=left_out, unread_repositories=unread,
+            **({"refused": {k: row["refused"][k] for k in ("why", "detail")}} if row.get("refused") else {}),
             **({"opened_in": name} if (name := trackers.opened_in(c, p, target)) else {}))
         data = (json.dumps(packet, indent=1, ensure_ascii=False) + "\n").encode(errors="replace")
         require(not delivery_checks.SECRET.search(data), "ticket_holds_credential")
@@ -296,8 +308,15 @@ def prepare(c, t, slot):
         agents.launch(c, t, dict(paths={"prepare": str(root)}, bases={}), slot)
         # The owner may have changed the setting, or somebody the ticket, while the agent worked.
         require(approved(c, c.need("ticket", t["id"])), "prepare_not_approved")
-        result = record(c, c.need("project", p["id"]), c.need("ticket", target["id"]),
-                        intake._load(str(root / "report.json"), REPORT, "invalid_report"))
+        try:
+            result = record(c, c.need("project", p["id"]), c.need("ticket", target["id"]),
+                            intake._load(str(root / "report.json"), REPORT, "invalid_report"))
+        except Error as e:
+            detail = "" if folder in e.message or not _clean(e.message) else e.message[:500]
+            c.put(KIND, target["id"], dict(c.need(KIND, target["id"]), refused=dict(
+                why=e.code, detail=detail, again=bool(row.get("refused")))))
+            raise
+        c.put(KIND, target["id"], {k: v for k, v in c.need(KIND, target["id"]).items() if k != "refused"})
     return work.finish(c, slot, "completed", "ticket prepared", prepared=result)
 
 
@@ -314,8 +333,10 @@ def _decision(c, rule, project, knowledge):
 
 
 def _strings(value, most, length, code):
-    require(isinstance(value, list) and len(value) <= most
-            and all(isinstance(v, str) and v.strip() and len(v) <= length for v in value), code)
+    require(isinstance(value, list) and len(value) <= most and all(isinstance(v, str) and v.strip() for v in value), code,
+            f"This takes a list of at most {most} texts.")
+    long = [f"{n} has {len(v)}" for n, v in enumerate(value, 1) if len(v) > length]
+    require(not long, code, f"An entry has at most {length} characters. Number " + ", ".join(long) + ".")
     return [" ".join(v.split()) for v in value]
 
 
@@ -337,7 +358,7 @@ def record(c, p, t, data):
         raise Error("invalid_report") from None
     require(isinstance(report, dict) and {"ticket", "fill"} <= set(report) <= {"ticket", "fill", "assumptions", "ask"}
             and report["ticket"] == t["id"] and isinstance(report["fill"], dict), "invalid_report")
-    assumptions = _strings(report.get("assumptions", []), ASSUMPTIONS, 300, "invalid_assumptions")
+    assumptions = _strings(report.get("assumptions", []), ASSUMPTIONS, LONG, "invalid_assumptions")
     ask = report.get("ask", [])
     require(isinstance(ask, list) and len(ask) <= QUESTIONS, "too_many_questions")
     if ask:
@@ -354,8 +375,9 @@ def record(c, p, t, data):
         require(name not in changes or isinstance(changes[name], str) and len(changes[name]) <= most, "invalid_" + name)
     for name in ("scope", "acceptance"):
         if name in changes:
-            changes[name] = _strings(changes[name], PATHS, 300, "invalid_" + name)
+            changes[name] = _strings(changes[name], PATHS, LONG, "invalid_" + name)
     if "scope" in changes:
+        changes["scope"] = [name + "*" if name.endswith("/") else name for name in changes["scope"]]  # A whole folder.
         _narrow(p, changes["scope"])
     whole = _whole(c, t, changes)
     if theirs:
@@ -383,7 +405,7 @@ def _whole(c, t, changes):
             and "acceptance" not in changes and t.get(k)}
     preview = dict(t)
     ticket_refinement.amend(c, preview, dict(kept, **changes))
-    left = set(work.blockers(c, preview, False)) & GAPS
+    left = set(work.blockers(c, preview, False)) & (GAPS | {"invalid_scope"})
     require(not left, "still_incomplete", ", ".join(sorted(left)))
     return dict(kept, **changes)
 
