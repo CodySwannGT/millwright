@@ -205,14 +205,18 @@ Look for `review_only` in the check plan and PR disclosure. It means the candida
 
 In a connected project, a ticket that runs by itself stops with `not_sent` once its change is finished and checked. `millwright health` lists these tickets under `not_sent` with the state `waiting`. To send one:
 
-1. `millwright run --ticket TICKET --until verify` brings the change onto what is in the project now and checks it there. It needs no agent, unless the ticket or a rule has changed since, or somebody else has changed the same file. The answer names the `candidate`.
+1. `millwright run --ticket TICKET --until verify` brings the change onto what is in the project now and checks it there. It starts no agent, unless the ticket or a rule has changed since, or somebody else has changed the same file. But the ticket has to be one that may start now: it is refused with `ineligible` while it is held, while no agent is enrolled for the project, or while the limits of the day are used up. The answer names the `candidate`.
 2. `millwright git publish`, as above, pushes it and opens the pull request.
 
-If nobody sends it before the time of the run is over, the ticket waits again and nothing is lost. To land a change only in the factory's copy on purpose, use `run` with `--until land`. Every later fetch then needs the steps below first.
+If nobody sends it before the time of the run is over, or somebody holds the ticket meanwhile, it waits again and nothing is lost.
+
+When no connection to the repository has the right to publish, `next` says so. Give the right back to send the change. If the project lives only in the factory from now on, `millwright git disconnect --id garden-web --expected REMOTE_REVISION` ends the connection, and what waited lands here by itself.
+
+**After you have sent it, leave the ticket alone until the pull request is merged, and then fetch.** If you go on with it by `run` with `--continue`, it also lands in the factory's copy, and `health` lists it with the state `sent_and_here` until a fetch has seen it merged. Merge its pull request with a merge commit. After a squash or a rebase, the next fetch fails and needs the steps below. To land a change only in the factory's copy on purpose, use `run` with `--until land`. Every later fetch then needs the steps below first.
 
 ### When the copy has changes of its own
 
-Before this rule, a ticket that ran by itself landed its change only in the factory's copy. `health` lists those tickets under `not_sent` with the state `only_here`. As soon as somebody merges anything in the project's repository, `git fetch` fails with `git_remote_error` and `merge-base`, because each side has commits that the other one lacks. Nothing is lost, and nothing repairs itself. To bring both together:
+Before this rule, a ticket that ran by itself landed its change only in the factory's copy. `health` lists those tickets under `not_sent` with the state `only_here`. From then on, `git fetch` fails with `git_remote_error` and `merge-base`, because the copy has commits that the project's repository lacks. The same happens when a change that landed here is squashed or rebased there. Nothing is lost, and nothing repairs itself. To bring both together:
 
 1. `millwright record --kind project --id garden` shows under `mirrors` where the copy is.
 2. Push its branch under a new name, with a login of your own that may do so: `git -C MIRROR push https://github.com/orchard/garden.git refs/heads/main:refs/heads/factory-changes`.
