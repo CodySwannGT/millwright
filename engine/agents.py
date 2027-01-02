@@ -1,6 +1,8 @@
 """Bounded child clients. Project code and untrusted agents never get a mount of controller state."""
 
 import base64
+import codecs
+import hashlib
 import json
 import os
 import platform
@@ -176,31 +178,52 @@ def patches(c, t, w):
 
 
 EDIT_FILE = 128 << 20
+PIECE = 1 << 20
 
 
-def edit_file(ref):
+def edit_file(ref, keep=True):
     """A patch too large for one request, handed over as a file with its digest: `{"file": "/absolute/path", "sha256": hex}`.
 
-    The owner names the file when the ticket is submitted. It is read when the ticket runs and must still be the same bytes."""
+    The owner names the file when the ticket is submitted. It is read when the ticket runs and must still be the same bytes.
+    It is read in pieces, never more than EDIT_FILE + 1 bytes. Without `keep`, as at submit and revise, only its size, digest
+    and text are checked, and nothing of it is kept. A symlink is refused as the last part of the path only: the digest
+    binds the bytes, whichever way they are reached."""
     require(isinstance(ref, dict) and ref.keys() == {"file", "sha256"} and isinstance(ref["file"], str)
             and os.path.isabs(ref["file"]) and "\0" not in ref["file"] and isinstance(ref["sha256"], str)
             and len(ref["sha256"]) == 64 and set(ref["sha256"]) <= set("0123456789abcdef"), "invalid_edit_file")
     try:
+        # Non-blocking, so that a FIFO named here cannot hold the factory up before it is refused.
         fd = os.open(ref["file"], os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | getattr(os, "O_NONBLOCK", 0))
     except OSError:
         raise Error("invalid_edit_file", "The file of an edit cannot be read: " + ref["file"]) from None
-    # Checked on the descriptor before Python wraps it: open() refuses a folder with its own error.
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        os.close(fd)
-        raise Error("invalid_edit_file", "The file of an edit is no regular file")
-    with os.fdopen(fd, "rb") as f:
-        data = f.read(EDIT_FILE + 1)
-    require(len(data) <= EDIT_FILE, "invalid_edit_file", f"The file of an edit is over {EDIT_FILE >> 20} MiB")
-    require(digest(data) == ref["sha256"], "edit_file_changed", "The file of an edit is not the one that was named")
+    sha, data, text, utf8 = hashlib.sha256(), bytearray(), codecs.getincrementaldecoder("utf-8")(), True
     try:
-        return data.decode()
+        # The descriptor is what is read, whatever the path names by now.
+        require(stat.S_ISREG(os.fstat(fd).st_mode), "invalid_edit_file", "The file of an edit is no regular file")
+        size = 0
+        while piece := os.read(fd, min(PIECE, EDIT_FILE + 1 - size)):
+            size += len(piece)
+            require(size <= EDIT_FILE, "invalid_edit_file", f"The file of an edit is over {EDIT_FILE >> 20} MiB")
+            sha.update(piece)
+            if keep:
+                data += piece
+            elif utf8:
+                try:
+                    text.decode(piece)
+                except UnicodeDecodeError:
+                    utf8 = False
+    except OSError:
+        raise Error("invalid_edit_file", "The file of an edit cannot be read: " + ref["file"]) from None
+    finally:
+        os.close(fd)
+    require(sha.hexdigest() == ref["sha256"], "edit_file_changed", "The file of an edit is not the one that was named")
+    try:
+        if keep:
+            return data.decode()
+        text.decode(b"", final=True)
     except UnicodeDecodeError:
-        raise Error("invalid_edit_file", "The file of an edit is not UTF-8") from None
+        utf8 = False
+    require(utf8, "invalid_edit_file", "The file of an edit is not UTF-8")
 
 
 def inspect(provider):
@@ -471,7 +494,16 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
                 )
         require(not x.get("launching") and not x.get("launched"), "launch_reconcile")
         spec["budget"] = launch_budget(c, x, spec)
-        payload = canonical(spec).encode()
+        payload = None
+        if provider == "offline":
+            # It reads UTF-8, so a patch is not sent as \u escapes, up to three times its size. Text that cannot be
+            # UTF-8 (a lone surrogate from a request) keeps the escapes.
+            try:
+                payload = json.dumps(spec, sort_keys=True, separators=(",", ":"), allow_nan=False,
+                                     ensure_ascii=False).encode()
+            except UnicodeEncodeError:
+                pass
+        payload = payload or canonical(spec).encode()
         x = c.put("attempt", x["id"], dict(x, launching=True, container=None if x.get("place") else name, guidance_selection=selection,
                                            launch_budget=spec["budget"], assignment=digest(payload)))
         c.unlock()

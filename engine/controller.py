@@ -30,6 +30,9 @@ def invoke(q, *, timer=False):
             result=dict(
                 usage="millwright [--host SSH_ALIAS] <operation> [JSON object or - for stdin] [--request ID] [--pretty]",
                 issue_ownership=dict(default="factory", factory="All GitHub issues", shared="Only labeled issues"),
+                # What a client can rely on, typed, rather than read from the descriptions below. An edit of
+                # ticket.submit and ticket.revise may name a file of at most max_bytes (agents.EDIT_FILE).
+                features=dict(edit_file=dict(max_bytes=128 << 20)),
                 operations={
                     "setup": "Initialize private MW_HOME [--guided | --config FILE]",
                     "embed plan": "Preview native checkout guidance locally {root?,remove?}",

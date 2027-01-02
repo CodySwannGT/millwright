@@ -3,7 +3,9 @@
 import hashlib
 import json
 import os
+import threading
 import unittest
+from unittest import mock
 
 from helper import Factory
 from test_control import git, patch, repo
@@ -15,6 +17,18 @@ def added(name, text):
     lines = text.splitlines(True)
     return f"diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,{len(lines)} @@\n" + "".join(
         "+" + line for line in lines)
+
+
+def engine(test):
+    """The engine's agents and work, in this process."""
+    import sys
+    from helper import ROOT
+
+    sys.path.insert(0, str(ROOT / "engine"))
+    test.addCleanup(sys.path.remove, str(ROOT / "engine"))
+    import agents
+    import work
+    return agents, work
 
 
 class EditFiles(unittest.TestCase):
@@ -82,24 +96,158 @@ class EditFiles(unittest.TestCase):
                                              edits=[{"site": wrong}]), "invalid_edit_file")
 
     def test_a_folder_is_refused_and_let_go(self):
-        import sys
-        from helper import ROOT
-
-        sys.path.insert(0, str(ROOT / "engine"))
-        self.addCleanup(sys.path.pop, 0)
-        import agents
+        agents, _ = engine(self)
         from core import Error
 
         folder = dict(file=str(self.f.home), sha256="0" * 64)
         before = sorted(os.listdir("/dev/fd"))
-        for _ in range(3):
+        for keep in (True, False, True):
             with self.assertRaises(Error) as refused:
-                agents.edit_file(folder)
+                agents.edit_file(folder, keep)
             self.assertEqual(refused.exception.code, "invalid_edit_file")
         # Nothing it opened is left open.
         self.assertEqual(sorted(os.listdir("/dev/fd")), before)
         self.assertEqual(self.f.fail("ticket.submit", project="docs", title="A folder", scope=["site/readme"],
                                      edits=[{"site": folder}]), "invalid_edit_file")
+
+    def test_a_fifo_or_a_device_is_refused_without_waiting(self):
+        agents, _ = engine(self)
+        from core import Error
+
+        fifo = self.f.home / "edit.fifo"
+        os.mkfifo(fifo)
+        for path in (str(fifo), os.devnull):
+            with self.subTest(path=path):
+                outcome = []
+
+                def read():
+                    try:
+                        agents.edit_file(dict(file=path, sha256="0" * 64), False)
+                    except Error as e:
+                        outcome.append(e.code)
+
+                reader = threading.Thread(target=read, daemon=True)
+                reader.start()
+                reader.join(10)
+                if reader.is_alive():
+                    # Opened for reading without O_NONBLOCK, a FIFO waits for a writer. Be that writer, so the test ends.
+                    os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+                    reader.join(10)
+                    self.fail(f"{path} held the factory up")
+                self.assertEqual(outcome, ["invalid_edit_file"])
+                self.assertEqual(self.f.fail("ticket.submit", project="docs", title="Not a file", scope=["site/readme"],
+                                             edits=[{"site": dict(file=path, sha256="0" * 64)}]), "invalid_edit_file")
+
+    def test_a_file_over_the_limit_is_refused_without_reading_it_all(self):
+        agents, _ = engine(self)
+        from core import Error
+
+        big = self.f.home / "big.patch"
+        with open(big, "wb") as f:  # Sparse: nothing is written but its end.
+            f.truncate(agents.EDIT_FILE + 1)
+        whole = hashlib.sha256()
+        with open(big, "rb") as f:
+            while piece := f.read(1 << 20):
+                whole.update(piece)
+        edit = dict(file=str(big), sha256=whole.hexdigest())
+        self.assertEqual(self.f.fail("ticket.submit", project="docs", title="Too large", scope=["site/readme"],
+                                     edits=[{"site": edit}]), "invalid_edit_file")
+        # However large the file, no more is read than one byte over the limit, and in pieces.
+        with open(big, "r+b") as f:
+            f.truncate(4 * agents.EDIT_FILE)
+        asked, read = [], os.read
+
+        def counted(fd, n):
+            asked.append(n)
+            return read(fd, n)
+
+        for keep in (True, False):
+            asked.clear()
+            with mock.patch.object(agents.os, "read", counted), self.assertRaises(Error) as refused:
+                agents.edit_file(dict(edit, sha256="0" * 64), keep)
+            self.assertEqual(refused.exception.code, "invalid_edit_file")
+            self.assertEqual(sum(asked), agents.EDIT_FILE + 1)
+            self.assertLessEqual(max(asked), agents.PIECE)
+        # Exactly the limit is taken.
+        with open(big, "r+b") as f:
+            f.truncate(agents.EDIT_FILE)
+        whole = hashlib.sha256()
+        with open(big, "rb") as f:
+            while piece := f.read(1 << 20):
+                whole.update(piece)
+        self.assertIsNone(agents.edit_file(dict(edit, sha256=whole.hexdigest()), False))
+
+    def test_only_the_owner_names_a_file(self):
+        agents, work = engine(self)
+        from core import Context, Error
+
+        c = Context(self.f.home / "inside", "initial", True)
+        self.addCleanup(c.db.close)
+        self.addCleanup(c._writer_lock.close)
+        c.call("project.create", dict(id="docs"))
+        edit = self.write("small.patch", patch("readme", "one\n", "two\n"))
+        t = c.call("ticket.submit", dict(project="docs", title="By the owner", scope=["app/readme"], edits=[{"app": "x\ny"}]))
+        for role in ("worker", "conversation", "outside"):
+            c.role = role
+            with self.subTest(role=role):
+                for op, args in (("ticket.submit", dict(project="docs", title="Not the owner", scope=["app/readme"],
+                                                        edits=[{"app": edit}])),
+                                 ("ticket.revise", dict(ticket=t["id"], expected=c.need("ticket", t["id"])["rev"],
+                                                        changes=dict(edits=[{"app": edit}])))):
+                    with self.assertRaises(Error) as refused:
+                        c.call(op, args)
+                    self.assertEqual(refused.exception.code, "DENIED", op)
+        c.role = "owner"
+        self.assertEqual(c.call("ticket.revise", dict(ticket=t["id"], expected=c.need("ticket", t["id"])["rev"],
+                                                     changes=dict(edits=[{"app": edit}])))["edits"], [{"app": edit}])
+
+    def test_a_revised_edit_is_checked_too(self):
+        edit = self.write("small.patch", patch("readme", "one\n", "two\n"))
+        t = self.submit(patch("readme", "one\n", "two\n"))
+        for wrong, code in ((dict(edit, sha256="0" * 64), "edit_file_changed"), (dict(edit, file="small.patch"), "invalid_edit_file"),
+                            (dict(file=str(self.f.home), sha256="0" * 64), "invalid_edit_file")):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(self.f.fail("ticket.revise", ticket=t["id"], expected=self.f("record", kind="ticket", id=t["id"])["rev"],
+                                             changes=dict(edits=[{"site": wrong}])), code)
+        revised = self.f("ticket.revise", ticket=t["id"], expected=self.f("record", kind="ticket", id=t["id"])["rev"],
+                         changes=dict(edits=[{"site": edit}]))
+        self.assertEqual(revised["edits"], [{"site": edit}])
+
+    def test_a_relative_path_is_refused_even_where_it_exists(self):
+        agents, _ = engine(self)
+        from core import Error
+
+        edit = self.write("small.patch", patch("readme", "one\n", "two\n"))
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.f.home)  # Where "small.patch" is that very file.
+        for relative in ("small.patch", "./small.patch", "source/../small.patch"):
+            with self.subTest(relative=relative):
+                self.assertTrue(os.path.exists(relative))
+                with self.assertRaises(Error) as refused:
+                    agents.edit_file(dict(edit, file=relative), False)
+                self.assertEqual(refused.exception.code, "invalid_edit_file")
+
+    def test_a_client_can_tell_that_a_file_can_be_named(self):
+        agents, _ = engine(self)
+        self.assertEqual(self.f("help")["features"]["edit_file"], dict(max_bytes=agents.EDIT_FILE))
+
+    def test_the_offline_agent_gets_utf8_not_escapes(self):
+        import sqlite3
+
+        text = "".join(f"{n:05} {'я' * 40}\n" for n in range(2000))
+        edit = added("wide.txt", text)
+        t = self.submit(self.write("wide.patch", edit), scope=("site/wide.txt",))
+        done = self.f("run", ticket=t["id"], until="commit")
+        self.assertEqual(done["state"], "verifying", done)
+        commit = self.f("record", kind="candidate", id=done["candidate"])["pins"]["site"]
+        self.assertEqual(git(self.project["mirrors"]["site"], "show", f"{commit}:wide.txt"), text.rstrip("\n"))
+        db = sqlite3.connect(self.f.home / "state.db")
+        self.addCleanup(db.close)
+        sent = [json.loads(data)["body"]["assignment_bytes"]
+                for (data,) in db.execute("select data from events where kind='worker_span'")]
+        # As UTF-8 the patch is its own size and a little; as \u escapes every "я" would be six bytes, not two.
+        self.assertEqual(len(sent), 1)
+        self.assertLess(sent[0], len(edit.encode()) + len(json.dumps(edit)) // 4)
 
     def test_a_file_that_is_not_text_is_refused(self):
         path = self.f.home / "binary.patch"
@@ -107,6 +255,14 @@ class EditFiles(unittest.TestCase):
         edit = dict(file=str(path), sha256=hashlib.sha256(b"\xff\xfe").hexdigest())
         self.assertEqual(self.f.fail("ticket.submit", project="docs", title="Not text", scope=["site/readme"],
                                      edits=[{"site": edit}]), "invalid_edit_file")
+        # As the run reads it, too.
+        agents, _ = engine(self)
+        from core import Error
+
+        for keep in (True, False):
+            with self.assertRaises(Error) as refused:
+                agents.edit_file(edit, keep)
+            self.assertEqual(refused.exception.code, "invalid_edit_file")
 
 
 if __name__ == "__main__":
