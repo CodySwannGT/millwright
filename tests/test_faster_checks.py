@@ -865,6 +865,17 @@ class Pipeline(Case):
         self.waits(self.run_it())
         self.assertEqual(self.read("worked")[2]["untrusted_second_look"]["not_clear"], ["asked"])
 
+    def test_what_the_agent_could_not_read_holds_back_a_ticket_of_a_person_too(self):
+        """It said that all is fine, but it has not seen the change to the pipeline."""
+        self.turn()
+        t = self.c.put("ticket", self.ticket()["id"], dict(self.ticket(), keeps_checks=None, **self.fill("lint: {}"), profile="writer", authorized=True))
+        self.plan(works=[NEW + "# " + "x" * (second_look.ONE + 10) + "\n", NEW])
+        t = self.run_it()
+        self.assertEqual((t["state"], t["cause"], self.main()), ("repair", "look_required", OLD))
+        self.assertEqual(self.c.need("second_look", t["id"])["looks"][-1]["state"], "cannot_tell")
+        self.offset += 400
+        self.waits(self.run_it())
+
     def test_a_look_from_before_the_yes_is_made_again(self):
         """Nobody had told that agent to look at credentials and at checks for security."""
         rule = self.c.need("ticket_start", "docs")
