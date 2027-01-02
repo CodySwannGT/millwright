@@ -196,6 +196,7 @@ You can allow it for a project. It is off until you do. It takes two steps, so t
 
 - **Only for a ticket that names such files.** Its scope has to say `web/.github/workflows/ci.yml` or `web/.github/workflows/*`. A wider one, such as `web/*`, is not enough. All other changes are sent without this right.
 - **Never without the look of another agent,** also when you approved the ticket yourself. The agent is told to look whether each check for security, payments and sign-in still runs as early and as often, and whether anything gets a credential or a right that it did not have. When it finds a fault or cannot tell, the change does not go out.
+- **Somebody still has to send it.** A finished change of these files [waits like any other](#when-the-project-lives-in-a-repository-elsewhere). If somebody else's change arrives first, it goes on top of that and needs no other look, as long as the change itself stays the same.
 - **Turning it off works at once.** `"pipeline":false` also stops a change that is already finished or has an open pull request. It is then sent or merged only by a person. When you turn `look` off, this goes off with it and does not come back by itself.
 
 `pipeline` in `start.show` says whether it is on and otherwise why not. `closed` lists the files that the factory cannot send, and `right_missing` the repositories where only the right on GitHub is missing. A change that is held back for one of these reasons ends in `pipeline_closed`, and the answer names the reason.
