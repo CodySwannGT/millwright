@@ -2,6 +2,16 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.67", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-422", "title": "The published version has to accept a change before it is merged", "body": "Each release is built with the version before it. If that version refused a file of the new source, it came up only during the release. Now the checks of every pull request to Millwright let the newest published version take in the whole change, and a refused file is named. The factory itself works as before."},
+        {"id": "pr-421", "title": "A released test cannot get lost unnoticed", "body": "A release refuses a version that has lost or renamed a test of an earlier one. Until now that came up at the end of a release. Now each pull request to Millwright asks the same in a few seconds, and python3 .github/kept_tests.py does so on your own machine. The factory itself works as before."},
+        {"id": "pr-426", "title": "Millwright's own checks finish sooner", "body": "The package is built once and handed to all parts of the tests, and the source check and the Rust tests run beside them. Every test still runs exactly once. On main this saves about 20 to 90 seconds a run. The factory itself works as before."},
+        {"id": "pr-428", "title": "The checks pass when they run again at a published version", "body": "There is no change to look at then. Until now such a run failed with the message same build twice, although nothing was wrong. The factory itself works as before."}
+      ]
+    },
+    {
       "version":"1.40.66", "date":"2027-01-02",
       "audience":"operators",
       "changes":[
