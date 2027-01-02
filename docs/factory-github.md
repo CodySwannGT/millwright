@@ -203,16 +203,18 @@ Look for `review_only` in the check plan and PR disclosure. It means the candida
 
 ### Send a finished change that waits
 
-In a connected project, a ticket that runs by itself stops with `not_sent` once its change is finished and checked. `millwright health` lists these tickets under `not_sent` with the state `waiting`. To send one:
+The factory can [send finished changes by itself](ticket-start.md#when-the-project-lives-in-a-repository-elsewhere). Where the owner has not turned that on, a ticket that runs by itself stops with `not_sent` once its change is finished and checked. `millwright health` lists these tickets under `not_sent` with the state `waiting`. To send one:
 
-1. `millwright run --ticket TICKET --until verify` brings the change onto what is in the project now and checks it there. It starts no agent, unless the ticket or a rule has changed since, or somebody else has changed the same file. But the ticket has to be one that may start now: it is refused with `ineligible` while it is held, while no agent is enrolled for the project, or while the limits of the day are used up. The answer names the `candidate`.
-2. `millwright git publish`, as above, pushes it and opens the pull request.
+1. `millwright record --kind ticket --id TICKET` names its `candidate`.
+2. `millwright git publish`, as above, pushes it and opens the pull request. The ticket then waits with `sent` until somebody merges it. `git fetch` takes that in, and the ticket is done.
 
-If nobody sends it before the time of the run is over, or somebody holds the ticket meanwhile, it waits again and nothing is lost.
+If something else was merged meanwhile, run `git fetch` first. If `git publish` answers `rebase_required`, `proof_required`, `stale_intent` or `stale_attempt`, something has changed that the check did not see. Then `millwright run --ticket TICKET --until verify` brings the change onto what is in the project now and checks it there. It starts no agent, unless the ticket or a rule has changed since, or somebody else has changed the same file. But the ticket has to be one that may start now: it is refused with `ineligible` while it is held, while no agent is enrolled for the project, or while the limits of the day are used up. Publish the `candidate` from its answer.
+
+If nobody sends it before the time of that run is over, or somebody holds the ticket meanwhile, it waits again and nothing is lost.
 
 When no connection to the repository has the right to publish, `next` says so. Give the right back to send the change. If the project lives only in the factory from now on, `millwright git disconnect --id garden-web --expected REMOTE_REVISION` ends the connection, and what waited lands here by itself.
 
-**After you have sent it, leave the ticket alone until the pull request is merged, and then fetch.** If you go on with it by `run` with `--continue`, it also lands in the factory's copy, and `health` lists it with the state `sent_and_here` until a fetch has seen it merged. Merge its pull request with a merge commit. After a squash or a rebase, the next fetch fails and needs the steps below. To land a change only in the factory's copy on purpose, use `run` with `--until land`. Every later fetch then needs the steps below first.
+**After that, leave the ticket alone.** It waits for the merge, even if you go on with it by `run` with `--continue`. To land a change in the factory's copy on purpose, use `run` with `--until land`. If it was sent before, then merge its pull request with a merge commit. After a squash or a rebase, or if it was never sent, every later fetch needs the steps below first.
 
 ### When the copy has changes of its own
 

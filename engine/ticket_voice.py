@@ -32,6 +32,8 @@ UNSEEN = ("An agent made this change, and no other agent could see that as much 
           "who runs the factory has to look at it.")
 SEND = ("The change for this is finished and checked. It is not in the project's repository yet, because the factory does not send "
         "it there by itself. Somebody who runs the factory can send it.")
+DECLINED = ("The pull request for this was closed and nothing was merged. If the change is still wanted, please say in the text of this "
+            "ticket what has to be different. Then an agent takes it up again.")
 CHECK = ("The change for this is ready, but a check of this project can never pass, whatever anybody changes (`{}`). Somebody who "
          "runs the factory has to correct that check. Then this goes on by itself.")
 APPROVAL = "This needs a yes from the people who run the factory before work starts, because {}. There is nothing to do here."
@@ -152,8 +154,8 @@ def _stopped(c, t):
 
     last = c.get("attempt", t.get("last_attempt") or "", {})
     over = t["state"] == "suspended" or t["state"] in work.CLAIMABLE and work.counted(t) >= t.get("max_attempts", 4)
-    return (over and not t.get("attempt") and last.get("ended", now()) + SETTLED <= now() and not cut_off.ending(c, t)
-            and not cut_off.pauses(c, t))
+    return (over and not upstream.moves(c, t) and not t.get("attempt") and last.get("ended", now()) + SETTLED <= now()
+            and not cut_off.ending(c, t) and not cut_off.pauses(c, t))
 
 
 def _dropped(t):
@@ -170,7 +172,7 @@ def _wanted(c, t, rule, row, open_questions):
         return "done" if row.get("wanted") or ended >= rule["tell_since"] else None
     if open_questions or _given_up(c, t) or _stopped(c, t) or _too_big(c, t):
         return "person"
-    return "working" if t.get("attempt") or t["state"] in WORKING else None
+    return "working" if t.get("attempt") or t["state"] in WORKING or upstream.moves(c, t) else None
 
 
 def schedule(c):
@@ -291,6 +293,8 @@ def _text(c, t, pending, mine):
             return CHECK.format("`, `".join(row["check"] for row in rows)), {}
         if t["cause"] == upstream.CAUSE:
             return SEND, {}
+        if t["cause"] == upstream.DECLINED:
+            return DECLINED, {}
         if t["cause"] == "second_look":
             return LOOKED, {}
         if t["cause"] == "look_required":

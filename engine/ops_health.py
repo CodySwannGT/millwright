@@ -444,6 +444,9 @@ def investigate(c, policy, deep):
         report["never_pass"] = blind
     if waits := upstream.report(c):
         report["not_sent"] = waits
+    import follow
+    if rows := [x for x in follow.report(c) if "problem" in x or "waits_for_a_merge" in x]:
+        report["upstream"] = rows
     report.update(spend_cap.told(c))
     report["machine"] = machine_room.report(c)
     return report

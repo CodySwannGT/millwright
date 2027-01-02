@@ -480,6 +480,11 @@ def faster(c, project):
     return faster_checks.summary(c, project)
 
 
+def connection(c, project):
+    import follow
+    return follow.summary(c, project)
+
+
 def _strict(c, p):
     import faster_checks
     return faster_checks.strict(c, p)
@@ -518,14 +523,14 @@ def show(c, a):
                 last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
                 now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None,
                 stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]), look=looked(c, p["id"]),
-                faster_checks=faster(c, p["id"]),
+                faster_checks=faster(c, p["id"]), upstream=connection(c, p["id"]),
                 tell=rule.get("tell"), on_the_tickets=voice(c, p["id"]), people=people(c, p["id"]),
                 warnings=voice_warnings(c, p["id"], rule), meaning=NEXT)
 
 
 def configure(c, a):
     require(c.actor == c.role == "owner", "denied")
-    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "look", "faster_checks", "tell", "approve", *NAMES}, "invalid_start")
+    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "look", "faster_checks", "upstream", "tell", "approve", *NAMES}, "invalid_start")
     p = c.need("project", a["project"])
     before = c.get(KIND, p["id"], {})
     require(type(a.get("expected")) is int and a["expected"] == before.get("rev", 0), "stale_revision")
@@ -549,6 +554,14 @@ def configure(c, a):
         rule["faster_checks"] = False
     elif rule.get("agent") and a["tickets"] == "everything" and "look" not in rule and not _strict(c, p):
         rule["faster_checks"] = True  # Only a yes to the preview that says so. One from before did not know of this.
+    import follow
+    most = follow.most(c, p["id"])
+    far = a.get("upstream", before.get("upstream", most if a["tickets"] != "ask" else None))
+    require(far in (None, False, *follow.FAR), "invalid_start", "upstream takes follow, send or false.")
+    require("upstream" not in a or not far or far == most or (far, most) == ("follow", "send"), "no_connection",
+            "No connection of this project allows that. git.connect or the GitHub App's actions say what it may do.")
+    if far is not None:
+        rule["upstream"] = far  # Like the one above: only a yes to the preview that says so.
     tell = a["tell"] if "tell" in a else before.get("tell")
     if tell and ("tell" in a or a["tickets"] != "ask"):
         import ticket_voice
@@ -593,8 +606,7 @@ def configure(c, a):
                      " A ticket that leaves something out waits for somebody to add it.") +
                     (" The factory makes the project's own checks faster by itself, one change at a time, and checks as much as before."
                      if rule.get("faster_checks") else "") +
-                    (" A finished change waits until somebody sends it to the project's repository. The factory does not do that by itself yet."
-                     if upstream.connected(c, p["id"]) else "") +
+                    follow.effect(c, p["id"], rule.get("upstream")) +
                     (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else "") +
                     issues(c, rule.get("tell")))
     require(a["approve"] == approval, "approval_changed")

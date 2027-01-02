@@ -23,6 +23,10 @@ class NotSent(shared.Case):
         self.mirror = self.c.need("project", "docs")["mirrors"]["site"]
         self.before = git(self.mirror, "rev-parse", "main")
 
+    def set(self, *args, **fields):
+        """Here nobody has agreed that the factory sends anything by itself. See test_follow for that."""
+        return super().set(*args, **{"upstream": False, **fields})
+
     def connect(self, *actions, **fields):
         old = self.c.get("git_remote", "origin", {}).get("rev", 0)
         return self.c.call("git.connect", dict(id="origin", project="docs", repo="site", actions=list(actions), url=str(self.away),
@@ -102,7 +106,10 @@ class NotSent(shared.Case):
         self.connect("fetch", "publish")
         self.work_on("1")
         self.send("1")
-        done = self.c.call("run", {"ticket": self.of("1")["id"], "continue": self.c.need("attempt", self.of("1")["attempt"])["fence"]})
+        fence = self.c.need("attempt", self.of("1")["attempt"])["fence"]
+        landed = self.c.call("run", {"ticket": self.of("1")["id"], "continue": fence, "until": "land"})
+        self.assertEqual(landed["state"], "staging")
+        done = self.c.call("run", {"ticket": self.of("1")["id"], "continue": fence})
         self.assertEqual((done["state"], self.starts), ("completed", ["1"]))
         # Now both sides have it, and that goes well only until somebody squashes it there.
         self.assertEqual(self.health(), [("docs", "site", "sent_and_here", self.ids("1"))])
@@ -120,6 +127,15 @@ class NotSent(shared.Case):
         git(self.source, "push", "-q", str(self.away), "HEAD:main")
         self.fetch()
         self.assertEqual(self.health(), [])
+
+    def test_without_saying_so_it_waits_for_the_merge_there(self):
+        """Otherwise the copy would have a commit that the repository gets under another name, and every later fetch fails."""
+        self.connect("fetch", "publish")
+        self.work_on("1")
+        self.send("1")
+        found = self.c.call("run", {"ticket": self.of("1")["id"], "continue": self.c.need("attempt", self.of("1")["attempt"])["fence"]})
+        self.assertEqual((found["state"], found["cause"], self.starts, self.health()), ("suspended", "sent", ["1"], []))
+        self.assertEqual(git(self.mirror, "rev-parse", "main"), self.before)
 
     def test_only_a_project_that_lives_elsewhere_waits(self):
         for actions, waits in ((("fetch",), True), (("publish",), True), ((), True), (None, False)):
@@ -181,7 +197,12 @@ class NotSent(shared.Case):
         self.tick(2)
         self.hold("1", False)
         self.tick(4, later=60)
-        self.assertEqual((self.starts, self.of("1")["state"], git(self.mirror, "rev-parse", "main")), (["1"], "suspended", self.before), sent)
+        self.assertEqual((self.starts, self.of("1")["state"], self.of("1")["cause"], git(self.mirror, "rev-parse", "main")),
+                         (["1"], "suspended", "sent", self.before), sent)
+        # Nobody has agreed here that the factory looks by itself. Whoever fetches what was merged gets the answer.
+        git(self.away, "update-ref", "refs/heads/main", sent["sha"])
+        self.fetch()
+        self.assertEqual((self.of("1")["state"], self.of("1")["cause"]), ("completed", "merged"))
 
     def test_work_that_was_finished_before_a_hold_is_not_paid_for_again(self):
         """Where the project lives in the factory alone, a hold can come between the check and the landing."""
@@ -345,9 +366,9 @@ class NotSent(shared.Case):
         self.connect("fetch", "publish")
         self.work_on("1")
         cand = self.c.need("candidate", self.of("1")["candidate"])
-        self.assertEqual(upstream.missing(self.c, cand), ["site"])
+        self.assertEqual((upstream.missing(self.c, cand), upstream.ends(self.c, cand)), (["site"], "not_sent"))
         self.c.put("pr", cand["id"], dict(project="docs", state="landing"))
-        self.assertEqual(upstream.missing(self.c, cand), [])
+        self.assertEqual((upstream.missing(self.c, cand), upstream.ends(self.c, cand)), ([], None))
         self.assertEqual(self.health(), [("docs", "site", "waiting", self.ids("1"))])  # It is not in the copy yet.
 
     def test_a_refused_start_leaves_it_waiting(self):
@@ -366,7 +387,7 @@ class NotSent(shared.Case):
 
     def test_health_names_what_an_older_version_left_only_here(self):
         self.connect("fetch", "publish")
-        with patch.object(upstream, "missing", lambda *_: []):
+        with patch.object(upstream, "ends", lambda *_: None):
             self.work_on("1", "2")
         self.assertEqual([self.of(k)["state"] for k in "12"], ["completed"] * 2)
         found = [("docs", "site", "only_here", self.ids("1", "2"))]

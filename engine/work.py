@@ -62,13 +62,14 @@ def spare(c, t, id):
 
 
 def goes_on(c, t, ws):
-    """Put the saved draft into the new folder. Not when somebody else has changed the same file since and the work may start again."""
+    """Put the saved draft into the new folder. Not when somebody else has changed the same file since and the work may start again.
+    Where tickets start by themselves, it may: nobody is there to sort it out, and the draft stays in the ticket's history."""
     import agents
 
     try:
         agents.restore(c, t, ws)
     except Error as e:
-        if not (drafted(t) or t.get("sent_back")) or e.code != "rebase_required":
+        if e.code != "rebase_required" or not (drafted(t) or t.get("sent_back") or ticket_start.active(c, t["project"])):
             raise
         return False
     return True
@@ -220,10 +221,11 @@ def dependency(c, t, key):
         if lanes.pending(c, d["id"]):
             return "required ports outstanding"
     cand = c.get("candidate", d.get("candidate"))
-    if not cand or not c.get("pr", cand["id"], {}).get("state") == "landed":
+    merged = d.get("merged") if d["state"] == "completed" and cand and d.get("merged", {}).get("candidate") == cand["id"] else None
+    if not merged and (not cand or not c.get("pr", cand["id"], {}).get("state") == "landed"):
         return "not integrated"
     p = c.need("project", d["project"])
-    for name, sha in cand["pins"].items():
+    for name, sha in (merged["commits"] if merged else cand["pins"]).items():
         try:
             knowledge.git(p["mirrors"][name], "merge-base", "--is-ancestor", sha, "refs/heads/" + p["branch"])
         except Error:
@@ -690,8 +692,8 @@ def explain(c, t, preview=False, *, reads=None):
             wake.append("another try after a pause")
         elif reason == "suspended" and t["cause"] == blind_checks.CAUSE:
             wake.append(blind_checks.wake(c, t))
-        elif reason == "suspended" and t["cause"] == upstream.CAUSE:
-            wake.append(upstream.then(c, t["project"], upstream.missing(c, c.need("candidate", t["candidate"]))))
+        elif reason == "suspended" and t["cause"] in upstream.WORDS:
+            wake.append(upstream.wake(c, t))
         elif reason == "suspended" and cut_off.ending(c, t):
             wake.append("its earlier run has to end first")
         else:
@@ -1056,8 +1058,8 @@ def _run(c, a, t, slot):
                 c.put("attempt", slot["id"], dict(active, automatic=False))
                 return dict(t, code_review=review)
             settled(c, t, slot)
-            if slot["automatic"] and upstream.missing(c, c.need("candidate", t["candidate"])):
-                return finish(c, slot, "suspended", upstream.CAUSE, checkpoint=left(c, t, slot), spared=spare(c, t, slot["id"]))
+            if slot["automatic"] and (cause := upstream.ends(c, c.need("candidate", t["candidate"]))):
+                return finish(c, slot, "suspended", cause, checkpoint=left(c, t, slot), spared=spare(c, t, slot["id"]))
             # A release needs the project to stay where its own ticket left it.
             turn(c, t, slot, ("staging",))
             if c.need("proof", t["candidate"]).get("pending_prd"):
@@ -1386,10 +1388,10 @@ def interrupted(c, t, slot, code, checkpoint):
              and slot["version"] == t.get("version", 0)
              and slot["intent"] != knowledge.pins(c, t))
     if (code in ("stale_attempt", "ineligible") and checkpoint and t["state"] == "integrating"
-            and upstream.missing(c, c.need("candidate", t["candidate"]))):
+            and (cause := upstream.ends(c, c.need("candidate", t["candidate"])))):
         # Nobody sent it in time, or somebody holds it back. It is still finished, and the wait for that was no work.
         c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=t["updated"]))
-        return finish(c, slot, "suspended", upstream.CAUSE, checkpoint=checkpoint)
+        return finish(c, slot, "suspended", cause, checkpoint=checkpoint)
     # Something else landed first. The draft is still good and moves to the new base without another session.
     moved = code in MOVED and checkpoint and movable(c, t, slot)
     if not retry and not moved and not slot.get("launching"):
@@ -1817,6 +1819,8 @@ def handle(c, op, a):
                 raise
             import friction
 
+            import follow
+            faults.step(c, follow.schedule)
             ticket_start.resume(c)
             upstream.resume(c)
             agent_limit.resume(c)

@@ -415,6 +415,9 @@ def tracker(c, route, path, body, method):
         ticket = c.get("source", digest([route["project"], route["id"] + "/" + one[1]]), {}).get("ticket")
         require(ticket and unquote(one[2]) in (c.get("ticket_voice", ticket, {}).get("leaving") or ()), "github_denied")
         return api(c, app, "DELETE", suffix, {"issues": "write"})
+    if re.fullmatch(r"/pulls\?state=all&head=[\w.-]+:agent/[\w.-]+&per_page=100", suffix):
+        require("publish" in app["actions"] and body is None and method in (None, "GET"), "github_denied")
+        return api(c, app, "GET", suffix, {"pull_requests": "read"})
     if one := re.fullmatch(r"/pulls/(\d+)", suffix):
         require("publish" in app["actions"], "github_denied")
         if body is None:

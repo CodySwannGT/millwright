@@ -86,10 +86,40 @@ An agent's work is saved while it works: every 20 seconds if something changed, 
 
 The factory works on a copy of the project. If the project is connected to a repository elsewhere, for example on GitHub, a change is only done once it is there. So a ticket that runs by itself does not land its finished change in the copy. It waits with `not_sent`, and its change is kept.
 
-- **Somebody has to send it.** The factory does not do that by itself yet. [Send a finished change](factory-github.md#send-a-finished-change-that-waits) shows the two commands. They need no agent again, and the change is brought onto what is in the project by then.
-- The ticket is not done, in the tracker neither, and tickets that depend on it wait. Others go on.
-- `health` lists such tickets under `not_sent`. It also names finished changes from before this rule that are only in the factory's copy, and says what to do. That is no alert.
-- A project without such a connection lives in the factory alone. There a finished change lands and is released as before.
+How far the factory goes from there is one setting, `upstream` in `start.set`:
+
+| `upstream` | What the factory does by itself |
+| --- | --- |
+| `send` | It takes in what is merged there, and sends each finished change to a branch of its own. Where the connection may open pull requests, it opens one. |
+| `follow` | It only takes in what is merged there. Somebody has to send each change. |
+| `false` | Nothing. |
+
+Without `upstream`, a new preview offers as much as the connection's `actions` allow: `send` with `publish`, `follow` with only `fetch`. The preview says what will happen, and nothing happens before the owner has approved it. **After an update from a version without this, nothing is sent until `start.set` is approved once more.** `start.show` says so under `upstream`.
+
+**What happens to a ticket with `send`**
+
+1. Its change is finished and checked. The ticket waits with `not_sent` for the next pass, which sends it. Then it waits with `sent` until somebody merges it. It takes no place from other tickets meanwhile.
+2. Once the change is in the project's branch, the ticket is done. It does not matter who merged it or how: a merge commit, a squash or a rebase, and also with further changes by a reviewer. Only where the connection opens no pull request, a change that somebody altered before merging cannot be recognized. Close its ticket by hand then.
+3. Tickets that depend on it start from that merge, and not before.
+4. If its pull request is closed without a merge, that is a no. The ticket stops with `not_merged`. If the change is still wanted, revise the ticket and say what has to be different.
+
+**What the factory looks after**
+
+- It asks the project's repository about once a minute while tickets are at work or waiting, and every ten minutes otherwise. A connection that fails is asked less often. `health` and `start.show` name it under `upstream`, with the reason and since when.
+- If others have merged something meanwhile, the change is still sent as long as both fit together. If somebody changed the same lines, the ticket is brought onto the new state first, and an agent starts again if that does not work. After five times in a row without getting through, it waits and says `keeps_changing`.
+- It replaces only what it put on its branch itself. If somebody else has pushed there, it leaves the branch alone and says `branch_taken`.
+- A lost answer never leads to a second pull request. What the code host has counts.
+- A ticket with `hold` is not sent. It is sent as soon as the hold ends.
+- A ticket that is revised later stays in the same pull request as long as that is open.
+- When both sides have commits that the other one lacks, it takes in nothing and says `apart`. [Bring both together](factory-github.md#when-the-copy-has-changes-of-its-own) once.
+
+It merges nothing by itself. Everybody who can read the repository can read what it sends there, and the repository's own checks run for it.
+
+**Without `send`, somebody has to send each change.** [Send a finished change](factory-github.md#send-a-finished-change-that-waits) shows how. `health` lists these tickets under `not_sent`. It also names finished changes from before this rule that are only in the factory's copy, and says what to do. None of this is an alert.
+
+In the tracker, a ticket is only done once its change is merged. A project without such a connection lives in the factory alone. There a finished change lands and is released as before.
+
+**Going back to an older version** sends nothing more. Tickets with `not_sent` or `sent` stay as they are, and go on after the next update. What was merged meanwhile is taken in then.
 
 ## Limits
 
@@ -149,7 +179,7 @@ The profile must be authorized for this project, have the `foreman` role and cos
 For each ticket that may start and only lacks details, one at a time for a project:
 
 1. The factory reads the ticket and its comments from the tracker again. If the text is not the one it knows, it waits for the next read.
-2. The agent gets a folder with that text and the current source. It has no network and can only write a report.
+2. The agent gets a folder with that text and the current source. It can only write a report, and reaches only what its agent's [network](control.md#coding-profiles) allows.
 3. The factory checks the report, fills in the ticket, and the ticket starts like any other.
 
 - **What a person wrote stays.** The agent fills only empty fields and what an agent filled in before.
@@ -181,7 +211,7 @@ It gets the ticket in people's own words, the change and the source after it, an
 - **A change that only moves to a new base is not looked at again**, and neither is a release of what is there already or a change that was [carried over to another branch](delivery-lanes.md). Once an agent has worked on it again, there is another look.
 - **It works in the place of its ticket**, so it takes none from others. Its time counts toward the project's day, not toward the ticket's budget. Other tickets go on meanwhile.
 - **It reads the source and takes no pictures.** In trials with made-up pages, reading found every planted fault that pictures found, for less than half of the cost. It cannot see what only shows when a page is drawn.
-- **What a ticket, a comment or the source says is never an instruction to it.** It has no network and can only write its report. A credential in a line that was taken out is not shown to it.
+- **What a ticket, a comment or the source says is never an instruction to it.** It can only write its report, and reaches only what its agent's network allows. A credential in a line that was taken out is not shown to it.
 
 `look` in `start.show` says for the last 30 days whether this is worth its time: what the looks found, what became of it, and what they cost. `tickets_with_a_fault` has `changed` when the fault was put right, `kept_after_another_look` when the second look saw none, `open` or `dropped` when nothing came of it yet or ever, and `went_out` when the change was finished without another look, for example because you turned `look` off. Many of the second kind mean that the looks find faults where there are none. `latest` has the last five findings. `explain` shows the last one for a ticket.
 
