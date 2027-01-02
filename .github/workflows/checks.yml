@@ -182,7 +182,7 @@ jobs:
             test_case_listing test_code_review test_execution test_delivery_baseline.Baseline.test_disposable_execution_is_separate_from_release_evidence \
             test_accept_build test_dispatch test_qualification_recovery test_commission_inventory test_github_comment test_publisher_restore test_github_report test_github_attempt test_local_rpc test_health_history test_scheduler_poll test_health_observation test_owner_snapshot test_github_work_item test_attempt_revision test_workspace_recovery test_workspace_storage test_github_app test_github_actions test_factory_github test_verification_work test_factory test_lisa test_enroll test_issue_ownership test_preserved_assets test_enroll_inventory test_enroll_github \
             test_ops_retirement test_restore_readback test_lisa_source \
-            test_factory_login test_factory_access test_factory_console test_factory_recovery test_factory_update test_update_windows test_update_holds test_infrastructure \
+            test_factory_login test_factory_access test_factory_console test_factory_recovery test_factory_update test_update_windows test_update_holds test_update_reasons test_infrastructure \
             test_gateway_oidc test_gateway_link test_gateway_cloud test_gateway_github test_gateway_aws test_checkpoint_layout \
             test_credential_gateway.Gateway.test_remote_identity_and_pinning test_ci_baseline \
             test_replay_outcomes test_ci_outcomes test_standing_outcomes test_standing_advisor test_outcome_samples test_discovery \

@@ -1,0 +1,236 @@
+"""An update that is held says why, and a check that was only cut off is repeated."""
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import factory_updates as operator
+import release
+import update_host as host
+from helper import Factory
+from test_factory_updates import UpdateFixture
+
+PRIVATE = "PRIVATE-VALUE-17"
+RIGHT = [("failed", "static_failure"), ("failed", None), ("passed", None)]
+CUT_OFF = [*RIGHT[:2], ("unavailable", "executor_unavailable")]
+WRONG = [RIGHT[0], ("passed", None), RIGHT[2]]
+# Answers like a new version of Millwright, and takes the result of each full check from a list.
+PROGRAM = '''#!{python}
+import json, os, sys
+from pathlib import Path
+op, plan = sys.argv[1], Path({plan!r})
+if op == "--version":
+    print("millwright {version}")
+    raise SystemExit
+a, home = json.loads(sys.argv[2]), Path(os.environ["MW_HOME"])
+home.mkdir(exist_ok=True)
+stage = home / "stage"
+if op == "schedule.record": stage.write_text(a["stage"] + " " + a["id"])
+ok, reason, message, result = True, "ok", "", dict(uuid="i", instance=dict(uuid="i"), state="idle", head="h")
+if op == "health":
+    state, job = stage.read_text().split()
+    result["alerts"] = [] if state == "empty" else [["missed_or_failed", job]]
+if op == "commission":
+    first, *rest = json.loads(plan.read_text())
+    plan.write_text(json.dumps(rest))
+    rows = [dict(state=s, reason=r, message="{private}") for s, r in first]
+    result.update(qualified=True, fingerprint="f", proofs=rows)
+    if first != {right}: ok, reason, message = False, "qualification_failed", json.dumps(rows)
+print(json.dumps(dict(ok=ok, reason=reason, message=message, result=result)))
+raise SystemExit(not ok)
+'''
+
+
+class Reasons(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / PRIVATE
+        self.feed, self.prefix, self.plan = (self.path / name for name in ("feed", "platform", "plan.json"))
+        self.feed.mkdir(parents=True)
+        # The address only has to look local. The full check of this small version starts no container.
+        self.enterContext(patch.dict(os.environ, DOCKER_HOST="unix:///nowhere/docker.sock"))
+        self.key = self.path / "key.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", self.key], check=True,
+                       capture_output=True)
+        public = subprocess.check_output(["openssl", "pkey", "-in", self.key, "-pubout"])
+        (self.path / "trust.pem").write_bytes(public)
+        self.signer = hashlib.sha256(public).hexdigest()
+        self.f = Factory(self.path / "factory")
+        self.first = self.offer(1)
+        subprocess.run([sys.executable, "-IB", ROOT / "scripts/release.py", "install", "--prefix", self.prefix,
+                        "--feed", self.feed, "--trust", self.path / "trust.pem"], check=True, capture_output=True)
+
+    def offer(self, sequence, *plan, **change):
+        """Publish a signed version. `plan` has the practice answers of each full check, in order."""
+        self.plan.write_text(json.dumps(plan))
+        files = {"bin/millwright": PROGRAM.format(python=sys.executable, plan=str(self.plan), version=sequence,
+                                                  private=PRIVATE, right=[list(row) for row in RIGHT]),
+                 "scripts/supervise.py": ""}
+        data, rows = io.BytesIO(), {}
+        with gzip.GzipFile(fileobj=data, mode="wb", mtime=0) as z, tarfile.open(fileobj=z, mode="w|") as tf:
+            for name, text in files.items():
+                entry = tarfile.TarInfo(name)
+                entry.mode, entry.size = 0o755 if name.startswith("bin/") else 0o644, len(text.encode())
+                tf.addfile(entry, io.BytesIO(text.encode()))
+                rows[name] = [hashlib.sha256(text.encode()).hexdigest(), name.startswith("bin/")]
+        digest = hashlib.sha256(data.getvalue()).hexdigest()
+        (self.feed / (digest + ".tar.gz")).write_bytes(data.getvalue())
+        meta = release.encode(dict(dict(
+            schema=1, channel="stable", sequence=sequence, host=release.HOST, database=[1, 1], sha256=digest,
+            expires=int(time.time()) + 999, version=f"millwright {sequence}", signer=self.signer,
+            files=release.sha(release.encode(rows))), **change))
+        (self.feed / "stable.json").write_bytes(meta)
+        subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", self.key, "-in",
+                        self.feed / "stable.json", "-out", self.feed / "stable.sig"], check=True, capture_output=True)
+        return digest
+
+    def held(self, cause, detail, feed=None):
+        """The update must be held for this cause, with a next step, and without a path or the program's own text."""
+        answer = self.f.rpc(dict(op="update", args=dict(prefix=str(self.prefix), feed=str(feed or self.feed))),
+                            expected=False)
+        self.assertEqual((answer["ok"], answer["reason"]), (False, "UPDATE_HELD"), answer)
+        self.assertEqual(answer["message"], f"{cause}: {detail}")
+        self.assertEqual(answer["next"], release.CAUSES[cause])
+        self.assertNotIn(PRIVATE, json.dumps(answer))
+        state = self.f("platform.status", prefix=str(self.prefix))
+        self.assertEqual((state["active"], state["healthy"]), (self.first, self.first))
+
+    def left(self):
+        return len(json.loads(self.plan.read_text()))
+
+    def test_a_missing_feed_is_named(self):
+        self.held("feed_unreachable", "stable.json could not be read: FileNotFoundError", self.path / "gone")
+
+    def test_a_damaged_feed_is_named(self):
+        digest = self.offer(2, RIGHT)
+        (self.feed / (digest + ".tar.gz")).write_bytes(b"bad")
+        self.held("feed_invalid", "archive integrity failure")
+        (self.feed / "stable.json").write_bytes(b"[]")
+        self.held("feed_invalid", "stable.json does not describe a release")
+
+    def test_a_broken_signature_is_named(self):
+        self.offer(2, RIGHT)
+        meta = json.loads((self.feed / "stable.json").read_bytes())
+        (self.feed / "stable.json").write_bytes(release.encode(dict(meta, sequence=3)))
+        self.held("bad_signature", "stable.sig does not belong to stable.json")
+
+    def test_an_unknown_signer_is_named(self):
+        self.offer(2, RIGHT, signer="d" * 64)
+        self.held("untrusted_signer", "untrusted signer")
+
+    def test_an_older_release_is_named(self):
+        self.offer(0, RIGHT)
+        self.held("older_release", "rollback attempt")
+
+    def test_an_expired_release_and_one_for_another_machine_are_named(self):
+        self.offer(2, RIGHT, expires=1)
+        self.held("expired_release", "the release is past its date")
+        self.offer(2, RIGHT, host="Other-machine")
+        self.held("wrong_platform", "the release is for another machine, channel or database")
+
+    def test_a_version_that_does_not_start_is_named(self):
+        self.offer(2, RIGHT, version="millwright 9")
+        self.held("version_failed", "version mismatch")
+
+    def test_one_wrong_practice_answer_refuses_the_version_at_once(self):
+        self.offer(2, WRONG, RIGHT)
+        self.held("practice_check_failed", "a failing test: expected failed, got passed")
+        self.assertEqual(self.left(), 1)
+
+    def test_a_wrong_answer_beside_a_cut_off_one_is_still_wrong(self):
+        self.offer(2, [RIGHT[0], ("passed", None), CUT_OFF[2]], RIGHT)
+        self.held("practice_check_failed", "a failing test: expected failed, got passed")
+        self.assertEqual(self.left(), 1)
+
+    def test_a_wrong_answer_after_a_cut_off_check_refuses_the_version(self):
+        self.offer(2, CUT_OFF, WRONG, RIGHT)
+        self.held("practice_check_failed", "a failing test: expected failed, got passed")
+        self.assertEqual(self.left(), 1)
+
+    def test_a_practice_check_that_was_cut_off_once_lets_the_version_in(self):
+        digest = self.offer(2, CUT_OFF, RIGHT)
+        state = self.f("update", prefix=str(self.prefix), feed=str(self.feed))
+        self.assertEqual((state["active"], state["healthy"], state["previous"]), (digest, digest, self.first))
+        self.assertEqual((state["validation"][digest]["tries"], self.left()), (2, 0))
+
+    def test_practice_checks_that_are_always_cut_off_end_after_three(self):
+        self.offer(2, *[CUT_OFF] * 3, RIGHT)
+        self.held("practice_check_cut_off", "a passing test: expected passed, got unavailable (executor_unavailable) "
+                                            "(full checks: 3)")
+        self.assertEqual(self.left(), 1)
+
+
+class Practice(unittest.TestCase):
+    def cause(self, **answer):
+        with self.assertRaises(release.Held) as caught:
+            release.practice(dict(ok=False, **answer))
+        self.assertNotIn(PRIVATE, str(caught.exception))
+        return caught.exception.cause
+
+    def test_only_an_answer_that_never_came_counts_as_cut_off(self):
+        def rows(*rows):
+            return json.dumps([dict(state=s, reason=r) for s, r in rows])
+        failed, cut = "practice_check_failed", "practice_check_cut_off"
+        for message, cause in ((rows(*CUT_OFF), cut), (rows(*[CUT_OFF[2]] * 3), cut), (rows(*RIGHT), failed),
+                               (rows(*RIGHT[:2], ("unavailable", "pack_unavailable")), failed),
+                               (rows(*RIGHT[:2], ("failed", "executor_failed")), failed),
+                               (rows(*RIGHT[:2], ("failed", "executor_unavailable")), failed),
+                               (rows(*CUT_OFF[1:]), failed), (rows(*RIGHT[:2], (PRIVATE, PRIVATE)), failed),
+                               ("no list " + PRIVATE, failed), (None, failed)):
+            with self.subTest(message=message):
+                self.assertEqual(self.cause(reason="qualification_failed", message=message), cause)
+        self.assertEqual(self.cause(reason="operation_failed", message="TimeoutExpired"), cut)
+        self.assertEqual(self.cause(reason="operation_failed", message="KeyError"), failed)
+        self.assertEqual(self.cause(reason=PRIVATE), failed)
+
+
+class Automatic(UpdateFixture):
+    def refuse(self, why):
+        """An installer that keeps the running release and gives this answer."""
+        text = (self.prefix / "recovery.py").read_text()
+        stop = 'if os.environ.get("INSTALL") == "refuse": '
+        self.assertEqual(text.count(stop), 1)
+        (self.prefix / "recovery.py").write_text(text.replace(stop, stop + f"print({json.dumps(why)!r}); "))
+        self.enterContext(patch.dict(os.environ, INSTALL="refuse"))
+
+    def test_a_cut_off_check_gets_a_second_attempt_before_the_daily_one(self):
+        why = dict(cause="practice_check_cut_off", detail="a passing test: no answer", next="Check the load.")
+        self.refuse(dict(held=why))
+        with self.published():
+            self.assertEqual([self.outcome() for _ in range(3)], ["release_refused"] * 3)
+            self.assertEqual((self.calls(), self.instance["paused"]), (["new"] * 2, False))
+            with patch.object(host, "systemctl", return_value="active"):
+                row = host.status(self.prefix)
+        self.assertEqual((row["state"], row["reason"], row["why"]), ("held", "release_refused", why))
+        ready, reason, step, _, _, extra = operator.readiness("site", row)
+        self.assertEqual((ready, reason, extra["why"]), (False, "release_refused", why))
+        self.assertIn("factory updates site", step)
+
+    def test_a_wrong_answer_is_tried_once_a_day_and_says_why(self):
+        why = dict(cause="practice_check_failed", detail="a failing test: expected failed, got passed", next="Wait.")
+        self.refuse(dict(held=why))
+        with self.published():
+            self.assertEqual([self.outcome() for _ in range(3)], ["release_refused"] * 3)
+        self.assertEqual(self.calls(), ["new"])
+        self.assertEqual(host.history(self.prefix)["refused"]["why"], why)
+
+    def test_an_installer_without_a_reason_works_as_before(self):
+        self.refuse("no reason")
+        with self.published():
+            self.assertEqual([self.outcome() for _ in range(3)], ["release_refused"] * 3)
+        self.assertEqual(self.calls(), ["new"])
+        self.assertNotIn("why", host.history(self.prefix)["refused"])
+
+
+if __name__ == "__main__":
+    unittest.main()

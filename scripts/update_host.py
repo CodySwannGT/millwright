@@ -1385,6 +1385,15 @@ def tried(seen, digest):
     return last["tries"] if last.get("release") == digest and last["at"] > time.time() - RETRY else 0
 
 
+def refusal(output):
+    """Why the installer kept the running release. Empty for an installer that does not say so yet."""
+    try:
+        why = json.loads(output)["held"]
+        return {k: why[k][:600] for k in ("cause", "detail", "next")}
+    except (KeyError, TypeError, ValueError):
+        return {}
+
+
 def judge(prefix, install, m, seen, *, on_hold=False):
     """Return whether this factory should take the release. Raise Held when it should and may not."""
     digest, failure = m["sha256"], install.get("failure", {})
@@ -1584,7 +1593,12 @@ def advance(prefix, seen, window, lock):
                 raise Deferred("window_closed")
     if done.returncode or load(prefix / "install.json", {}).get("active") != digest:
         sys.stderr.write(done.stderr.decode(errors="replace")[-2000:])
-        seen["refused"]["tries"] = 2
+        why = refusal(done.stdout)
+        if why:
+            seen["refused"]["why"] = why
+        # A check that was cut off says nothing about the release. It gets its second attempt at the next check.
+        if why.get("cause") != "practice_check_cut_off":
+            seen["refused"]["tries"] = 2
         raise Held("release_refused")
     del seen["refused"]
     seen["updated"] = dict(version=seen["latest"], at=int(time.time()), release=digest, previous=install["active"])
@@ -1795,6 +1809,8 @@ def observe(prefix, choice, seen):
     if choice.get("unreadable"):
         return dict(state="held", reason="settings_unreadable")
     row = {k: seen[k] for k in ("state", "reason", "latest", "checked", "updated") if k in seen}
+    if row.get("reason") == "release_refused" and (why := seen.get("refused", {}).get("why")):
+        row["why"] = why
     try:
         install = load(prefix / "install.json", {})
         active = install["active"]

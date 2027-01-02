@@ -293,6 +293,23 @@ For a [managed Linux factory](factory-updates.md), use its existing updater. For
 python3 "$prefix/recovery.py" watch --prefix "$prefix" --feed "$FEED"
 ```
 
+When an update is held, the answer is `UPDATE_HELD`. Its message starts with one of these causes, and `next` says what to do. The running version stays in every case. The message never contains a path, an address or the new version's own text. Those stay in the installer's output on its machine.
+
+| Cause | What happened |
+|---|---|
+| `feed_unreachable` | The feed or a file in it could not be read. |
+| `feed_invalid` | The feed's description or package is damaged or incomplete. |
+| `untrusted_signer`, `bad_signature` | The signing key is not trusted, or the signature does not belong to this release. |
+| `expired_release`, `older_release`, `wrong_platform` | The release is past its date, older than one seen before, or made for another machine, channel or database. |
+| `practice_check_failed` | The new version gave a wrong answer in one of its three practice checks. The message says what was expected and what came. It is refused at once. |
+| `practice_check_cut_off` | A practice check could not finish, because Docker did not answer or the machine was too slow. The full check ran up to three times from its start. |
+| `version_failed` | The new version does not start or work on this machine. |
+| `installation` | This installation needs repair first, or a setting is missing. |
+| `installer_cut_off` | The installer itself did not finish in time. |
+| `unexpected` | None of these. Read the installer's own message. |
+
+One wrong answer always refuses a version, also after a check that was cut off.
+
 For a manual rollback, turn off automatic updates and let any active check finish. Verify the previous build is still trusted, then run `millwright platform rollback --prefix "$prefix"`. Confirm the pinned digest and service health before resuming work.
 
 An interrupted switch leaves a digest and direction in `install.json`. The supervisor checks the committed digest before starting a service. Run `python3 "$prefix/recovery.py" recover --prefix "$prefix"` independently while offline to complete a pending rollback or restore the last healthy link after an interrupted activation. The updater checks the installed file inventory and signer revocation before recovery. If this was the first installation and there is no healthy digest, rerun the signed install. Do not delete or edit the receipt to clear a hold.
