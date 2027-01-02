@@ -76,12 +76,17 @@ jobs:
               git config --global --add safe.directory /build/source
               cargo --config /work/frozen.toml build --frozen --release
               python3 -IB scripts/release.py build --out dist --key /tmp/throwaway.pem'
-          feed="$RUNNER_TEMP/out/feed"
-          sudo cp -R "$RUNNER_TEMP/source/dist" "$feed" # The container wrote it as root.
-          sudo chown -hR "$(id -un)" "$feed"
-          # Only files. What is kept would follow a link out of the folder and publish what it finds there.
-          test ! -L "$feed" && test -d "$feed" && test -z "$(find "$feed" -mindepth 1 ! -type f)"
-          jq -er '"Package: " + .sha256' "$feed/stable.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Only plain files are kept. The upload also runs after a failure, and it follows links: one could publish a file of this
+          # machine. So the copy lies elsewhere until it has passed. One test a line: inside a chain with && a failure would pass.
+          copy="$RUNNER_TEMP/unchecked"
+          sudo cp -R "$RUNNER_TEMP/source/dist" "$copy" # The container wrote it as root.
+          sudo chown -hR "$(id -un)" "$copy"
+          test ! -L "$copy"
+          test -d "$copy"
+          find "$copy" -mindepth 1 ! -type f > "$RUNNER_TEMP/not-files"
+          test ! -s "$RUNNER_TEMP/not-files"
+          mv "$copy" "$RUNNER_TEMP/out/feed"
+          jq -er '"Package: " + .sha256' "$RUNNER_TEMP/out/feed/stable.json" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install it and run the tests, without network
         run: |
           log="$RUNNER_TEMP/out/linux.log"
