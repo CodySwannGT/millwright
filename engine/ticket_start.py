@@ -102,9 +102,10 @@ def workers(c, p, t, enforced=True):
 
 
 def moves(t):
+    """Whether this change is finished and only has to go to what is there now, or to the project's own repository."""
     import work
 
-    return work.drafted(t)
+    return work.drafted(t) or upstream.waiting(t)
 
 
 def uncapped(c, p, t):

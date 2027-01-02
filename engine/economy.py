@@ -237,6 +237,7 @@ def reserve(c, ticket, attempt_id):
         "budget_exhausted",
     )
     require(_checkout_floor(c, t) <= min(free, left["storage"]), "storage_budget")
+    moves = work.drafted(t)
     eligible = {}
     options = {}
     learned = c.get("choice", digest([_class(t), role]), {})
@@ -265,9 +266,10 @@ def reserve(c, ticket, attempt_id):
             reasons.append("unavailable")
         if t.get("mandatory") and mismatch:
             reasons.append("mandatory")
-        if not numeric(cap) or cap > left["cash"] or p.get("metered") and not p.get("hard_cap_reference"):
+        # A finished change moves without an agent, so that needs no money. See book.
+        if not moves and (not numeric(cap) or cap > left["cash"] or p.get("metered") and not p.get("hard_cap_reference")):
             reasons.append("cash")
-        if not spend_cap.enforced(p) and not work.drafted(t):  # A finished change moves without an agent.
+        if not moves and not spend_cap.enforced(p):
             reasons.append(spend_cap.CAUSE)
         if used + 1 > p.get("quota", 1e12):
             reasons.append("quota")
@@ -331,7 +333,7 @@ def reserve(c, ticket, attempt_id):
     bound = int(min(left["seconds"], left["compute"], p.get("timeout", 900)))
     require(bound > 0, "budget_exhausted")
     debit = dict(
-        cash=p["enforced_cash"] if p.get("metered") else 0,
+        cash=p["enforced_cash"] if p.get("metered") and not moves else 0,
         seconds=bound,
         compute=bound,
         quota=1,
@@ -385,6 +387,21 @@ def reserve(c, ticket, attempt_id):
             choice_evaluation=(learned.get("evaluation") if learned.get("profile") == name else None),
         ),
     )
+
+
+def book(c, t, attempt_id):
+    """This change was finished and only had to move, but now an agent has to work on it. Whether there is money for that."""
+    r = c.need("reservation", attempt_id)
+    p = c.need("profile", r["profile"])
+    if p.get("metered") and spend_cap.enforced(p):  # Any other one that costs money does not start at all.
+        cap = p["enforced_cash"]
+        if cap > _available(c, t, _policy(c, t["project"]))[0]["cash"]:
+            return False
+        booked = dict(debit=dict(r["debit"], cash=cap), limits=dict(r["limits"], cash=cap))
+        c.put("reservation", attempt_id, dict(r, **booked))
+        x = c.need("attempt", attempt_id)  # It names what was booked as well, and the agent starts only if both agree.
+        c.put("attempt", attempt_id, dict(x, route=dict(x["route"], **booked)))
+    return True
 
 
 def settle(c, ticket, attempt_id, usage):

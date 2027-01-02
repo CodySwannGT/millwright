@@ -351,10 +351,9 @@ def occupied(c, t, worker="local", reads=None):
 
 
 def able(c, p, t):
-    """The agents this ticket names, or else may have, without those that nothing stops at what a run may cost. A finished
-    change starts no agent, so each of them will do."""
+    """The agents this ticket names, or else may have, without those that nothing stops at what a run may cost."""
     crew = ticket_start.workers(c, p, t)
-    return [x for x in (economy._options(t) if crew is None else crew) if drafted(t) or spend_cap.enforced(c.get("profile", x, {}))]
+    return [x for x in (economy._options(t) if crew is None else crew) if spend_cap.enforced(c.get("profile", x, {}))]
 
 
 def placement(c, p, t, worker="local", reads=None, moves=None):
@@ -979,11 +978,13 @@ def _run(c, a, t, slot):
             spared = {}
             if draft:
                 spared = {"drafted": None, **({"spared": spare(c, t, slot["id"])} if finished else {})}
-                if not finished and counted(t) > t.get("max_attempts", 4):
-                    # Admission let this through as a move. A session needs an attempt that is left. The draft stays
-                    # in the ticket's history, and the next session starts from what landed.
-                    return finish(c, slot, "suspended", "attempt_limit", drafted=None, checkpoint=None,
-                                  spared=spare(c, t, slot["id"]))
+                lacks = (None if finished else "attempt_limit" if counted(t) > t.get("max_attempts", 4)
+                         else None if economy.book(c, t, slot["id"]) else "budget_exhausted")
+                if lacks:
+                    # Admission let this through as a move. A session needs an attempt and money that are left. The draft
+                    # stays in the ticket's history, and the next session starts from what landed.
+                    return finish(c, slot, "suspended", lacks, drafted=None, checkpoint=None, spared=spare(c, t, slot["id"]))
+                slot = c.need("attempt", slot["id"])
             t = transition(c, t, "implementing", "draft moved to the new base" if finished else "workspace anchored",
                            **spared)
             c.commit()

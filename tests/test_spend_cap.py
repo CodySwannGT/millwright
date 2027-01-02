@@ -4,6 +4,8 @@ import unittest
 from unittest.mock import patch
 
 import test_ticket_agent as shared
+from test_control import git
+from test_not_sent import NotSent
 from test_runtime import IMAGE
 from test_ticket_start import agents, core, ticket_start, work
 
@@ -34,7 +36,7 @@ class Cap(shared.Case):
 
     def begin(self, **fields):
         """The owner lets every ticket start, and one is there."""
-        self.set(limits=dict(ticket_cash=5, day_cash=5))
+        self.set(limits=dict(ticket_cash=5, day_cash=9))
         self.sync()
         return self.complete(**{**dict(budget=dict(cash=2, seconds=900)), **fields})
 
@@ -99,32 +101,48 @@ class Cap(shared.Case):
                 self.c.call("profile.enable", dict(id="key", enabled=True))
             self.assertEqual(caught.exception.code, "unauthorized")
 
-    def moving(self, **fields):
+    def moving(self, provider="codex", **fields):
         """This agent finished a change, and something else landed first."""
-        self.stored()
+        self.stored(provider=provider)
         t = self.begin(**fields)
         with self.older(), patch.object(ops, "secret", lambda *_: "-"), self.answered():
             self.assertEqual(self.c.call("run", dict(ticket=t["id"], until="verify"))["state"], "integrating")
         slot, = self.c.all("attempt")
         draft = agents.snapshot(self.c, self.of("1"), slot)
         work.finish(self.c, slot, "ready", "stacked", checkpoint=draft, drafted=draft, spared=work.spare(self.c, self.of("1"), slot["id"]))
-        self.c.put("reservation", slot["id"], dict(self.c.need("reservation", slot["id"]), debit=dict(self.c.need("reservation", slot["id"])["debit"], cash=0)))
+        # Nobody knows what the first run cost, so the whole amount counts, and that was all the money of the ticket.
+        self.assertEqual(self.c.need("reservation", slot["id"])["debit"]["cash"], 2)
         self.c.commit()
         self.started.unlink()
         return self.of("1")
 
     def test_a_finished_change_moves_without_an_agent_and_without_money(self):
-        for fields in ({}, dict(authorized=True, profile="paid")):
+        for fields in ({}, dict(authorized=True, profile="paid"), dict(provider="claude")):
             with self.subTest(fields):
                 home = self.c
                 t = self.moving(**fields)
                 self.assertEqual((work.blockers(self.c, t), work.explain(self.c, t)["next_reason"]), ([], "finished_draft"))
                 self.assertEqual(self.by_itself(), "worked")
                 self.assertEqual((self.of("1")["state"], self.started.exists()), ("completed", False))
+                self.assertEqual(sorted(x["debit"]["cash"] for x in self.c.all("reservation")), [0, 2])
                 self.assertIs(home, self.c)
                 self.tearDown()
                 self.doCleanups()
                 self.setUp()
+
+    def test_a_finished_change_that_waits_to_be_sent_needs_no_agent_either(self):
+        source, self.away = self.c.home / "source", self.c.home.parent / "away.git"
+        git(self.c.home, "clone", "-q", "--bare", "--no-local", str(source), str(self.away))
+        NotSent.connect(self, "fetch", "publish")
+        self.stored()
+        t = self.begin()
+        with self.older(), patch.object(ops, "secret", lambda *_: "-"), self.answered():
+            self.assertEqual(self.by_itself(), "worked")
+        self.started.unlink()
+        self.assertEqual((self.of("1")["cause"], self.who()), ("not_sent", ["suspended"]))
+        sent = NotSent.send(self, "1")
+        self.assertEqual((git(self.away, "rev-parse", sent["ref"]), self.started.exists()), (sent["sha"], False))
+        self.assertEqual(sent["ticket"], t["id"])
 
     def test_if_it_needs_an_agent_after_all_it_waits_and_costs_nothing(self):
         t = self.moving()
@@ -132,8 +150,21 @@ class Cap(shared.Case):
         self.by_itself()
         t, last = self.of("1"), self.c.all("attempt")[-1]
         self.assertEqual((t["state"], self.who(), self.started.exists()), ("ready", [spend_cap.CAUSE], False))
-        self.assertEqual({self.c.need("reservation", a["id"])["debit"]["cash"] for a in self.c.all("attempt")}, {0})
-        self.assertEqual(last["reason"], spend_cap.CAUSE)
+        self.assertEqual((last["reason"], self.c.need("reservation", last["id"])["debit"]["cash"]), (spend_cap.CAUSE, 0))
+
+    def test_if_it_needs_a_capped_agent_after_all_the_money_is_booked_then(self):
+        for cash, state in ((2, ("suspended", "budget_exhausted")), (4, ("completed", "release active"))):
+            with self.subTest(cash):
+                t = self.moving(provider="claude")
+                self.c.put("ticket", t["id"], dict(t, version=t.get("version", 0) + 1, budget=dict(t["budget"], cash=cash)))
+                with patch.object(ops, "secret", lambda *_: "-"), self.answered():
+                    self.by_itself()
+                last = self.c.all("attempt")[-1]
+                self.assertEqual(((self.of("1")["state"], self.of("1")["cause"]), self.started.exists()), (state, cash == 4))
+                self.assertEqual(self.c.need("reservation", last["id"])["debit"]["cash"], cash - 2)
+                self.tearDown()
+                self.doCleanups()
+                self.setUp()
 
     def test_a_cost_that_nobody_knows_stays_booked(self):
         self.stored()
@@ -158,8 +189,11 @@ class Cap(shared.Case):
         self.begin(authorized=True, profiles=["paid", "writer"])
         said = self.c.call("explain", dict(ticket=self.of("1")["id"]))
         self.assertEqual(said["reasons"], [spend_cap.CAUSE])  # The other one cannot do it.
+        self.complete("2", authorized=True, profile="paid")
+        self.assertEqual(self.who("2"), [spend_cap.CAUSE])
         self.c.call("profile.enable", dict(id="paid", enabled=False))
-        self.assertNotIn(spend_cap.CAUSE, work.blockers(self.c, self.of("1")))
+        for key in "12":
+            self.assertNotIn(spend_cap.CAUSE, self.who(key))
         self.assertNotIn("no_spend_cap", self.c.call("health", {}))
 
     def test_the_others_are_enrolled_as_before(self):
