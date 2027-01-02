@@ -218,9 +218,21 @@ class Prepare(Case):
                 (dict(fill=dict(FILL, verification={DONE: dict(path="site/hours.html", lacks="Sunday")})), "nothing_would_change", "with lacks one that has to go"),
                 (dict(fill=dict(FILL, acceptance=["Friday shows", DONE], verification={**FILL["verification"], "Friday shows": dict(path="site/hours.html", contains="Friday", must_change=True)})),
                  "nothing_would_change", "or one with must_change"),
+                # One that must change and is true already is enough, whatever else is true already or is not.
+                (dict(fill=dict(FILL, acceptance=["Friday shows", "Hours show", DONE], verification={**FILL["verification"], "Hours show": dict(path="site/hours.html", contains="9-17"),
+                                "Friday shows": dict(path="site/hours.html", contains="Friday", must_change=True)})), "nothing_would_change", "or one with must_change"),
+                (dict(fill=dict(FILL, verification={DONE: dict(path="/site/hours.html", contains="Saturday 9-13")})), "invalid_verification_path", ""),
                 (dict(fill=dict(FILL, verification={DONE: dict(path="site/hours.html", lacks="Friday 9-17")})), "only_what_is_gone", "has to stay, in site/hours.html"),
                 (dict(fill=dict(FILL, scope=["site/hours.html", "site/about.html"], acceptance=["About", DONE], verification={"About": dict(path="site/about.html", contains="About"),
                                 DONE: dict(path="site/hours.html", lacks="Friday 9-17")})), "only_what_is_gone", "has to stay, in site/hours.html"),
+                (dict(fill=dict(FILL, verification={DONE: dict(path="site/hours.html", lacks="Friday 9-17", must_change=True)})), "only_what_is_gone", "has to stay, in site/hours.html"),
+                # Nothing else in the same file stands in for a text that is there afterwards.
+                *((dict(fill=dict(FILL, acceptance=["The page", DONE], verification={"The page": dict(path="site/hours.html", **other),
+                                  DONE: dict(path="site/hours.html", lacks="Friday 9-17")})), "only_what_is_gone", "has to stay, in site/hours.html")
+                  for other in (dict(equals="Saturday 9-13\n"), dict(sha256="0" * 64))),
+                # That a file is there is too little for any result.
+                (dict(fill=dict(FILL, acceptance=["The page", DONE], verification={"The page": dict(path="site/hours.html", exists=True),
+                                DONE: dict(path="site/hours.html", lacks="Friday 9-17")})), "still_incomplete", "(result number 1: presence_only)"),
                 ("not json", "invalid_report", "")), 1):
             with self.subTest(why=why, detail=detail):
                 self.new(str(n), title=f"Saturday hours {n}")
@@ -229,11 +241,32 @@ class Prepare(Case):
                 self.assertNotIn("refused", self.packets[-1])
                 # Until the second try nobody has to do anything.
                 self.assertEqual((self.row(str(n))["state"], self.of(str(n))["scope"]), ("queued", []))
+                self.assertEqual(self.row(str(n))["runs"], 2, "The second try counts like any other, so there are three at most.")
                 self.assertEqual(self.c.call("start.show", dict(project="shop2"))["filling"]["need_a_person"], [])
                 self.turn()
                 self.assertEqual(self.packets[-1]["refused"]["why"], why)
                 self.assertIn(detail, self.packets[-1]["refused"]["detail"])
                 self.assertEqual((self.row(str(n))["state"], self.gaps(str(n)), "refused" in self.row(str(n))), ("filled", [], False))
+
+    def test_only_these_reasons_go_back_to_the_agent(self):
+        """A new one belongs here only when nothing has happened yet and it is no wish for more than is allowed."""
+        self.assertEqual(ticket_prepare.FORM, {
+            "invalid_report", "invalid_assumptions", "too_many_questions", "invalid_question", "invalid_value", "invalid_scope",
+            "invalid_acceptance", "invalid_instructions", "invalid_risk", "invalid_verification", "invalid_verification_path",
+            "scope_too_wide", "still_incomplete", "nothing_would_change", "only_what_is_gone"})
+        # What came up after the report was refused is another matter.
+        self.new()
+        self.turn()
+        row = self.c.put("ticket_fill", self.of("1")["id"], dict(self.row(), state="queued", refused=dict(why="invalid_report", detail="", again=False)))
+        ticket_prepare._failed(self.c, dict(prepares=row["id"], key=row["key"]), "scope_denied")
+        self.assertEqual((self.row()["state"], self.row()["why"]), ("failed", "scope_denied"))
+
+    def test_a_result_may_be_as_long_as_it_says(self):
+        just = (DONE + " " + "and so on " * 40)[:ticket_prepare.LONG - 1] + "."
+        self.new()
+        self.answers = [dict(fill=dict(FILL, acceptance=[just], verification={just: FILL["verification"][DONE]}))]
+        self.turn()
+        self.assertEqual((len(just), self.row()["state"], self.of("1")["acceptance"]), (300, "filled", [just]))
 
     def test_what_was_wrong_is_told_without_secrets_and_paths(self):
         token = "gh" + "p_" + "a" * 36
