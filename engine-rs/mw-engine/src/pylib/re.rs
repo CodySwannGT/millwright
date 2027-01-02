@@ -5,22 +5,26 @@
 //! (`super::tables`); `$` also matches before a final newline; `re.IGNORECASE` matches `i` with
 //! `İ` and `ı` (Rust's case folding does not), so letters are expanded here instead of using
 //! Rust's `(?i)`. Byte patterns (`rb"..."`) are ASCII-only and run on the bytes read as Latin-1.
-//! Unsupported syntax (back references, non-ASCII letters under IGNORECASE) panics when the pattern
-//! is built, which the module tests exercise for every pattern.
+//! Unsupported syntax (back references, non-ASCII letters under IGNORECASE) and a pattern that does
+//! not parse panic when the pattern is made, which the module tests exercise for every pattern.
+//! The `search`, `match` and `fullmatch` forms are built on first use: with Python's character
+//! classes each build costs up to 20 ms, and most patterns only ever use one form.
 //!
 //! Dependency `fancy-regex` (=0.22.0): Python patterns here use look-ahead and look-behind, which
 //! the `regex` crate lacks; fancy-regex adds them and backtracks like Python's engine.
 
 use super::tables::{DIGIT, SPACE, WORD};
 use std::fmt::Write as _;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 /// A compiled Python pattern, with its `search`, `match` and `fullmatch` forms.
 #[derive(Debug)]
 pub struct Regex {
-    search: fancy_regex::Regex,
-    start: fancy_regex::Regex,
-    full: fancy_regex::Regex,
+    body: String,
+    // Built on first use. Python's character classes make each of them cost up to 20 ms.
+    search: OnceLock<fancy_regex::Regex>,
+    start: OnceLock<fancy_regex::Regex>,
+    full: OnceLock<fancy_regex::Regex>,
     bytes: bool,
 }
 
@@ -102,10 +106,15 @@ impl Regex {
 
     fn with(pattern: &str, ignorecase: bool, bytes: bool) -> Regex {
         let body = translate(pattern, ignorecase, bytes);
+        // Refuse a pattern that does not parse now, when it is made, never on first use.
+        if let Err(e) = fancy_regex::Expr::parse_tree(&format!(r"\A(?:{body})\z")) {
+            panic!("pattern {pattern:?}: {e}");
+        }
         Regex {
-            search: build(&body),
-            start: build(&format!(r"\A(?:{body})")),
-            full: build(&format!(r"\A(?:{body})\z")),
+            body,
+            search: OnceLock::new(),
+            start: OnceLock::new(),
+            full: OnceLock::new(),
             bytes,
         }
     }
@@ -130,22 +139,35 @@ impl Regex {
 
     /// `p.search(text)`.
     pub fn search<'t>(&self, text: &'t str) -> Option<Match<'t>> {
-        Regex::run(&self.search, text, 0)
+        Regex::run(self.search.get_or_init(|| build(&self.body)), text, 0)
     }
 
     /// `bool(p.search(text))`.
     pub fn is_match(&self, text: &str) -> bool {
-        self.search.is_match(text).unwrap_or(false)
+        self.search
+            .get_or_init(|| build(&self.body))
+            .is_match(text)
+            .unwrap_or(false)
     }
 
     /// `p.match(text)`.
     pub fn match_<'t>(&self, text: &'t str) -> Option<Match<'t>> {
-        Regex::run(&self.start, text, 0)
+        Regex::run(
+            self.start
+                .get_or_init(|| build(&format!(r"\A(?:{})", self.body))),
+            text,
+            0,
+        )
     }
 
     /// `p.fullmatch(text)`.
     pub fn fullmatch<'t>(&self, text: &'t str) -> Option<Match<'t>> {
-        Regex::run(&self.full, text, 0)
+        Regex::run(
+            self.full
+                .get_or_init(|| build(&format!(r"\A(?:{})\z", self.body))),
+            text,
+            0,
+        )
     }
 
     /// `p.finditer(text)`, for patterns that never match the empty string.
@@ -153,7 +175,8 @@ impl Regex {
         let mut out = Vec::new();
         let mut pos = 0;
         while pos <= text.len() {
-            let Some(m) = Regex::run(&self.search, text, pos) else {
+            let Some(m) = Regex::run(self.search.get_or_init(|| build(&self.body)), text, pos)
+            else {
                 break;
             };
             pos = if m.end() > m.start() {
@@ -525,6 +548,18 @@ enum Item {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pattern_that_cannot_work_fails_when_it_is_made() {
+        // Each of these panics in `Regex::new` itself, before any form is built or searched.
+        for pattern in ["(a", "a)", "[a", r"(?P<x>a)(?P=x)", r"\1", "a**"] {
+            let made = std::panic::catch_unwind(|| super::Regex::new(pattern));
+            assert!(made.is_err(), "{pattern:?} was accepted");
+        }
+        let fine = super::Regex::new(r"(?<=a)b\w+");
+        assert!(fine.search("abc").is_some());
+        assert!(fine.fullmatch("bc").is_none());
+    }
+
     use super::*;
 
     #[test]
