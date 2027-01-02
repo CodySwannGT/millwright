@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-spec = json.load(sys.stdin)
+spec = json.loads(sys.stdin.buffer.read())  # UTF-8, whatever the locale
 for repo, patch in spec["patches"].items():
     if patch:
         r = subprocess.run(

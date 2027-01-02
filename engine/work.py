@@ -86,7 +86,7 @@ def edit_files(c, edits):
         for patch in choice.values() if isinstance(choice, dict) else []:
             if isinstance(patch, dict):
                 require(c.role == "owner", "DENIED", "Only the owner names a file for an edit")
-                agents.edit_file(patch)
+                agents.edit_file(patch, keep=False)
 
 
 def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None, ask=False,

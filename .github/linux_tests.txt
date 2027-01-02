@@ -13,6 +13,7 @@ test_owner_snapshot
 test_health_observation
 test_verification_work
 test_accept_build
+test_edit_files
 test_ticket_refinement
 test_metrics
 test_metric_events
