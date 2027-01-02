@@ -267,7 +267,35 @@ class GitHubWorkItem(unittest.TestCase):
                              (43, dict(body=text, state="closed")), (43, dict(state="closed")), (43, dict(body=text, base="other"))):
             with self.subTest(number=number, body=body):
                 self.refused("github_denied", github_app.tracker, c, route, f"/repos/Shop/web/pulls/{number}", body, "PATCH")
+        # Sent through another route, not known to have arrived, or no pull request at all.
+        for other in (dict(route="other"), dict(state="uncertain"), dict(state="retry"), dict(action="issue")):
+            with self.subTest(other=other):
+                effect = c.need("effect", sent["pull_request"]["id"])
+                c.put("effect", effect["id"], dict(effect, **other))
+                self.refused("github_denied", github_app.tracker, c, route, "/repos/Shop/web/pulls/43", dict(body=text), "PATCH")
+                c.put("effect", effect["id"], effect)
+        # Without a body it can only be read.
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            with self.subTest(method=method):
+                self.refused("github_denied", github_app.tracker, c, route, "/repos/Shop/web/pulls/43", None, method)
         self.assertEqual(self.asked(), [])
+        github_app.tracker(c, route, "/repos/Shop/web/pulls/43", dict(body=text), "PATCH")
+        self.assertEqual(self.asked(), ["PATCH /pulls/43"])
+
+    def test_the_answer_about_another_pull_request_changes_nothing(self):
+        _, _, args = self.again()
+        self.live["number"] = 44
+        pull = self.c.call("git.publish", dict(args, route="source"))["pull_request"]
+        self.assertEqual((pull["text"], pull["reason"], self.asked()), ("outdated", "invalid_response", ["GET /pulls/43"]))
+
+    def test_a_pull_request_sent_through_any_route_is_not_forgotten(self):
+        sent, proof, args = self.again()
+        c, pull, route = self.c, sent["pull_request"], self.c.need("route", "source")
+        c.put("route", "another", {**{k: v for k, v in route.items() if k != "rev"}, "id": "another"})
+        c.put("effect", digest([c.instance, "another", "pr", sent["push"]["id"]]), {k: v for k, v in dict(pull, route="another").items() if k != "rev"})
+        c.delete("effect", pull["id"])
+        self.refused("route_required", c.call, "git.publish", args)
+        self.assertEqual(c.need("git_effect", sent["push"]["id"])["proof"], sent["push"]["proof"])
 
     def test_what_a_person_approved_needs_a_new_approval(self):
         t, args = self.handoff()
@@ -303,8 +331,12 @@ class GitHubWorkItem(unittest.TestCase):
         self.refused("review_request", self.c.call, "git.publish", args)
         self.c.call("check.run", dict(candidate=t["candidate"], fresh=True))
         calls = len(self.request.call_args_list)
-        for given in (args, {k: v for k, v in args.items() if k != "approve"}):
-            self.assertIn("by hand", self.refused("review_changed", self.c.call, "git.publish", given))
+        effect, = self.c.all("effect")
+        for state in ("delivered", "uncertain", "dispatching"):
+            effect = self.c.put("effect", effect["id"], dict(effect, state=state))
+            for given in (args, {k: v for k, v in args.items() if k != "approve"}):
+                with self.subTest(state=state, approve="approve" in given):
+                    self.assertIn("by hand", self.refused("review_changed", self.c.call, "git.publish", given))
         self.assertEqual(len(self.request.call_args_list), calls)
 
     def handoff(self, *, upstream=False):

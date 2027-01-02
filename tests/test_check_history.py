@@ -52,6 +52,7 @@ class World:
         self.checks = lambda week, start: [ran("test", start, 10), ran("lint", start, 1)]
         self.main = lambda week, start: [ran("test", start, 10, event="push")]
         self.nightly, self.queue, self.asked, self.jobs, self.merged = [], 5, [], None, 7200
+        self.earlier = lambda start: []
 
     def ask(self, query, variables):
         self.asked.append((query, variables))
@@ -64,7 +65,8 @@ class World:
                 for s in starts])))),
             search=dict(issueCount=len(starts), nodes=[
                 dict(mergedAt=iso(s + self.merged), headRefName=self.branch(week, n), author=dict(login=self.author(week, n)),
-                     commits=dict(nodes=[dict(commit=rollup(self.checks(week, s)))])) for n, s in enumerate(starts)]))
+                     commits=dict(nodes=[*(dict(commit=rollup(rows)) for rows in self.earlier(s)),
+                                         dict(commit=rollup(self.checks(week, s)))])) for n, s in enumerate(starts)]))
 
     def rest(self, path):
         if "event=schedule" in path:
@@ -188,6 +190,12 @@ class Summary(unittest.TestCase):
         self.assertEqual({k: (r["saves_minutes"], r["minutes"]) for k, r in rows.items()}, {"long": (20, 30)})
         found, rows = self.waiting(("test", 0, 10), merged=10 * 3600)
         self.assertEqual((found["wait_minutes"], found["after_checks_minutes"]), (10, 590))
+
+    def test_only_the_last_commit_says_how_long_the_merge_took(self):
+        # Two commits before it, hours earlier. Each was waited for, and only after the last one somebody could merge.
+        found, _ = self.waiting(("test", 0, 10), merged=30 * 60, earlier=lambda start: [
+            [ran("test", start - hours * 3600, 30)] for hours in (20, 10)])
+        self.assertEqual((found["commits"], found["wait_minutes"], found["after_checks_minutes"]), (30, 23.3, 20))
 
     def test_only_what_is_usual_now_counts(self):
         world = World()
