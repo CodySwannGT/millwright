@@ -148,7 +148,8 @@ question:
   one nobody reads. More machines help only when jobs wait for one. A check that seldom fails is not useless, and
   never suggest dropping one for security, payments or sign-in because of that.
 - When one of those two is `partial` or `missing`, add `options` with one to five changes to the project's own pipeline.
-  The owner picks one, and only then does it become work:
+  Put the one first that shortens the wait for a change the most, and the others in that order. An option that costs
+  nothing and keeps every check can become work without a person. Any other one waits until the owner picks it:
   `{"id": "split-tests", "title": "Split the long test run in four", "tradeoffs": "Uses four machines for a quarter of
   the time.", "spending": "none", "effect": "same"}`. `spending` is `none`, `required` or `unknown`. `effect` is one of
   @EFFECTS@. Name real checks and say what the owner gives up. `level` in `questions.json` is what the owner chose.

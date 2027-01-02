@@ -800,6 +800,7 @@ def choose(c, p, a, risks, areas, *, alone=False):
             instructions="Tradeoffs: " + offer["tradeoffs"] + spending.get(offer["spending"], "") + extra,
             # What can be shown before it lands is for the agent that gets the ticket ready.
             acceptance=[] if alone else [*shows, "Record the answer to " + record["question"] + " again with evidence from the result"],
-            scope=[], authorized=False), keeps_checks=("picked" if alone else "chosen") if checks and offer.get("effect") == "same" else None)
+            # What people asked for goes first. One day later it is this one's turn all the same. See work.order.
+            scope=[], authorized=False, **({"priority": -48} if alone else {})), keeps_checks=("picked" if alone else "chosen") if checks and offer.get("effect") == "same" else None)
         choice.update(offer=offer, ticket=task["id"], **({"by": "factory"} if alone else {}))
     return c.put(KIND, record["id"], dict(record, choice=choice), record["rev"])

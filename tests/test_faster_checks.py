@@ -43,6 +43,8 @@ else:
     given = json.loads((root / "ticket.json").read_text())
     book["saw"].append(given)
     usual = dict(asked="fine", broken="fine", extra="fine", findings=[]) if kind == "looks" else dict(fill=book["fill"])
+    if "changed_files" in given:
+        usual["files"] = {name: "checks" for name in given["changed_files"]}
     if do != "fail":
         (root / "report.json").write_text(json.dumps({"ticket": given["ticket"], **usual, **do}))
 file.write_text(json.dumps(book))
@@ -435,6 +437,51 @@ class Guards(Case):
         told = [x.get("untrusted_second_look") for x in self.read("worked")]
         self.assertEqual((told[:2], told[2]["not_clear"]), ([None, None], ["asked"]))
 
+    def test_a_pick_that_touches_the_product_goes_back(self):
+        """Nobody asked for it. So the product stays as it is, whatever else is fine."""
+        self.turn()
+        self.plan(looks=[dict(files={"site/" + CI: "product"}), dict(files={"site/" + CI: "cannot_tell"}), dict(files={}), {}])
+        states = []
+        for n in range(4):
+            t = self.work() if not n else self.run_it()
+            states.append((t["cause"], self.main() == OLD, second_look.last(self.c, t["id"])["answers"]["extra"]))
+            self.offset += 400
+        self.assertEqual(states, [("second_look", True, "wrong"), ("look_required", True, "cannot_tell"), ("look_required", True, "cannot_tell"),
+                                  (t["cause"], False, "fine")])
+        self.assertEqual(self.read("saw")[1]["changed_files"], ["site/" + CI])
+        told = [x.get("untrusted_second_look") for x in self.read("worked")]
+        self.assertIn("This changes the product and not only its checks: site/" + CI, told[1]["findings"][0]["what"])
+        self.assertIn("could not tell whether this is part of the product", told[2]["findings"][0]["what"])
+
+    def test_what_is_said_about_each_file_has_to_be_usable(self):
+        fine = dict(ticket="T", asked="fine", broken="fine", extra="fine", findings=[])
+        say = lambda files, **more: second_look.read(dict(id="T"), json.dumps(dict(fine, **more, **({} if files is None else dict(files=files)))), ["a", "b"])
+        self.assertEqual(say(dict(a="checks", b="checks", other="product"))["state"], "fine", "Only the files of this change count.")
+        for bad in (None, [], "checks", dict(a="tests", b="checks")):
+            with self.subTest(files=bad), self.assertRaises(core.Error) as e:
+                say(bad)
+            self.assertEqual(e.exception.code, "invalid_report")
+        with self.assertRaises(core.Error):
+            second_look.read(dict(id="T"), json.dumps(dict(fine, files={})))  # Nobody asked about them.
+        full = [dict(question="broken", what=str(n)) for n in range(second_look.FINDINGS)]
+        both = say(dict(a="product", b="cannot_tell"), broken="wrong", findings=full)
+        self.assertEqual((both["state"], len(both["findings"]), both["findings"][0]["question"]), ("wrong", second_look.FINDINGS, "extra"))
+        self.assertEqual(say(dict(a="checks"), broken="wrong", findings=full)["findings"], full, "A fault says more than a doubt.")
+        many = second_look.read(dict(id="T"), json.dumps(dict(fine, files={})), ["long/" * 40 + str(n) for n in range(9)])["findings"][0]["what"]
+        self.assertTrue(len(many) <= 600 and "and 6 more" in many, len(many))
+
+    def test_the_products_own_work_goes_first_but_not_for_ever(self):
+        self.turn()
+        t, now = self.ticket(), core.now()
+        for age, first in ((0, False), (23, False), (25, True)):
+            with self.subTest(age=age):
+                old = dict(t, created=now - age * 3600)
+                own = dict(t, id="OWN", priority=0, created=now)
+                with patch.object(self.c, "all", lambda kind: [old, own] if kind == "ticket" else []):
+                    self.assertEqual(work.order(self.c)[0]["id"] == t["id"], first)
+        chosen = self.c.call("guardrail.choose", dict(project="docs", question="shipping.acted-on", option="lint", expected=self.answer(question="shipping.acted-on")["rev"]))
+        self.assertEqual(self.c.need("ticket", chosen["choice"]["ticket"])["priority"], 0, "What the owner picked waits for nobody.")
+
     def test_what_nobody_can_tell_twice_is_given_up(self):
         """Whoever makes the change is told once what is missing. After that, more tries would only cost time."""
         self.answer(offer(), offer("browser"))
@@ -809,11 +856,11 @@ class Pipeline(Case):
         return guides[-1]
 
     def test_the_agent_is_told_what_to_look_for_in_such_a_change(self):
-        self.assertEqual(self.guide(), second_look.GUIDE + second_look.PIPELINE)
+        self.assertEqual(self.guide(), second_look.GUIDE + second_look.PIPELINE + second_look.ONLY)
 
-    def test_for_any_other_change_it_is_told_the_same_as_before(self):
+    def test_without_such_a_connection_it_is_told_only_to_keep_the_product_as_it_is(self):
         self.c.put("git_remote", "app", dict(self.remote, enabled=False))
-        self.assertEqual(self.guide(), second_look.GUIDE)
+        self.assertEqual(self.guide(), second_look.GUIDE + second_look.ONLY)
 
     def test_it_needs_its_own_yes_and_an_agent_that_looks(self):
         self.set(**self.setting())
