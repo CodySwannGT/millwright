@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.74", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-457", "title": "A factory on a Mac can run its service without the limits of macOS", "body": "macOS gives a service that does not say what it is for less processor time and disk, and everything it starts as well: tests ran at about half speed. New factories get their service set up without that limit. An existing factory says in health whether its service is limited, and one millwright provision renews it: a job of its own waits until nothing runs, replaces the definition, restarts the service and checks it, or puts the old one back."}
+      ]
+    },
+    {
       "version":"1.40.73", "date":"2027-01-02",
       "audience":"operators",
       "changes":[
