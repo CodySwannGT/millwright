@@ -2,6 +2,21 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.76", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-477", "title": "A release no longer fails by chance when its Linux check finishes late", "body": "Nothing changes for factories. A release's Mac tests hold a few modules back until the Linux check has finished, and its proof then requires them to start at least 10 seconds after it. The wait was measured on a different clock than the proof, which could refuse a good build and cost a rebuild. It is now measured on the proof's own terms."},
+        {"id": "pr-476", "title": "Each release's Linux tests also run on GitHub", "body": "Nothing changes for factories. A new workflow builds the release's Linux package in the release's image and runs all of its Linux cases there, without network, keeping the raw transcript. Nothing in the release reads the result yet: it is compared with the release's own Linux check first."}
+      ]
+    },
+    {
+      "version":"1.40.75", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-479", "title": "A lowered day limit or a slow reader no longer takes away the look at a finished change", "body": "When an owner lowered day_tickets or day_cash below what the day had already used, or money ran over, finished changes went out without a look by another agent until the next day. A look is no further ticket and costs no money, so now only its time counts. An agent that needs longer to read a ticket than the ticket's own time no longer runs into the time kept for reported errors. Whoever looks at a change now gets the name of every file it was not shown."}
+      ]
+    },
+    {
       "version":"1.40.74", "date":"2027-01-02",
       "audience":"operators",
       "changes":[

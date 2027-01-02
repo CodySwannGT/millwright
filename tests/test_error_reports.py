@@ -285,6 +285,49 @@ class Alone(Reports):
         self.assertEqual(read(2701), set(), "What the owner allowed for the day holds for errors as well.")
         self.assertEqual(read(1801), {error})
 
+    def test_an_agent_that_takes_long_to_read_leaves_the_time_for_errors(self):
+        """The ticket itself would still fit into the day. The agent that gets it ready needs more than that."""
+        self.agent("reader", roles=["foreman"], projects=["docs"])
+        self.set(limits=dict(ticket_seconds=900, day_seconds=7200),
+                 agent=dict(profile="reader", revision=self.c.need("profile", "reader")["rev"], until=core.now() + 10**5, seconds=1800))
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True, paused=False))
+        self.issue("1", title="Saturday hours", body="Saturday is missing")
+        self.sync()
+
+        def read(seconds):
+            with patch.object(ticket_start.Usage, "of", return_value=dict(tickets={"another"}, seconds=seconds, cash=0)):
+                ticket_prepare.schedule(self.c)
+            return {t["consultation"]["prepares"] for t in self.c.all("ticket") if t["source"] == "ticket.prepare"}
+
+        self.assertEqual(read(3961), set())
+        error = self.report(metric="never-seen")["ticket"]
+        # Not every alert is an incident. This one comes after the other ticket, and still gets its turn.
+        self.c.put("ticket", error, dict(self.c.need("ticket", error), kind="triage", priority=self.of("1")["priority"] - 1))
+        self.assertEqual([t["id"] for t in work.order(self.c) if t["id"] in (error, self.of("1")["id"])], [self.of("1")["id"], error])
+        self.assertEqual(read(3961), {error})
+        self.c.put("ticket", error, dict(self.c.need("ticket", error), state="cancelled"))
+        for t in self.c.all("ticket"):
+            if t["source"] == "ticket.prepare":
+                self.c.put("ticket", t["id"], dict(t, state="cancelled"))
+        self.assertEqual(read(3960), {error, self.of("1")["id"]})
+
+    def test_only_an_alert_makes_an_error(self):
+        """Anybody who submits a ticket can call it an incident, and agents open tickets, too. Neither has a part of its own."""
+        full = ["authorization", "start_day"]
+        self.set(limits=dict(day_tickets=3))
+        self.wanted("1", "2", "3")
+        self.c.put("ticket", self.of("3")["id"], dict(self.of("3"), kind="incident"))
+        self.begin("1")
+        self.begin("2")
+        self.assertEqual(self.why("3"), full)
+        error = self.report()
+        self.c.put("ticket", error["ticket"], dict(self.one(error), kind="triage"))
+        self.assertEqual(self.waits(error), [])
+        # One of the two was opened by an agent. That does not use up the part for errors.
+        row = next(a for a in self.c.all("attempt") if a["ticket"] == self.of("2")["id"])
+        self.c.put("attempt", row["id"], dict(row, start=dict(row["start"], origin="agent")))
+        self.assertEqual(self.why("3"), full)
+
     def test_a_place_can_be_kept_free_for_an_error_which_goes_first(self):
         self.wanted("1", "2")
         self.c.call("claim", dict(ticket=self.of("1")["id"]))
@@ -311,18 +354,31 @@ class Alone(Reports):
         self.assertEqual([usage.full(self.of("2"), limits, seconds, cash) for seconds, cash in (
             (3300, 0), (3800, 0), (900, 7.5), (900, 8.5))], [False, True, False, True])
 
+    def test_an_error_that_is_worked_on_right_now_uses_its_part(self):
+        limits = dict(day_tickets=20, day_seconds=4500, day_cash=0)
+        self.set(limits=limits)
+        error = self.report()
+        self.assertEqual(self.waits(error), [])
+        self.c.call("claim", dict(ticket=error["ticket"]))
+        self.wanted("1", "2")
+        self.begin("1")
+        usage = ticket_start.Usage(self.c)
+        used, errors = usage.of("docs")["seconds"], usage.errors["docs"]
+        self.assertEqual((errors["seconds"], len(errors["tickets"])), (900, 1), "All the time it may take counts.")
+        self.assertEqual([usage.full(self.of("2"), limits, 4500 - used + more, 0) for more in (0, 1)], [False, True])
+
     def test_what_is_kept_of_a_day(self):
         nothing = dict(tickets=0, seconds=0, cash=0)
         large = dict(day_tickets=20, day_seconds=28800, day_cash=10)
         error, other = self.one(self.report()), dict(self.wanted("1") or self.of("1"))
 
-        def full(ticket, limits, used, errors=nothing, seconds=900, cash=0, again=False):
+        def full(ticket, limits, used, errors=nothing, seconds=900, cash=0, again=False, starts=True):
             usage = ticket_start.Usage(self.c)
             names = [f"error-{n}" for n in range(errors["tickets"])]
             others = [*([ticket["id"]] if again else []), *(f"other-{n}" for n in range(used["tickets"]))][:used["tickets"] - len(names)]
             usage.projects = {"docs": dict(used, tickets={*names, *others})}
             usage.errors = {"docs": dict(errors, tickets=set(names))}
-            return usage.full(ticket, limits, seconds, cash)
+            return usage.full(ticket, limits, seconds, cash, starts)
 
         for what, limits, used, more, stops in (
                 ("sixteen of twenty tickets are for everybody", large, dict(tickets=15), {}, False),
@@ -354,6 +410,14 @@ class Alone(Reports):
                                    (dict(tickets=8, cash=10), dict(tickets=7, cash=5), dict(cash=1))):
             for ticket in (other, error):
                 self.assertTrue(full(ticket, large, dict(nothing, **used), dict(nothing, **errors), **more), (used, ticket["id"]))
+        # The owner has lowered the limit since. What began today stops as well, as before. A look at it only takes time.
+        lowered = dict(large, day_tickets=2)
+        for ticket in (other, error):
+            self.assertTrue(full(ticket, lowered, dict(nothing, tickets=3), again=True))
+            self.assertTrue(full(ticket, large, dict(nothing, tickets=3, cash=11), again=True))
+            for limits, used in ((lowered, dict(tickets=3)), (large, dict(tickets=3, cash=11)), (lowered, dict(tickets=3, cash=11))):
+                self.assertFalse(full(ticket, limits, dict(nothing, **used), again=True, starts=False))
+            self.assertTrue(full(ticket, large, dict(nothing, tickets=3, seconds=28000), again=True, starts=False))
         # Nobody can report an error here any more, so nothing is kept.
         route = self.c.need("route", "errors")
         self.c.call("integrations.remove", dict(id="errors", expected=route["rev"]))

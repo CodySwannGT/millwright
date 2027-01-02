@@ -26,6 +26,7 @@ NOT = "not_looked"
 PASSING = {"agent_failed", "agent_error", "invalid_output", "invalid_report"}
 TRIES, KEPT, FINDINGS, DAYS = 2, 20, 5, 30
 REPORT, DIFF, ONE, NAMES = 64 << 10, 1 << 20, 200 << 10, 64 << 10
+LEFT = "left_out.txt"
 OFF = dict(ask="tickets need their own approval here", no_agent="start.set names no agent for this project",
            off="start.set has look false", not_approved="the agent in start.set may not be used any more")
 
@@ -260,8 +261,14 @@ def _names(left_out, added):
             if room < 0:
                 break
             names.append(name)
-        result[repo] = dict(left, names=names)
+        result[repo] = dict(left, names=names, **({"all_names": LEFT} if len(names) < len(left["names"]) else {}))
     return result
+
+
+def _every_name(left_out):
+    """All of them, for a search. There is no room for so many in the ticket."""
+    lines = (f"{repo}/{name}".encode(errors="replace").replace(b"\n", b"?") for repo, left in left_out.items() for name in left["names"])
+    return b"\n".join(b"(a name that may hold a credential)" if delivery_checks.SECRET.search(x) else x for x in lines) + b"\n"
 
 
 def _unseen(p, cand, diff, hidden, unread, source):
@@ -317,13 +324,15 @@ def judge(c, t, slot):
         root.mkdir()
         left_out, unread = guardrail_look.export(p, cand["pins"], root, None)
         diff, hidden = _diff(p, cand)
-        left_out = _names(left_out, _added(diff))
+        every, left_out = left_out, _names(left_out, _added(diff))
         packet = dict(_packet(c, p, target, given["key"]), not_in_change_diff=hidden, left_out=left_out, unread_repositories=unread)
         data = (json.dumps(packet, indent=1, ensure_ascii=False) + "\n").encode(errors="replace")
         require(not delivery_checks.SECRET.search(data), "ticket_holds_credential")
         intake._place(root, "ticket.json", data)
         intake._place(root, "change.diff", diff)
         intake._place(root, "README.md", GUIDE.encode())
+        if any("all_names" in x for x in left_out.values()):
+            intake._place(root, LEFT, _every_name(every))
         agents.launch(c, t, dict(paths={name: str(root)}, bases={}), slot)  # This asks for `approved` again when the agent is done.
         result = read(target, intake._load(str(root / "report.json"), REPORT, "invalid_report"))
         if unseen := _unseen(p, cand, diff, hidden, unread, root / "source"):

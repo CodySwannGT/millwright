@@ -9,6 +9,7 @@ from functools import cached_property
 
 from core import digest, now, require
 import faults
+import upstream
 from operations import TICKET_START as OPS
 from trackers import link
 
@@ -229,7 +230,7 @@ class Usage:
         """Whether the day has no room for this ticket. Some of it is kept for reported errors, which cannot wait until tomorrow.
 
         The first other ticket of a day always finds room, however small the limits are. What is done for a ticket that runs
-        already is no other ticket.
+        already is no other ticket. Then nothing counts but the time, also when the owner has lowered another limit since.
         """
         used = self.of(t["project"])
         errors = self.errors.get(t["project"], dict(tickets=set(), seconds=0, cash=0))
@@ -240,7 +241,7 @@ class Usage:
                 (limits["day_seconds"], used["seconds"], seconds, errors["seconds"], USUAL),
                 (limits["day_cash"], used["cash"], cash, errors["cash"], 0)):
             kept = max(0, max(least, limit / KEPT) - gone) if keeps and more else 0
-            if spent + more > limit - kept:
+            if (starts or more) and spent + more > limit - kept:
                 return True
         return False
 
@@ -568,6 +569,8 @@ def configure(c, a):
                      " A ticket that leaves something out waits for somebody to add it.") +
                     (" The factory makes the project's own checks faster by itself, one change at a time, and checks as much as before."
                      if rule.get("faster_checks") else "") +
+                    (" A finished change waits until somebody sends it to the project's repository. The factory does not do that by itself yet."
+                     if upstream.connected(c, p["id"]) else "") +
                     (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else "") +
                     issues(c, rule.get("tell")))
     require(a["approve"] == approval, "approval_changed")

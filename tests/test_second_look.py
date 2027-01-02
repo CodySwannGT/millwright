@@ -35,6 +35,7 @@ if looks:
     root = next(pathlib.Path().glob("look-*"))
     given = json.loads((root / "ticket.json").read_text())
     book["saw"].append(dict(given, diff=(root / "change.diff").read_text(), guide=(root / "README.md").read_text(),
+        listed=(root / "left_out.txt").read_text() if (root / "left_out.txt").exists() else None,
         files={p.relative_to(root / "source").as_posix(): p.read_text() for p in (root / "source").rglob("*") if p.is_file()}))
     fine = dict(ticket=given["ticket"], asked="fine", broken="fine", extra="fine", findings=[])
     (root / "report.json").write_text(do if isinstance(do, str) else json.dumps({**fine, **do}))
@@ -284,6 +285,15 @@ class Looks(Case):
         self.c.call("ticket.revise", dict(ticket=self.of(key)["id"], expected=self.of(key)["rev"], changes=dict(authorized=True, profile="writer")))
         t = self.go(key)
         self.assertEqual((t["state"], t["cause"], self.last(key).get("state")), ("completed", "release active", "fine"), getattr(self, "error", None))
+
+    def test_a_limit_that_was_lowered_during_the_day_takes_no_look_away(self):
+        for n in (1, 2):
+            self.assertEqual(self.go(str(n) if n == 1 else self.another(n))["state"], "completed")
+        self.set(limits=dict(day_tickets=1))
+        key = self.another(3)
+        self.assertEqual(work.blockers(self.c, self.of(key)), ["authorization", "start_day"])
+        self.c.call("ticket.revise", dict(ticket=self.of(key)["id"], expected=self.of(key)["rev"], changes=dict(authorized=True, profile="writer")))
+        self.assertEqual((self.go(key)["state"], self.last(key).get("state"), self.last(key).get("why")), ("completed", "fine", None))
 
     def test_an_agent_that_the_owner_took_back_is_not_asked(self):
         p = self.c.need("profile", "reader")
@@ -650,6 +660,19 @@ class Words(Case):
             self.assertEqual((self.go()["state"], getattr(self, "error", None)), ("completed", None))
         left = self.read("saw")[0]["left_out"]["site"]
         self.assertEqual((left["names"][0], set(more) - set(left["names"]), left["count"]), ("zoo/one.sh", set(), len(left["names"])))
+        self.assertEqual((left.get("all_names"), self.read("saw")[0]["listed"]), (None, None))
+
+    def test_where_the_names_do_not_all_fit_there_is_a_list_to_search(self):
+        """A name that is put together from pieces is found only by whoever can search all of them."""
+        real, key = intake._export, "AKIA" + "ABCDEFGHIJKLMNOP"
+        more = [*(f"a/{n:02}.png" for n in range(30)), f"b/{key}.png", "zoo/one.sh", "zoo/two\nlines", "zoo/\udcff"]
+        with patch.object(intake, "_export", lambda *a: [*real(*a), *more]), patch.object(second_look, "NAMES", 200):
+            self.assertEqual((self.go()["state"], getattr(self, "error", None)), ("completed", None))
+        saw = self.read("saw")[0]
+        left = saw["left_out"]["site"]
+        self.assertEqual((left["all_names"], left["count"], left["names"]), ("left_out.txt", len(more), more[:len(left["names"])]))
+        self.assertLess(len(left["names"]), 30)
+        self.assertEqual(saw["listed"].splitlines(), [*(f"site/{x}" for x in more[:30]), "(a name that may hold a credential)", "site/zoo/one.sh", "site/zoo/two?lines", "site/zoo/?"])
 
     def test_the_change_is_shown_without_keys_and_without_what_is_too_long(self):
         root = Path(self.enterContext(shared.shared.tempfile.TemporaryDirectory()))

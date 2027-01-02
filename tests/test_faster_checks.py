@@ -383,6 +383,24 @@ class Guards(Case):
             # Nothing else in this project is held up because that file cannot be read.
             self.assertEqual((self.run_it()["state"], self.main()), ("completed", NEW))
 
+    def test_a_file_in_a_repository_that_the_change_does_not_touch_counts_too(self):
+        """The checks of one repository can run a script of another one."""
+        self.turn()
+        root = self.c.home / "tools"
+        shared.repo(root, {"only-here.sh": "true\n"})
+        asked = dict(project="docs", expected=self.c.need("project", "docs")["rev"], name="tools", path=str(root))
+        self.c.call("project.extend", dict(asked, approve=self.c.call("project.extend", asked)["approve"]))
+        real = guardrail_look.export
+
+        def export(p, pins, root, most=20):
+            left = real(p, pins, root, most)
+            (root / "source/tools/only-here.sh").unlink()
+            return left
+        self.plan(works=[NEW.replace("test: {needs: build}", "test: {run: sh ../tools/only-here.sh}")])
+        with patch.object(guardrail_look, "export", export):
+            self.assertEqual(self.work()["cause"], "look_required")
+        self.assertEqual(self.c.need("second_look", self.ticket()["id"])["looks"][-1]["not_shown"], ["tools/only-here.sh: not in the source that could be read"])
+
     def test_a_fault_stays_a_fault_when_something_was_not_shown(self):
         self.turn()
         gap = dict(question="broken", what="The tests are skipped now.")
@@ -547,7 +565,7 @@ class Guards(Case):
     def test_what_gets_nowhere_is_given_up_unless_a_person_holds_it(self):
         self.turn()
         t, later = self.ticket(), 15 * DAY
-        for mark in (dict(hold=True), dict(authorized=True), dict(attempt="A")):
+        for mark in (dict(hold=True), dict(authorized=True), dict(attempt="A"), dict(state="suspended", cause="not_sent")):
             self.c.put("ticket", t["id"], dict(self.ticket(), **mark))
             self.assertEqual(self.turn(later)[0].get("end"), None, mark)
             self.c.put("ticket", t["id"], dict(self.ticket(), **{k: t.get(k) for k in mark}))
