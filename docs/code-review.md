@@ -2,6 +2,10 @@
 
 A green check can mean the reviewer was rate limited. For agent changes, a project can
 require a separate, signed answer covering every changed file at the reviewed commits.
+This is for a reviewer outside the factory. Inside it, [another agent looks at every
+finished change](ticket-start.md#another-agent-looks-at-every-finished-change) already, without
+a signature and only where tickets start by themselves.
+
 No provider is enabled by default. Millwright never orders a review, buys inference,
 posts to GitHub or grants access as a result of this configuration.
 
