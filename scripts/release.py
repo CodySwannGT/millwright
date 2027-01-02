@@ -283,15 +283,15 @@ def stored(home):
 def unanswered(home, detail, *, ended):
     """Hold the new version after a full check without a result. Any wrong answer it saved before still counts.
 
-    A program that ended by itself has all three answers saved, or one may be lost. One that reached the time limit can
-    still be at its last check. That one has no answer yet.
+    A program that ended by itself has exactly three answers saved, or one may be lost. One that reached the time limit
+    can still be at its last check. That one has no answer yet.
     """
     rows = stored(home)
     answers = rows[:-1] if rows and rows[-1][0] == "running" else rows
     wrong, _ = compare(answers)
     if wrong:
         raise Held("practice_check_failed", "; ".join(wrong))
-    if not (len(answers) == len(PRACTICE) if ended else 0 < len(rows) <= len(PRACTICE)):
+    if not 0 < len(rows) <= len(PRACTICE) or ended and len(answers) < len(PRACTICE):
         raise Held("practice_check_unclear", detail + ", and what they had answered is not certain")
     raise Held("practice_check_cut_off", detail)
 
