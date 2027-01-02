@@ -177,6 +177,17 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
   home as the call found it, the frozen clock, seeded IDs and each tracker request with its
   answer. A child process makes each call again in Rust and compares the result, the requests
   and every record and event after it (`twin::replay`).
+  `second_look` (1.40.70) is ported in full: `look` in `run`'s verify step, `judge` for the look's
+  own ticket, `schedule` in `tick`, and what `start.show`, `explain` and the brief say of it. A
+  report Rust cannot hold exactly is unusable here (`invalid_report`): a constant or a number
+  beyond 64 bits can never pass its checks in Python either, but Python would take a report in
+  UTF-16 or one with a lone surrogate in a finding. Its test runs one scenario of ten steps (a
+  change that is fine, one sent back and made again, two unusable reports, one nobody can tell, the
+  look switched off, `start.show` and `explain`) in two homes with stand-in agents
+  (`agents::fake`), and compares the tickets, the work's records and the order of every event
+  after each step. It found that delivery's temporary folders drew seeded IDs, which Python's
+  `tempfile` never does; they draw from the OS now. The same catch-up found that `signals.send`
+  never kept a pull request's `number` (Python has since #68); it does now.
 - `dispatch` resolves the home first, as `engine/controller.py` does with `Path(MW_HOME).resolve()`,
   so paths stored through a linked home name the real folder in both engines.
 

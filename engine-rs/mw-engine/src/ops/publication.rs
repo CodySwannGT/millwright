@@ -396,6 +396,31 @@ pub fn check_bases(
     Ok(())
 }
 
+const AGAIN: &str = "The change was checked again after its push. Send it again with git.publish, with the same arguments as before. Then the push and the text of the pull request name the check that counts.";
+
+/// `same_proof(proof, push)`.
+pub fn same_proof(proof: &Value, push: &Value) -> Result<(), Error> {
+    if !py::eq(item(proof, "run")?, item(push, "proof")?) {
+        return Err(Error::new("proof_required", "").with_next(AGAIN));
+    }
+    Ok(())
+}
+
+/// `requested(c, p, push)`: whether a pull request was sent for this push, through any of the
+/// project's routes.
+pub fn requested(c: &Store, p: &Value, push: &str) -> Result<bool, Error> {
+    for r in c.all("route")? {
+        if !py::eq(item(&r, "project")?, item(p, "id")?) {
+            continue;
+        }
+        let id = hash(&json!([c.instance, item(&r, "id")?, "pr", push]))?;
+        if c.get("effect", &id)?.is_some_and(|e| py::truthy(&e)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// `check_pull_request(c, effect)`: a confirmed push can precede the first PR send by an arbitrary
 /// interval. Returns `(ticket, repo)`.
 pub fn check_pull_request(c: &mut Store, effect: &Value) -> Result<(Value, Value), Error> {
@@ -415,9 +440,9 @@ pub fn check_pull_request(c: &mut Store, effect: &Value) -> Result<(Value, Value
     let proof = c.need_value("proof", item(&candidate, "id")?)?;
     let ok = py::truthy(item(&proof, "passed")?)
         && py::eq(item(&proof, "key")?, &key)
-        && py::eq(item(&proof, "run")?, item(effect, "proof")?)
         && py::eq(item(&proof, "verifier")?, &json!(c.instance));
     require(ok, "proof_required", "")?;
+    same_proof(&proof, effect)?;
     let current = head(c, &remote, item(effect, "ref")?)?;
     require(
         py::eq(&json!(current), item(effect, "sha")?),
@@ -521,7 +546,22 @@ pub fn review_plan(
         && !py::truthy(get(proof, "pending_prd")?)
         && py::truthy(get(item(proof, "plan")?, "review_only")?);
     require(ok, "review_proof", "")?;
-    let submitted = get(t, "review_submission")?.clone();
+    let mut submitted = get(t, "review_submission")?.clone();
+    let request = hash(&json!([c.instance, item(a, "route")?, "pr", eid]))?;
+    if py::truthy(&submitted) && !py::eq(item(&submitted, "proof")?, item(proof, "run")?) {
+        // It was approved together with its proof, so another proof needs another approval.
+        // Once a pull request may be out there, it cannot be taken back, and nothing is approved
+        // for a second time.
+        let sent = c
+            .get("effect", &request)?
+            .unwrap_or_else(|| json!({"state": "retry"}));
+        if !py::eq(item(&sent, "state")?, &json!("retry")) {
+            return Err(Error::new("review_changed", "").with_next(
+                "The change was checked again after its pull request was approved and sent. Settle that pull request by hand.",
+            ));
+        }
+        submitted = Value::Null;
+    }
     let blank = json!("");
     let repo = item(app, "repo")?;
     let mut plan = json!({
@@ -533,7 +573,7 @@ pub fn review_plan(
         "head": py::value::getitem_value(item(cand, "pins")?, repo)?,
         "base": py::value::getitem_value(item(cand, "bases")?, repo)?,
         "disclosure": body, "publication": eid,
-        "pull_request": hash(&json!([c.instance, item(a, "route")?, "pr", eid]))?,
+        "pull_request": request,
     });
     plan["plan_sha256"] = json!(hash(&plan)?);
     require(
@@ -979,11 +1019,11 @@ fn publish(c: &mut Store, a: &Value, r: &Value, p: &Value, ident: &str) -> Resul
         if a.get("approve").is_none() {
             return Ok(plan);
         }
-        require(
-            py::eq(&a["approve"], item(&plan, "plan_sha256")?),
-            "review_approval",
-            "",
-        )?;
+        if !py::eq(&a["approve"], item(&plan, "plan_sha256")?) {
+            return Err(Error::new("review_approval", "").with_next(
+                "The approval is for another plan. Repeat the call without `approve` to see the plan as it is now, and have that one approved.",
+            ));
+        }
         require(
             effect.is_some() == py::truthy(get(&t, "review_submission")?),
             "effect_conflict",
@@ -993,6 +1033,8 @@ fn publish(c: &mut Store, a: &Value, r: &Value, p: &Value, ident: &str) -> Resul
             check_bases(c, r, item(p, "branch")?, &cand, &upstream)?;
             let current = head(c, r, &json!(target))?;
             require(py::eq(&json!(current), &prior), "stale_remote", "")?;
+        }
+        if !py::eq(get(&t, "review_submission")?, &plan) {
             let updated = py::merge(&t, json!({"review_submission": plan}));
             put(
                 c,
@@ -1010,7 +1052,23 @@ fn publish(c: &mut Store, a: &Value, r: &Value, p: &Value, ident: &str) -> Resul
                 "effect_conflict",
                 "",
             )?;
-            found
+            if !py::eq(item(&found, "proof")?, item(&proof, "run")?) {
+                // The same commit, checked again. The record keeps both.
+                if !py::truthy(get(a, "route")?) && requested(c, p, &eid)? {
+                    return Err(Error::new("route_required", "").with_next(
+                        "A pull request was opened for this push. Name its `route` as well, so that its text names the check that counts.",
+                    ));
+                }
+                let mut earlier = py::iterate(py::get(&found, "earlier_proofs", &json!([]))?)?;
+                earlier.push(item(&found, "proof")?.clone());
+                let updated = py::merge(
+                    &found,
+                    json!({"proof": item(&proof, "run")?, "earlier_proofs": earlier}),
+                );
+                put(c, "git_effect", &eid, &updated, &Value::Null)?
+            } else {
+                found
+            }
         }
         None => {
             let data = json!({
@@ -1057,7 +1115,23 @@ fn publish(c: &mut Store, a: &Value, r: &Value, p: &Value, ident: &str) -> Resul
     };
     if py::truthy(get(a, "route")?) {
         let args = json!({"route": a["route"], "action": "pr", "key": eid, "body": body});
-        let sent = crate::call(c, "integrations.send", &args)?;
+        let request = hash(&json!([c.instance, a["route"], "pr", eid]))?;
+        let sent = c.get("effect", &request)?.filter(py::truthy);
+        let reworded = match &sent {
+            Some(sent)
+                if py::truthy(get(&effect, "earlier_proofs")?)
+                    && !py::eq(item(sent, "state")?, &json!("retry"))
+                    && !py::truthy(&target_review) =>
+            {
+                let route = c.need_value("route", &a["route"])?;
+                Some(signals::reword(c, &route, sent, &body)?)
+            }
+            _ => None,
+        };
+        let sent = match reworded {
+            Some(done) => done,
+            None => crate::call(c, "integrations.send", &args)?,
+        };
         let mut result = json!({"push": effect, "pull_request": sent});
         if py::truthy(&target_review) {
             c.checkpoint()?; // Preserve the recipient response even if the independent read fails.

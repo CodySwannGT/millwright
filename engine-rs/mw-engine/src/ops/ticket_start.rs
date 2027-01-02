@@ -845,9 +845,16 @@ pub fn reasons(
 /// `evidence(c, t)`: kept with the attempt, whose yes this work relied on.
 pub fn evidence(c: &Store, t: &Value) -> Result<Value, Error> {
     if let Some(Value::Object(given)) = t.get("consultation")
-        && let Some(prepares) = given.get("prepares")
+        && given.contains_key("prepares")
     {
-        return Ok(json!({"start": {"project": at(t, "project")?, "prepares": prepares}}));
+        let mut start = Map::new();
+        start.insert("project".into(), at(t, "project")?.clone());
+        for k in ["prepares", "judges"] {
+            if let Some(v) = given.get(k) {
+                start.insert(k.into(), v.clone());
+            }
+        }
+        return Ok(json!({"start": start}));
     }
     if truthy(&get(t, "authorized")?) {
         return Ok(json!({}));
@@ -1187,6 +1194,7 @@ fn show(c: &mut Store, a: &Value) -> Result<Value, Error> {
     out.insert("agent".into(), get(&rule, "agent")?);
     let pid = at(&p, "id")?.clone();
     out.insert("filling".into(), super::ticket_prepare::summary(c, &pid)?);
+    out.insert("look".into(), super::second_look::summary(c, &pid)?);
     out.insert("tell".into(), get(&rule, "tell")?);
     out.insert(
         "on_the_tickets".into(),
@@ -1205,8 +1213,8 @@ fn show(c: &mut Store, a: &Value) -> Result<Value, Error> {
 fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
     require(c.actor == c.role && c.role == "owner", "denied", "")?;
     let allowed = [
-        "project", "expected", "tickets", "limits", "waiting", "agent", "tell", "approve", "ready",
-        "hold", "authors",
+        "project", "expected", "tickets", "limits", "waiting", "agent", "look", "tell", "approve",
+        "ready", "hold", "authors",
     ];
     require(
         a.as_object()
@@ -1266,6 +1274,18 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
     } else if truthy(&agent) {
         // Kept for when tickets may start again. It is checked then.
         rule.insert("agent".into(), agent);
+    }
+    require(
+        py::get_opt(a, "look")?.is_none_or(Value::is_boolean),
+        "invalid_start",
+        "look takes true or false.",
+    )?;
+    let look = match py::get_opt(a, "look")? {
+        Some(v) => v.clone(),
+        None => get_or(&before, "look", json!(true))?,
+    };
+    if !truthy(&look) {
+        rule.insert("look".into(), json!(false));
     }
     let tell = match py::get_opt(a, "tell")? {
         Some(v) => v.clone(),
@@ -1379,7 +1399,11 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
             "Every ticket waits for an approval.".to_string()
         } else {
             let fills = if truthy(&get(&rule, "agent")?) {
-                " An agent fills in what a ticket leaves out."
+                if rule.get("look").is_some() {
+                    " An agent fills in what a ticket leaves out."
+                } else {
+                    " An agent fills in what a ticket leaves out, and looks at every finished change before it goes out."
+                }
             } else {
                 " A ticket that leaves something out waits for somebody to add it."
             };

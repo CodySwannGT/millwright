@@ -472,6 +472,27 @@ pub fn spare(c: &Store, t: &Value, id: &Value) -> Result<Value, Error> {
 
 /// `drafted(t)`: whether the ticket's saved draft is finished work that only has to move to a new
 /// base.
+/// `"judges" in a.get("start", {})`: the attempt looks at another ticket's change (second_look).
+fn judging(a: &Value) -> Result<bool, Error> {
+    py::within(&get_or(a, "start", json!({}))?, &s("judges"))
+}
+
+/// `goes_on(c, t, ws)`: put the saved draft into the new folder. Not when somebody else has
+/// changed the same file since and the work may start again.
+pub fn goes_on(c: &mut Store, t: &Value, ws: &Value) -> Result<bool, Error> {
+    match agents_restore(c, t, ws) {
+        Ok(_) => Ok(true),
+        Err(e)
+            if py::is_error(&e)
+                && (drafted(t)? || truthy(&get(t, "sent_back")?))
+                && e.code == "rebase_required" =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 pub fn drafted(t: &Value) -> Result<bool, Error> {
     Ok(truthy(&get(t, "checkpoint")?) && eq(&get(t, "drafted")?, at(t, "checkpoint")?))
 }
@@ -1009,12 +1030,15 @@ pub fn occupied(
     worker: &Value,
     reads: &mut QueueReads,
 ) -> Result<Vec<String>, Error> {
+    if standing::judges(t) {
+        return Ok(Vec::new()); // It works in the place of the ticket that waits for it.
+    }
     let sys = c.need("system", "instance")?;
     let w = need(c, "worker", worker)?;
     let active = reads.active(c)?;
     let mut here = Vec::new();
     for a in &active {
-        if !reach::out(a)? && !super::faults::rests(a)? {
+        if !reach::out(a)? && !super::faults::rests(a)? && !judging(a)? {
             here.push(a);
         }
     }
@@ -1232,9 +1256,14 @@ pub fn blockers_moving(
     if truthy(&get(t, "monitor")?) && !standing::current_advice(c, t)? {
         reasons.push("outcome_advice_inactive".into());
     }
+    let judges = standing::judges(t);
     if standing::prepares(t) {
         if !super::ticket_prepare::approved(c, t)? {
             reasons.push("prepare_not_approved".into());
+        }
+    } else if judges {
+        if !super::second_look::approved(c, t)? {
+            reasons.push("look_not_approved".into());
         }
     } else if standing::looks(t) && !standing::look_approved(c, t)? {
         reasons.push("look_not_approved".into());
@@ -1459,7 +1488,8 @@ pub fn blockers_moving(
     if !admit {
         return Ok(reasons);
     }
-    if truthy(at(&sys, "paused")?) {
+    if truthy(at(&sys, "paused")?) && !judges {
+        // That is part of work which was admitted before.
         reasons.push("paused".into());
     }
     let state = at(t, "state")?;
@@ -1508,18 +1538,20 @@ pub fn blockers_moving(
     if place.is_none() {
         reasons.extend(crowded);
     }
-    let running = reads.running(c)?;
-    let mut here = 0usize;
-    for x in &running {
-        if !truthy(&get(x, "place")?) {
-            here += 1;
+    if !judges {
+        let running = reads.running(c)?;
+        let mut here = 0usize;
+        for x in &running {
+            if !truthy(&get(x, "place")?) {
+                here += 1;
+            }
+        }
+        if ge(&json!(here), at(&sys, "slots")?)? && !truthy(&reach::checker(c, &p, t, &running)?) {
+            // Nowhere is there room to check one more.
+            reasons.push("ci_backpressure".into());
         }
     }
-    if ge(&json!(here), at(&sys, "slots")?)? && !truthy(&reach::checker(c, &p, t, &running)?) {
-        // Nowhere is there room to check one more.
-        reasons.push("ci_backpressure".into());
-    }
-    for x in &active {
+    for x in active.iter().filter(|_| !judges) {
         let o = need(c, "ticket", at(x, "ticket")?)?;
         if !eq(at(&o, "project")?, at(t, "project")?) {
             continue;
@@ -1912,6 +1944,7 @@ pub fn explain(
     if let (Value::Object(m), Value::Object(rest)) = (&mut out, rest) {
         m.extend(rest);
         m.extend(super::ticket_prepare::notes(c, t)?);
+        m.extend(super::second_look::shown(c, t)?);
         if truthy(&get(t, "noticed_in")?) {
             m.insert("noticed_in".into(), at(t, "noticed_in")?.clone());
         }
@@ -2532,6 +2565,9 @@ fn run_stages(
         if standing::prepares(&t) {
             return super::ticket_prepare::prepare(c, &t, slot);
         }
+        if standing::judges(&t) {
+            return super::second_look::judge(c, &t, slot);
+        }
         return advise(c, &t, slot);
     }
     if is(at(&t, "state")?, "planning") && truthy(&get(&t, "release_request")?) {
@@ -2554,22 +2590,14 @@ fn run_stages(
         let ws = crate::call(c, "git.prepare", params)?;
         let draft = drafted(&t)?;
         let mut finished = false;
-        if truthy(&get(&t, "checkpoint")?) {
-            let restored = agents_restore(c, &t, &ws).and_then(|_| {
-                let cp = need(c, "checkpoint", at(&t, "checkpoint")?)?;
-                Ok(draft
-                    && eq(at(&cp, "intent")?, at(slot, "intent")?)
-                    && eq(
-                        at(&need(c, "attempt", at(&cp, "attempt")?)?, "version")?,
-                        at(slot, "version")?,
-                    ))
-            });
-            match restored {
-                Ok(done) => finished = done,
-                // Both changed the same file. The work starts again from what landed.
-                Err(e) if py::is_error(&e) && draft && e.code == "rebase_required" => {}
-                Err(e) => return Err(e),
-            }
+        if truthy(&get(&t, "checkpoint")?) && goes_on(c, &t, &ws)? {
+            let cp = need(c, "checkpoint", at(&t, "checkpoint")?)?;
+            finished = draft
+                && eq(at(&cp, "intent")?, at(slot, "intent")?)
+                && eq(
+                    at(&need(c, "attempt", at(&cp, "attempt")?)?, "version")?,
+                    at(slot, "version")?,
+                );
         }
         let mut spared = json!({});
         if draft {
@@ -2609,13 +2637,11 @@ fn run_stages(
     if is(at(&t, "state")?, "implementing") {
         current(c, tid)?;
         let candidate = crate::call(c, "git.commit", params)?;
-        t = transition(
-            c,
-            &t,
-            "verifying",
-            &s("candidate committed"),
-            json!({"candidate": at(&candidate, "id")?, "checkpoint": null}),
-        )?;
+        let mut fields = json!({"candidate": at(&candidate, "id")?, "checkpoint": null});
+        if truthy(&get(&t, "sent_back")?) {
+            fields["sent_back"] = Value::Null;
+        }
+        t = transition(c, &t, "verifying", &s("candidate committed"), fields)?;
         c.checkpoint()?;
         if is(until, "commit") {
             return Ok(t);
@@ -2663,6 +2689,26 @@ fn run_stages(
                 &why,
                 json!({"evidence": at(&proof, "evidence")?}),
             );
+        }
+        if let Some(found) = super::second_look::look(c, &t, slot)? {
+            current(c, tid)?; // Time has passed.
+            t = need(c, "ticket", tid)?;
+            if is(at(&found, "state")?, "wrong") {
+                // Ready-made edits are made for the base, not for a change that is there already.
+                let draft = if truthy(&get(&t, "edits")?) {
+                    Value::Null
+                } else {
+                    left(c, &t, slot)?
+                };
+                let sent = truthy(&draft);
+                return finish(
+                    c,
+                    slot,
+                    "repair",
+                    &s("second_look"),
+                    json!({"checkpoint": draft, "sent_back": sent}),
+                );
+            }
         }
         t = transition(
             c,
@@ -2760,7 +2806,7 @@ pub fn alive(pid: &Value) -> Result<bool, Error> {
     }
 }
 
-const CLOSED: &[&str] = &["completed", "cancelled", "rejected"];
+pub const CLOSED: &[&str] = &["completed", "cancelled", "rejected"];
 /// Seconds between two looks at whether it is this ticket's turn.
 const TURN: u64 = 5;
 const MOVED: &[&str] = &["stale_base", "nonlinear_release", "stacked"];
@@ -4292,12 +4338,13 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
             "ticket_prepare.schedule",
             super::ticket_prepare::schedule,
         )?;
+        faults::step(c, "second_look.schedule", super::second_look::schedule)?;
         faults::step(c, "ticket_voice.schedule", super::ticket_voice::schedule)?;
         let mut eligible = Vec::new();
         let mut reads = QueueReads::default();
         let mut here = Vec::new();
         for a in reads.active(c)? {
-            if eq(at(&a, "worker")?, &s("local")) && !faults::rests(&a)? {
+            if eq(at(&a, "worker")?, &s("local")) && !faults::rests(&a)? && !judging(&a)? {
                 here.push(a);
             }
         }

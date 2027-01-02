@@ -1,0 +1,27 @@
+{
+ "tickets": {
+  "Saturday hours": {"file": "hours.html", "contains": "Saturday 9-13", "instructions": "Add Saturday. We open 9 to 13.",
+                     "works": ["Friday 9-17\nSaturday 9-13\n"], "looks": [{}]},
+  "About page": {"file": "about.html", "contains": "About us", "instructions": "Say who we are.",
+                 "works": ["About us\n", "About us\nWe bake bread.\n"],
+                 "looks": [{"asked": "wrong", "findings": [{"question": "asked", "file": "site/about.html", "what": "It does not say\n what we do."}]}, {}]},
+  "Contact page": {"file": "contact.html", "contains": "Call", "instructions": "Give our number.",
+                   "works": ["Call 555\n"], "looks": ["not json", "{\"ticket\": \"@TICKET@\", \"asked\": \"fine\"}"]},
+  "Team page": {"file": "team.html", "contains": "Team", "instructions": "List the team.",
+                "works": ["Team: Sam\n"], "looks": [{"broken": "cannot_tell"}]},
+  "Jobs page": {"file": "jobs.html", "contains": "Jobs", "instructions": "Say we hire.",
+                "works": ["Jobs: none\n"], "looks": [{}]}
+ },
+ "steps": [
+  {"do": "run", "title": "Saturday hours", "clock": 4000000100},
+  {"do": "run", "title": "About page", "clock": 4000000200},
+  {"do": "explain", "title": "About page"},
+  {"do": "run", "title": "About page", "clock": 4000000300},
+  {"do": "run", "title": "Contact page", "clock": 4000000400},
+  {"do": "run", "title": "Team page", "clock": 4000000500},
+  {"do": "look", "value": false, "clock": 4000000600},
+  {"do": "run", "title": "Jobs page", "clock": 4000000700},
+  {"do": "show"},
+  {"do": "explain", "title": "About page"}
+ ]
+}

@@ -265,6 +265,7 @@ password or key wherever it is used, and answer without it.";
 const ELSEWHERE: &str = "This waits for a decision that the people who run the factory were asked for. There is nothing to do here.";
 const STOPPED: &str = "An agent began with this and could not finish it (`{}`). Somebody who runs the factory has to look at it.";
 const CUT_OFF: &str = "Work on this was cut off and does not go on by itself, because {}. Somebody who runs the factory has to look at it.";
+const LOOKED: &str = "An agent made this change, and another agent found something wrong with it each time, so nothing went out. Somebody who runs the factory has to look at it. What was found is kept there.";
 const CHECK: &str = "The change for this is ready, but a check of this project can never pass, whatever anybody changes (`{}`). Somebody who runs the factory has to correct that check. Then this goes on by itself.";
 const APPROVAL: &str = "This needs a yes from the people who run the factory before work starts, because {}. There is nothing to do here.";
 const BIG: [(&str, &str); 3] = [
@@ -906,6 +907,9 @@ fn said(
                 let names: Vec<String> = rows.iter().map(|row| py::str(&row["check"])).collect();
                 return Ok((format(CHECK, &json!(names.join("`, `"))), Map::new()));
             }
+        }
+        if is(at(t, "cause")?, "second_look") {
+            return Ok((LOOKED.into(), Map::new()));
         }
         let words = match cut_off::why(c, t)? {
             Some(cut) => format(CUT_OFF, &json!(cut_off::meaning(cut))),

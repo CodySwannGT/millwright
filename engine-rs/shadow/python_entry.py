@@ -54,6 +54,7 @@ import delivery_checks  # noqa: E402
 import metric_events  # noqa: E402
 import outside  # noqa: E402
 import secrets  # noqa: E402
+import second_look  # noqa: E402
 import work  # noqa: E402
 
 # Idle processor time is never reproducible either: both sides read the comparison second, as
@@ -65,6 +66,8 @@ metric_events.idle_seconds = lambda: float(os.environ["MW_SHADOW_CLOCK"])
 # shadow builds): pinned for those modules only, since other code waits on the real clocks.
 work.os = _pinned(os, getpid=lambda: 4194302)
 cut_off.os = _pinned(os, getpid=lambda: 4194302)
+# A second look is for the process that waits for it (the lease's driver above).
+second_look.os = _pinned(os, getpid=lambda: 4194302)
 delivery.time = _pinned(time, monotonic=lambda: 0.0)
 # A test's run times itself in delivery_checks (test_command's elapsed, which check.baseline
 # reports), and its budget deadline comes from delivery's clock above: both read the same one.

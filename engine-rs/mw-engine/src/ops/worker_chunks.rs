@@ -82,10 +82,6 @@ fn agents_workspace_tree(w: &Value) -> Result<Value, Error> {
     super::agents::workspace_tree(w, None)
 }
 
-fn agents_restore(c: &mut Store, t: &Value, w: &Value) -> Result<(), Error> {
-    super::agents::restore(c, t, w)
-}
-
 /// `ops_health.limits(c, a)`.
 pub fn ops_health_limits(c: &mut Store, a: &Value) -> Result<Value, Error> {
     Ok(Value::Object(super::ops_health::limits(c, a)?))
@@ -425,7 +421,7 @@ pub fn checkout(c: &mut Store, a: &Value) -> Result<Value, Error> {
         &json!({"ticket": at(&ticket, "id")?, "attempt": at(&x, "id")?, "chunk_limit": limit}),
     )?;
     if py::truthy(&get(&ticket, "checkpoint")?) {
-        agents_restore(c, &ticket, &w)?;
+        super::work::goes_on(c, &ticket, &w)?;
     }
     let raw = inventory(&w, bound)?;
     let peak = economy::check_storage(c, &xid, at(&w, "paths")?)?;

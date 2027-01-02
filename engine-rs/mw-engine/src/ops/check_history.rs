@@ -138,13 +138,14 @@ pub fn current(c: &Store, p: &Value) -> Result<Vec<(String, Value)>, Error> {
 
 /// `status(c, p)`: for the report: what was read, when, and what stood out.
 pub fn status(c: &Store, p: &Value) -> Result<Value, Error> {
-    const SHOWN: [&str; 8] = [
+    const SHOWN: [&str; 9] = [
         "state",
         "at",
         "why",
         "enough",
         "wait_minutes",
         "machine_wait",
+        "waiting_for",
         "noticed",
         "not_read",
     ];
