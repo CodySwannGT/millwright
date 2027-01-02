@@ -10,9 +10,12 @@
 #   most of these tests as well, but with a newer Python and with all of those at hand.
 # - linux_suite.py is the release's own runner. The release can compare it, and this file, with its own copies.
 #
-# What a change could do to its own result, and what stands against it: code of the change runs only in containers, without
-# network. What is used after the build is put aside before it, because the build can write into the source folder. The
-# transcript is written outside the container and keeps every line of every test, so a reader need not believe a summary.
+# What a change could do to its own result, and what stands against it:
+# - Everything that reads the change runs in containers. That includes npm and cargo while they fetch: their settings are
+#   files of the change, and can name programs to run. The build and the tests have no network.
+# - A container sees only the folder that it has to fill. What judges the change is taken from the commit before the first
+#   container starts, and lies where none of them can write.
+# - The transcript is written outside the container and keeps every line of every test. A reader need not believe a summary.
 name: Linux release tests
 on:
   push:
@@ -27,6 +30,7 @@ concurrency:
 env:
   # rustc 1.93.1. early-build.yml and the release name the same image. Change all three together.
   LINUX_IMAGE: rust@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31
+  NPM_IMAGE: node@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 # 24-bookworm-slim, only to fetch
 defaults:
   run:
     shell: bash # Also fails when only the first part of a pipe does.
@@ -39,19 +43,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Put aside what is used after the build
+      - name: Put aside what judges the change
         run: |
           mkdir -p "$RUNNER_TEMP/aside" "$RUNNER_TEMP/out"
-          cp .github/linux_suite.py .github/linux_tests.txt scripts/release.py "$RUNNER_TEMP/aside/"
-      - name: Fetch what the build and the tests need, which runs no code of the change
+          for file in .github/linux_suite.py .github/linux_tests.txt scripts/release.py; do
+            git show "HEAD:$file" > "$RUNNER_TEMP/aside/${file##*/}"
+          done
+      - name: Fetch what the build and the tests need
         run: |
           work="$RUNNER_TEMP/work"
-          mkdir -p "$work/age"
-          npm ci --ignore-scripts --no-audit --no-fund
-          docker pull -q "$LINUX_IMAGE"
+          mkdir -p "$work/age" "$work/vendor"
+          docker pull -q "$LINUX_IMAGE" & docker pull -q "$NPM_IMAGE"
+          wait $!
+          docker run --rm -v "$PWD:/build/source" -w /build/source "$NPM_IMAGE" npm ci --ignore-scripts --no-audit --no-fund
           printf '%s\n' '[source.crates-io]' 'replace-with = "vendored-sources"' '' \
             '[source.vendored-sources]' 'directory = "/work/vendor"' > "$work/frozen.toml"
-          docker run --rm -v "$PWD:/build/source:ro" -v "$work:/work" -w /build/source "$LINUX_IMAGE" \
+          docker run --rm -v "$PWD:/build/source:ro" -v "$work/vendor:/work/vendor" -w /build/source "$LINUX_IMAGE" \
             sh -ec 'git config --global --add safe.directory /build/source; cargo vendor -q --locked /work/vendor >/dev/null'
           curl --fail --silent --show-error --retry 2 --max-time 30 \
             https://deb.debian.org/debian/pool/main/a/age/age_1.1.1-1+b3_amd64.deb -o "$work/age.deb"
