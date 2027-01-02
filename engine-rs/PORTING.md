@@ -238,7 +238,7 @@ that removes the Python engine. That release's entry must tell auditors and oper
   scenarios against both while the Python file exists.
 - **Operator scripts** (`scripts/*.py`) move into the binary the same way, one script or one
   coupled pair per commit. `millwright ci baseline` and `ci observe` run `src/ci.rs` (from
-  `scripts/ci_baseline.py` and `scripts/ci_outcomes.py` as of 1.40.56); `MW_ENGINE=python` still
+  `scripts/ci_baseline.py` as of 1.40.56 and `scripts/ci_outcomes.py` as of 1.40.66); `MW_ENGINE=python` still
   runs the scripts, which `scripts/ci_collect.py` also imports. `src/argparse.rs` reproduces the argparse
   behaviour they rely on, help layout included (without Python's terminal colours).
   `tests/test_ci_engines.py` runs every case through both on twin homes, with a stand-in `gh`
@@ -342,3 +342,33 @@ that removes the Python engine. That release's entry must tell auditors and oper
 - **Following Python changes:** `ported.json` pins the SHA-256 of the Python file behind each port
   (`tools/pin-sources.py`), and `cargo test` fails when one changes. After merging main, port each
   listed change, prove it with the module's vectors and shadow fixtures, then re-pin that file.
+- **Faults (1.40.65 `engine/faults.py`):** `ops/faults.rs` keeps the place a fault was made as the
+  Rust file and line (`work.rs:812`), taken from `mw_store::Error::at` (`#[track_caller]` on
+  `Error::new` and `Error::raised`); Python keeps the last engine frame of its traceback. A fault
+  noted by one engine therefore names another place than the same fault noted by the other. Both
+  name engine source only. `faults::aside` is `apart` where nothing reads the outcome.
+- **Checks that ran (1.40.66 `engine/check_history.py`):** Rust ports what the readiness and
+  guardrail reports read (`status`, `current`, `sources`). `guardrail.history`, which reads a
+  project's GitHub run history over the network and saves a summary, is not among the Rust
+  `guardrails` operations, so Python serves it. Its folder and refresh, and
+  `recommended_level.save`, are used only by `guardrail_look`, which is routed.
+- **Adding a repository (`millwright enroll --add`, 1.40.65):** `src/enroll.rs` ports `extend`.
+  When the controller refuses the repository after the approval, the refusal prints the host's
+  `stops`, `count` and `effect` read as exact JSON; a value serde cannot hold there (the approval
+  has had its effect) becomes `operator_input_or_transport_error`. The host sends neither.
+- **`millwright ci history`** (1.40.66, `scripts/ci_history.py`) still runs the script under both
+  engines; it is a step-4 port of its own.
+- **The `work` shadow on a tmpfs `TMPDIR`:** economy's storage limit wants 4 GiB free under the
+  home. Where `TMPDIR` is a smaller tmpfs (as on t3os-1's `/dev/shm`), the `work` shadow fails
+  on that limit under both engines. That is the machine, not a difference between the engines:
+  with `TMPDIR` on disk under `/tmp` it passes (claims 14/14, slots 23/23). The `claims` fixture
+  also moves a folder out of `/tmp`, so `TMPDIR` must be on the same filesystem as `/tmp`.
+- **A project's `gaps` as a list (1.40.65 `project_extend.unread`):** `gaps` maps each
+  repository that could not be read to why, as `project.adopt` and `project.extend` have always
+  written it. `unread` fails with `AttributeError` on a list, which no stored project holds, and
+  Rust does the same. The readiness vectors keep that malformed case and add the real shapes: a
+  repository that could not be read, and one that joined later (`needs_a_newer_version`).
+- **A ticket without a role (1.40.65 `ticket_investigation.current`):** `current` now asks
+  `ticket_start.steady` for a ticket with an episode, which reads `t["role"]`. `work.submit` always
+  sets a role, so only malformed tickets fail there (`KeyError`, in both engines). The vectors
+  keep those cases and add the same tickets with a role.

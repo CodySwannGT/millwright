@@ -10,7 +10,7 @@
 //! the agent. Claiming the ticket again asks everything anew, so what the change forbids does not
 //! start.
 
-use super::{knowledge, readiness, work};
+use super::{faults, knowledge, readiness, work};
 use crate::py::{self, at, truthy};
 use mw_store::{Error, Store, driver_pid, monotonic_ns, now};
 use serde_json::{Value, json};
@@ -28,6 +28,9 @@ pub const CUT: [&str; 5] = [
 ];
 /// Seconds between two signs of life.
 pub const BEAT: i64 = 10;
+/// A program that does not end by then no longer holds up its ticket. Its result is refused
+/// anyway.
+pub const HANGS: i64 = 3600;
 /// An older version left such work lying. What is older may have been done by hand since.
 pub const RECENT: i64 = 7 * 86400;
 /// A ticket that is cut off again and again may be the reason for it.
@@ -98,8 +101,15 @@ pub fn why(c: &Store, t: &Value) -> Result<Option<&'static str>, Error> {
     }
     if c.get_value("workspace", at(&last, "id")?)?
         .is_some_and(|w| truthy(&w))
-        && !truthy(get(t, "checkpoint")?)
+        && !py::eq(
+            get(
+                &record_or_empty(c, "checkpoint", get(t, "checkpoint")?)?,
+                "attempt",
+            )?,
+            at(&last, "id")?,
+        )
     {
+        // Also when the draft of an earlier run is still there. It lacks what this one did.
         return Ok(Some("draft_not_saved"));
     }
     if py::lt(
@@ -125,6 +135,43 @@ pub fn why(c: &Store, t: &Value) -> Result<Option<&'static str>, Error> {
 
 fn pulse_path(c: &Store, id: &str) -> PathBuf {
     c.home.join("pulse").join(id)
+}
+
+/// `int((c.home / "pulse" / id).read_text())`, or None when it cannot be read.
+fn last_beat(path: &PathBuf) -> Option<i64> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| crate::pylib::http_client::py_int(&text))
+        .and_then(|n| i64::try_from(n).ok())
+}
+
+/// `_there(c, x)`: whether the program of this run still leaves its sign of life. Its number
+/// alone says nothing: after a restart another program may have it.
+fn there(c: &Store, x: &Value) -> Result<bool, Error> {
+    let id = at(x, "id")?
+        .as_str()
+        .ok_or_else(|| Error::raised("TypeError"))?;
+    let Some(last) = last_beat(&pulse_path(c, id)) else {
+        return Ok(false);
+    };
+    Ok((monotonic_ns() - last).abs() < 3 * BEAT * 1_000_000_000 && work::alive(at(x, "driver")?)?)
+}
+
+/// `ending(c, t)`: whether the run that was cut off has not noticed it yet, for example just after
+/// the machine woke up. Its program may still check something or write into its folder.
+pub fn ending(c: &Store, t: &Value) -> Result<bool, Error> {
+    let last = record_or_empty(c, "attempt", get(t, "last_attempt")?)?;
+    Ok(at(t, "state")? == "suspended"
+        && cut(at(t, "cause")?)?
+        && !truthy(get(t, "attempt")?)
+        && py::lt(
+            &json!(now()),
+            &py::add(
+                py::get_opt(&last, "ended")?.unwrap_or(&json!(0)),
+                &json!(HANGS),
+            )?,
+        )?
+        && there(c, &last)?)
 }
 
 fn beat(path: &PathBuf) {
@@ -194,11 +241,12 @@ pub fn idle(c: &Store, x: Value, reason: &Value, when: &Value) -> Result<Value, 
         .ok_or_else(|| Error::raised("TypeError"))?
         .to_string();
     let path = pulse_path(c, &id);
-    let last = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| crate::pylib::http_client::py_int(&text))
-        .and_then(|n| i64::try_from(n).ok());
-    let _ = std::fs::remove_file(&path);
+    let last = last_beat(&path);
+    let mine = py::eq(get(&x, "driver")?, &json!(driver_pid()));
+    let seen = there(c, &x)?;
+    if mine || !seen {
+        let _ = std::fs::remove_file(&path); // Otherwise `ending` still needs it.
+    }
     let r = c.need("reservation", &id)?;
     let Some(started) = r.as_object().and_then(|m| m.get("started_ns")).cloned() else {
         return Ok(x);
@@ -209,10 +257,7 @@ pub fn idle(c: &Store, x: Value, reason: &Value, when: &Value) -> Result<Value, 
     // This clock stands still while the machine sleeps, and starts anew when the machine does.
     let clock = monotonic_ns();
     let mut until = at(&x, "reserved_until")?.clone();
-    let driver = get(&x, "driver")?;
-    let there = py::eq(driver, &json!(driver_pid()))
-        || (last.is_some_and(|l| (clock - l).abs() < 3 * BEAT * 1_000_000_000)
-            && work::alive(at(&x, "driver")?)?);
+    let there = mine || seen;
     if there || last.is_some() {
         let seen = match last {
             Some(l) if !there => clock.max(l + BEAT * 1_000_000_000),
@@ -259,49 +304,62 @@ pub fn idle(c: &Store, x: Value, reason: &Value, when: &Value) -> Result<Value, 
 }
 
 /// `resume(c)`: work that was cut off, and nothing speaks against it, goes on.
-pub fn resume(c: &Store) -> Result<(), Error> {
+pub fn resume(c: &mut Store) -> Result<(), Error> {
     for t in c.all("ticket")? {
-        // An examination and the filling in of a ticket start anew by their own rules. So does a
-        // comparison of agents.
-        if at(&t, "state")? != "suspended"
-            || !cut(at(&t, "cause")?)?
-            || at(&t, "role")? != "implementation"
-            || truthy(get(&t, "experiment")?)
-            || why(c, &t)?.is_some()
-            || readiness::qualification_project(c, &c.need_value("project", at(&t, "project")?)?)?
-        {
+        if at(&t, "state")? != "suspended" {
             continue;
         }
-        let last = c.need_value("attempt", at(&t, "last_attempt")?)?;
-        if truthy(get(&last, "launching")?) {
-            // Its container is gone, so its folder is free.
-            let mut data = last
-                .as_object()
-                .cloned()
-                .ok_or_else(|| Error::raised("TypeError"))?;
-            data.insert("launching".into(), json!(false));
-            let id = at(&last, "id")?
-                .as_str()
-                .ok_or_else(|| Error::raised("TypeError"))?
-                .to_string();
-            c.put("attempt", &id, &data, None)?;
-        }
-        // A change that was already being checked is finished work. It needs no agent again,
-        // unless what it had to keep to has changed since.
-        let draft = record_or_empty(c, "checkpoint", get(&t, "checkpoint")?)?;
-        let version = py::get_opt(&t, "version")?.cloned().unwrap_or(json!(0));
-        let candidate = get(&draft, "candidate")?;
-        let finished = truthy(candidate)
-            && py::eq(candidate, get(&t, "candidate")?)
-            && py::eq(at(&last, "version")?, &version)
-            && py::eq(at(&last, "intent")?, &knowledge::pins(c, &t, None)?);
-        let fields = if finished {
-            json!({"drafted": at(&t, "checkpoint")?})
-        } else {
-            json!({})
-        };
-        work::transition(c, &t, "ready", &json!("it was cut off and goes on"), fields)?;
+        let id = py::str(at(&t, "id")?);
+        faults::aside(c, "ticket", &id, |c| go_on(c, &t))?;
     }
+    Ok(())
+}
+
+fn go_on(c: &mut Store, t: &Value) -> Result<(), Error> {
+    // An examination and the filling in of a ticket start anew by their own rules. So does a
+    // comparison of agents.
+    if !cut(at(t, "cause")?)?
+        || at(t, "role")? != "implementation"
+        || truthy(get(t, "experiment")?)
+        || why(c, t)?.is_some()
+        || readiness::qualification_project(c, &c.need_value("project", at(t, "project")?)?)?
+    {
+        return Ok(());
+    }
+    if ending(c, t)? {
+        c.wake_by(now() + BEAT);
+        return Ok(());
+    }
+    let last = c.need_value("attempt", at(t, "last_attempt")?)?;
+    let id = at(&last, "id")?
+        .as_str()
+        .ok_or_else(|| Error::raised("TypeError"))?
+        .to_string();
+    let _ = std::fs::remove_file(pulse_path(c, &id));
+    if truthy(get(&last, "launching")?) {
+        // Its container is gone, so its folder is free.
+        let mut data = last
+            .as_object()
+            .cloned()
+            .ok_or_else(|| Error::raised("TypeError"))?;
+        data.insert("launching".into(), json!(false));
+        c.put("attempt", &id, &data, None)?;
+    }
+    // A change that was already being checked is finished work. It needs no agent again, unless
+    // what it had to keep to has changed since.
+    let draft = record_or_empty(c, "checkpoint", get(t, "checkpoint")?)?;
+    let version = py::get_opt(t, "version")?.cloned().unwrap_or(json!(0));
+    let candidate = get(&draft, "candidate")?;
+    let finished = truthy(candidate)
+        && py::eq(candidate, get(t, "candidate")?)
+        && py::eq(at(&last, "version")?, &version)
+        && py::eq(at(&last, "intent")?, &knowledge::pins(c, t, None)?);
+    let fields = if finished {
+        json!({"drafted": at(t, "checkpoint")?})
+    } else {
+        json!({})
+    };
+    work::transition(c, t, "ready", &json!("it was cut off and goes on"), fields)?;
     Ok(())
 }
 
@@ -356,11 +414,18 @@ ticket("experiment", experiment="e1")
 ticket("foreman", role="foreman")
 ticket("qualifying", project="managed")
 ticket("ready", state="ready")
+# Its program is still there: the test that runs both engines, with a fresh sign of life.
+import os, time
+ticket("ending", attempt=dict(ended=T - 60, driver=os.getppid()))
+(home / "pulse").mkdir(mode=0o700, exist_ok=True)
+(home / "pulse" / "x-ending").write_text(str(time.monotonic_ns()))
+ticket("hung", attempt=dict(ended=T - 3600, driver=os.getppid()))
+(home / "pulse" / "x-hung").write_text(str(time.monotonic_ns()))
 c.unlock()
 c.close()
 "#;
 
-    const TICKETS: [&str; 22] = [
+    const TICKETS: [&str; 24] = [
         "ok",
         "intent",
         "drafted",
@@ -383,6 +448,8 @@ c.close()
         "qualifying",
         "ready",
         "none",
+        "ending",
+        "hung",
     ];
 
     fn after(c: &Store) -> Value {
@@ -416,7 +483,7 @@ c.close()
              (c.get('attempt', t['last_attempt']) or {{}}).get('launching')] for t in c.all('ticket')]))\n"
         );
         let want = twin.python_at(&code, now());
-        let c = twin.store();
+        let mut c = twin.store();
         let mut got = Vec::new();
         for i in TICKETS {
             let t = c
@@ -425,7 +492,7 @@ c.close()
                 .unwrap_or(json!({"state": "ready"}));
             got.push(show(why(&c, &t).map(|w| json!(w))));
         }
-        got.push(show(resume(&c).map(|()| Value::Null)));
+        got.push(show(resume(&mut c).map(|()| Value::Null)));
         got.push(after(&c));
         assert_eq!(want, got);
         let text = Value::Array(got).to_string();

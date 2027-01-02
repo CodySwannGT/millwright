@@ -1055,13 +1055,27 @@ fn lost(
 
 // ---- Where intake stands.
 
-/// `_streak(rows)`.
-fn streak(rows: &[Value]) -> Result<i64, Error> {
+/// `p.get("joined", ())`: the repositories that joined the project after it began.
+fn joined_repos(p: &Value) -> Result<Vec<String>, Error> {
+    match p.get("joined") {
+        None => Ok(Vec::new()),
+        Some(Value::Object(m)) => Ok(m.keys().cloned().collect()),
+        Some(_) => Err(Error::raised("TypeError")),
+    }
+}
+
+/// `_streak(rows, joined)`: clean rounds in a row, as far back as each of them had every
+/// repository that the project has now.
+fn streak(rows: &[Value], joined: &[String]) -> Result<i64, Error> {
     let mut count = 0;
     let empty = json!({});
     for row in rows.iter().rev() {
         let grade = py::get(row, "grade", &empty)?;
         if py::truthy(py::get(grade, "clean", &Value::Null)?) {
+            let pins = obj(py::at(row, "pins")?)?;
+            if joined.iter().any(|name| !pins.contains_key(name)) {
+                break;
+            }
             count += 1;
         } else if py::truthy(py::get(row, "grade", &Value::Null)?)
             || (py::truthy(py::get(row, "attempts", &Value::Null)?)
@@ -1084,8 +1098,8 @@ struct Verdict {
 
 /// `_verdict(rows, asked)`: evidence only. What a session says about its own readiness never
 /// enters here.
-fn verdict(rows: &[Value], asked: &[Value]) -> Result<Verdict, Error> {
-    let streak = streak(rows)?;
+fn verdict(rows: &[Value], asked: &[Value], joined: &[String]) -> Result<Verdict, Error> {
+    let streak = streak(rows, joined)?;
     let mut blocking = Vec::new();
     for q in asked {
         if is(py::at(q, "state")?, "open") && is(py::at(q, "importance")?, "high") {
@@ -1145,7 +1159,7 @@ pub fn ready(c: &Store, p: &Value) -> Result<Option<Value>, Error> {
     if rows.is_empty() {
         return Ok(None);
     }
-    let v = verdict(&rows, &questions(c, pid(p)?)?)?;
+    let v = verdict(&rows, &questions(c, pid(p)?)?, &joined_repos(p)?)?;
     let Some(last) = v.last.filter(|_| v.done) else {
         return Ok(None);
     };
@@ -1263,6 +1277,34 @@ fn past_places(rows: &[Value]) -> Result<Value, Error> {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// `_untried(p, record, rows)`: repositories that joined the project, as long as no session was
+/// graded on work in them.
+fn untried(p: &Value, record: &Value, rows: &[Value]) -> Result<Vec<String>, Error> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut graded = Vec::new();
+    for r in rows {
+        if py::truthy(py::get(r, "grade", &Value::Null)?) {
+            graded.extend(py::iterate(py::at(r, "tasks")?)?);
+        }
+    }
+    let mut tried = HashSet::new();
+    for t in tasks_of(record)? {
+        let id = py::at(&t, "id")?;
+        if graded.iter().any(|g| py::eq(g, id)) {
+            tried.insert(text(py::at(&t, "repo")?)?.to_string());
+        }
+    }
+    let mut out: Vec<String> = joined_repos(p)?
+        .into_iter()
+        .filter(|name| !tried.contains(name))
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn steps(
     live: Option<&Value>,
     v: &Verdict,
@@ -1272,6 +1314,7 @@ fn steps(
     unchecked: &[Value],
     old: bool,
     allowed: &[Value],
+    untried: &[String],
 ) -> Result<Vec<Value>, Error> {
     let mut out = Vec::new();
     if let Some(live) = live {
@@ -1326,9 +1369,13 @@ fn steps(
     }
     let short = (NEEDED - v.streak).max(1) * PER_ROUND as i64 - unseen as i64;
     if due && short > 0 {
-        out.push(
-            json!({"do": "tasks", "owner": "agent", "count": short, "why": words::step("tasks")}),
-        );
+        let mut row =
+            json!({"do": "tasks", "owner": "agent", "count": short, "why": words::step("tasks")});
+        if !untried.is_empty() {
+            row["repositories"] = json!(untried);
+            row["why"] = json!(format!("{} {}", words::NEW, words::step("tasks")));
+        }
+        out.push(row);
     }
     if due && unseen >= PER_ROUND && live.is_none() {
         let why = if !v.unheard.is_empty() {
@@ -1395,7 +1442,9 @@ pub fn status(c: &Store, p: &Value) -> Result<Value, Error> {
     let pins = evidence::pins(p)?;
     let places = placed(c, p, &record, &pins)?;
     let lost = lost(c, p, &record, &pins, &places)?;
-    let v = verdict(&rows, &asked)?;
+    let joined = joined_repos(p)?;
+    let untried = untried(p, &record, &rows)?;
+    let v = verdict(&rows, &asked, &joined)?;
     let unseen = unseen(&record, &rows)?;
     let live = live(&rows)?;
     let old = match (&v.last, v.done) {
@@ -1423,8 +1472,12 @@ pub fn status(c: &Store, p: &Value) -> Result<Value, Error> {
         _ => Vec::new(),
     };
     let stale = old || !lost.is_empty() || places.iter().any(|(_, s)| *s == "conflict");
+    // It was ready with the repositories it had then.
+    let grown = !v.done && !joined.is_empty() && verdict(&rows, &asked, &[])?.done;
     let state = if rows.is_empty() {
         "not_started"
+    } else if grown {
+        "recheck"
     } else if !v.done {
         "in_progress"
     } else if stale {
@@ -1502,6 +1555,7 @@ pub fn status(c: &Store, p: &Value) -> Result<Value, Error> {
         &unchecked,
         old,
         &allowed,
+        &untried,
     )?;
     let summaries: Vec<Value> = rows.iter().map(summary).collect::<Result<_, _>>()?;
     let past = past_places(&rows)?;
@@ -1517,6 +1571,7 @@ pub fn status(c: &Store, p: &Value) -> Result<Value, Error> {
             "tasks",
             json!({"rev": py::at(&record, "rev")?, "chosen": tasks_of(&record)?.len(), "untried": unseen.len()}),
         ),
+        ("untested_repositories", json!(untried)),
         ("questions", Value::Object(counts)),
         ("past", past),
         ("untested_pages", json!(untested)),
@@ -2088,6 +2143,7 @@ fn fresh_work(p: &Value, rows: &[Value], tasks: &[Value]) -> Result<Vec<Value>, 
             continue;
         }
         let head = format!("refs/heads/{}", text(py::at(p, "branch")?)?);
+        let was_read = read.contains_key(repo);
         let since = read
             .get(repo)
             .map(|v| Ok::<_, Error>(format!("^{}", text(v)?)))
@@ -2105,6 +2161,11 @@ fn fresh_work(p: &Value, rows: &[Value], tasks: &[Value]) -> Result<Vec<Value>, 
         let mut commits = HashSet::new();
         for row in py::splitlines(&found) {
             let parts = py::split(row);
+            let first = parts.first().ok_or_else(|| Error::raised("IndexError"))?;
+            if !was_read {
+                commits.insert(first.to_string());
+                continue;
+            }
             let at = int(parts.get(1).ok_or_else(|| Error::raised("IndexError"))?)?;
             if py::le(ended, &json!(at))? {
                 commits.insert(parts[0].to_string());
@@ -4122,6 +4183,12 @@ mod tests {
 
     fn call(name: &str, a: &[Value], scratch: &Path) -> Result<Value, Error> {
         let list = |v: &Value| v.as_array().unwrap().clone();
+        let names = |v: &Value| -> Vec<String> {
+            list(v)
+                .iter()
+                .map(|n| n.as_str().unwrap().to_string())
+                .collect()
+        };
         let size = |v: &Value| v.as_u64().unwrap() as usize;
         Ok(match name {
             "unknown" => json!(UNKNOWN.fullmatch(text(&a[0])?).is_some()),
@@ -4169,9 +4236,9 @@ mod tests {
                 _ => words::WORKER,
             }),
             "summary" => summary(&a[0])?,
-            "streak" => json!(streak(&list(&a[0]))?),
+            "streak" => json!(streak(&list(&a[0]), &names(&a[1]))?),
             "verdict" => {
-                let v = verdict(&list(&a[0]), &list(&a[1]))?;
+                let v = verdict(&list(&a[0]), &list(&a[1]), &names(&a[2]))?;
                 json!([v.streak, v.blocking, v.unheard, v.last, v.done])
             }
             "oid" => json!(oid(&unhex(text(&a[0])?), &a[1])?),

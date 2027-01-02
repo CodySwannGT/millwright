@@ -12,6 +12,7 @@ use crate::py;
 use mw_core::digest;
 use mw_store::{Error, FALLBACK, Store, now, require, uid};
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeSet, HashSet};
 
 fn hash(v: &Value) -> Result<String, Error> {
     digest(v).map_err(|_| Error::raised("ValueError"))
@@ -117,7 +118,10 @@ pub fn checked(
             )
             && py::eq(get(&report, "verifier")?, &json!(c.instance))
             && get(&report, "passed")? == &json!(true)
-            && py::eq(get(&report, "finding_count")?, &json!(0))
+            && py::eq(
+                py::get(&report, "stops", get(&report, "finding_count")?)?,
+                &json!(0),
+            )
             && py::truthy(item(&plan, "commands")?)
             && !(py::truthy(item(&plan, "conflicts")?)
                 || py::truthy(item(&plan, "remote")?)
@@ -234,7 +238,75 @@ pub fn confirm_heads(c: &mut Store, review: &Value) -> Result<(), Error> {
 
 /// `archive(c, project, baseline)`: bind a source-only archive to the previous release and the
 /// observed Git range.
-pub fn archive(c: &mut Store, project: &Value, baseline: &Value) -> Result<Value, Error> {
+/// `broken(project, before, pins)`: what cannot work in the files that changed since these earlier
+/// revisions, and was not that way before.
+fn broken(project: &Value, before: &Value, pins: &Value) -> Result<Vec<Value>, Error> {
+    use super::delivery::git_fn;
+    use super::delivery_inputs;
+    let mut paths: HashSet<String> = HashSet::new();
+    for (repo, path) in map(item(project, "mirrors")?)? {
+        let args = [
+            json!("diff"),
+            json!("--no-renames"),
+            json!("--name-only"),
+            json!("-z"),
+            item(before, repo)?.clone(),
+            item(pins, repo)?.clone(),
+            json!("--"),
+        ];
+        let names = git_fn(path, &args, None)?;
+        for name in names.split(|b| *b == 0) {
+            if !name.is_empty() {
+                paths.insert(format!("{repo}/{}", delivery_inputs::path_text(name)?));
+            }
+        }
+    }
+    let policy = item(project, "policy")?;
+    let files = delivery_inputs::source(project, pins, &mut git_fn, Some(&paths))?;
+    let mut found = Vec::new();
+    for f in py::iterate(item(&checks::scan(&files, policy)?, "findings")?)? {
+        if checks::BROKEN
+            .iter()
+            .any(|r| item(&f, "rule").is_ok_and(|v| v == r))
+        {
+            found.push(f);
+        }
+    }
+    let mut named = HashSet::new();
+    for f in &found {
+        named.insert(py::str(item(f, "path")?));
+    }
+    let there = delivery_inputs::earlier(project, before, &mut git_fn, &named)?;
+    let known = py::iterate(item(&checks::scan(&there, policy)?, "findings")?)?;
+    checks::stops(&files, &found, &there, &known, policy)
+}
+
+/// `names(accept)`.
+pub fn names(accept: &Value) -> Result<BTreeSet<String>, Error> {
+    let Value::Array(items) = accept else {
+        return Err(Error::new("invalid_accept", ""));
+    };
+    let mut out = BTreeSet::new();
+    for name in items {
+        let Value::String(name) = name else {
+            return Err(Error::new("invalid_accept", ""));
+        };
+        out.insert(name.clone());
+    }
+    Ok(out)
+}
+
+/// `archive(c, project, baseline, accept=())`: bind a source-only archive to the previous release
+/// and the observed Git range.
+///
+/// Nobody checked these commits. A leftover merge mark or a file that cannot be read stops them,
+/// unless the owner names it.
+pub fn archive(
+    c: &mut Store,
+    project: &Value,
+    baseline: &Value,
+    accept: &BTreeSet<String>,
+) -> Result<Value, Error> {
     let policy = item(project, "policy")?;
     let mut ok = !py::truthy(get(project, "preserved_assets")?)
         && !py::within(policy, &json!("remote_target"))?;
@@ -260,16 +332,7 @@ pub fn archive(c: &mut Store, project: &Value, baseline: &Value) -> Result<Value
         .get_value("deployment", item(project, "id")?)?
         .unwrap_or(empty);
     let previous = get(&deployment, "active")?.clone();
-    let prior = if py::truthy(&previous) {
-        let release = c.need_value("release", &previous)?;
-        item(item(&release, "manifest")?, "pins")?.clone()
-    } else {
-        let mut out = Map::new();
-        for (name, entry) in map(item(project, "inventory")?)? {
-            out.insert(name.clone(), item(entry, "head")?.clone());
-        }
-        Value::Object(out)
-    };
+    let (prior, _) = super::delivery::since(c, project, &previous)?;
     require(same(&prior, &pins)?, "stale_base", "")?;
     let mut commits = Map::new();
     for (repo, path) in map(item(project, "mirrors")?)? {
@@ -291,26 +354,59 @@ pub fn archive(c: &mut Store, project: &Value, baseline: &Value) -> Result<Value
         lines.sort();
         commits.insert(repo.clone(), json!(lines));
     }
-    let scope = json!({
+    let wrong = broken(project, &prior, &pins)?;
+    let mut open = Vec::new();
+    for f in &wrong {
+        if !accept.contains(&py::str(item(f, "path")?)) {
+            open.push(f);
+        }
+    }
+    let mut shown = Vec::new();
+    for f in open.iter().take(5) {
+        shown.push(format!(
+            "{}:{} {}",
+            py::str(item(f, "path")?),
+            py::str(item(f, "line")?),
+            py::str(item(f, "observed")?)
+        ));
+    }
+    require(open.is_empty(), "broken_source", &shown.join("; "))?;
+    let mut paths = BTreeSet::new();
+    for f in &wrong {
+        paths.insert(py::str(item(f, "path")?));
+    }
+    require(*accept == paths, "nothing_to_accept", "")?;
+    let mut scope = json!({
         "project": item(project, "id")?, "revision": item(project, "rev")?, "verifier": c.instance,
         "target": "local source archive", "policy": item(&report, "policy")?, "previous": previous,
         "from_pins": prior, "pins": pins, "sources": sources, "measurement": hash(&report)?,
         "commits": commits,
     });
+    if !wrong.is_empty() {
+        scope["accepted"] = json!(wrong);
+    }
     let approve = hash(&scope)?;
-    Ok(py::merge(
-        &scope,
-        json!({"history": {"baseline": baseline, "approve": approve}}),
-    ))
+    let mut history = json!({"baseline": baseline, "approve": approve});
+    if !accept.is_empty() {
+        history["accept"] = json!(accept.iter().collect::<Vec<_>>());
+    }
+    Ok(py::merge(&scope, json!({ "history": history })))
 }
 
 /// `approved_archive(c, project, history)`.
 pub fn approved_archive(c: &mut Store, project: &Value, history: &Value) -> Result<Value, Error> {
-    let ok = history
-        .as_object()
-        .is_some_and(|m| m.len() == 2 && m.contains_key("baseline") && m.contains_key("approve"));
+    let ok = history.as_object().is_some_and(|m| {
+        let keys: HashSet<&str> = m
+            .keys()
+            .map(String::as_str)
+            .filter(|k| *k != "accept")
+            .collect();
+        keys == HashSet::from(["baseline", "approve"])
+    });
     require(ok, "history_changed", "")?;
-    let review = archive(c, project, &history["baseline"])?;
+    let empty = json!([]);
+    let accept = names(py::get_opt(history, "accept")?.unwrap_or(&empty))?;
+    let review = archive(c, project, &history["baseline"], &accept)?;
     let ok = py::eq(history, item(&review, "history")?)
         && map(item(&review, "commits")?)?.values().any(py::truthy);
     require(ok, "history_changed", "")?;
@@ -406,7 +502,11 @@ pub fn run_at(
     pins: &Value,
     ids: &[Value],
 ) -> Result<Vec<Value>, Error> {
-    require(!py::truthy(get(project, "gaps")?), "missing_sources", "")?;
+    require(
+        super::project_extend::unread(project)?.is_empty(),
+        "missing_sources",
+        "",
+    )?;
     let resolved = resolve(c, project, pins)?;
     let plan = execution::attach(c, resolved, project, None)?;
     let message = first_conflicts(&plan)?;
@@ -457,7 +557,11 @@ pub fn run_at(
 pub fn measure(c: &mut Store, args: &Value) -> Result<Value, Error> {
     require(c.role == "owner", "denied", "")?;
     let project = c.need_value("project", item(args, "project")?)?;
-    require(!py::truthy(get(&project, "gaps")?), "missing_sources", "")?;
+    require(
+        super::project_extend::unread(&project)?.is_empty(),
+        "missing_sources",
+        "",
+    )?;
     let pins = heads(&project)?;
     let policy = item(&project, "policy")?.clone();
     let resolved = resolve(c, &project, &pins)?;
@@ -505,9 +609,12 @@ pub fn measure(c: &mut Store, args: &Value) -> Result<Value, Error> {
         let list = findings
             .as_array()
             .ok_or_else(|| Error::raised("TypeError"))?;
+        // All of it was there before.
+        let stops = checks::stops(&files, list, &files, list, &policy)?;
         report["findings"] = json!(list.iter().take(40).collect::<Vec<_>>());
         report["finding_count"] = json!(list.len());
-        findings_empty = list.is_empty();
+        report["stops"] = json!(stops.len());
+        findings_empty = stops.is_empty();
         if findings_empty {
             let commands = py::iterate(item(&plan, "commands")?)?;
             report["tests"] = json!(execute(c, &plan, &policy, &files, &commands, &pins)?);

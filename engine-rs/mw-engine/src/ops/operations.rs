@@ -138,7 +138,7 @@ pub const ECONOMY_LEARN: &[(&str, &str)] = &[
     ),
     (
         "objective.record",
-        "id,revision,events — idempotent minimized backend observations",
+        "id,revision,events,[observation] — idempotent minimized backend observations, and how reading the source went",
     ),
     (
         "objective.result",
@@ -833,7 +833,7 @@ pub const DELIVERY: &[(&str, &str)] = &[
     ),
     (
         "release.history",
-        "project,baseline • inspect the measured upstream range for a local source archive",
+        "project,baseline[,accept=paths] • inspect the measured upstream range for a local source archive, and name what in it is broken on purpose",
     ),
     (
         "release.request",
@@ -949,6 +949,11 @@ pub const GUARDRAILS: &[(&str, &str)] = &[
         "Record that agent's report. Keeps each answer that holds up {project,report}",
     ),
     (
+        "guardrail.history",
+        "Read how the project's own checks really ran, with the access its GitHub App has, or record \
+         what millwright ci history found {project,repositories?}",
+    ),
+    (
         "guardrail.watch",
         "Let an approved agent examine the project by itself, within limits \
          {project,profile,revision,until,limit,seconds,expected?} or {project,stop:true}",
@@ -956,7 +961,7 @@ pub const GUARDRAILS: &[(&str, &str)] = &[
     (
         "guardrail.assess",
         "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,\
-         ask_client?,ask?,replaces?,respondent_kind?,expected?}",
+         objectives?,ask_client?,ask?,replaces?,respondent_kind?,expected?}",
     ),
     (
         "guardrail.correct",
@@ -965,8 +970,9 @@ pub const GUARDRAILS: &[(&str, &str)] = &[
     ),
     (
         "guardrail.choose",
-        "Record the client's pick or none. Opens unapproved work only \
-         {project,question,option,expected,why?,respondent_kind?}",
+        "Record the client's pick or none. A measure with a baseline becomes an objective. Anything else \
+         opens unapproved work only. A pick that lets a pipeline check wait needs a chosen level that \
+         allows it {project,question,option,expected,why?,respondent_kind?}",
     ),
 ];
 
@@ -1164,7 +1170,7 @@ pub const ECONOMY: &[(&str, &str)] = &[
     ),
     (
         "objective.record",
-        "id,revision,events — idempotent minimized backend observations",
+        "id,revision,events,[observation] — idempotent minimized backend observations, and how reading the source went",
     ),
     (
         "objective.result",
@@ -1382,6 +1388,13 @@ pub const CODE_REVIEW: &[(&str, &str)] = &[
     ),
 ];
 
+/// `PROJECT_EXTEND` in operations.py.
+pub const PROJECT_EXTEND: &[(&str, &str)] = &[(
+    "project.extend",
+    "Add one repository to a project. Without approve it only shows what will happen \
+     {project,expected,name,path?,source?,policy?,approve?}",
+)];
+
 /// `TICKET_START` in operations.py.
 pub const TICKET_START: &[(&str, &str)] = &[
     (
@@ -1440,6 +1453,7 @@ pub const LANES: &[(&str, &str)] = &[
 
 /// `HANDLERS`: owning module, then its operations and descriptions.
 pub const HANDLERS: &[(&str, &[(&str, &str)])] = &[
+    ("project_extend", PROJECT_EXTEND),
     ("ticket_start", TICKET_START),
     ("lanes", LANES),
     ("assurance", ASSURANCE),
@@ -1525,6 +1539,10 @@ const CONTROLLER: &[(&str, &str)] = &[
     (
         "ci collect --help",
         "Collect scoped CI timing evidence without starting a workflow",
+    ),
+    (
+        "ci history --help",
+        "Summarize how a project's own checks really ran, for its readiness report",
     ),
     (
         "ci observe --help",

@@ -2119,7 +2119,7 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         return Ok(Value::Object(out));
     }
     if op == "project.create" || op == "project.adopt" {
-        return adopt(c, op, a);
+        return super::blind_checks::told(adopt(c, op, a)?);
     }
     if op == "project.refresh" {
         return refresh(c, a);
@@ -2180,7 +2180,7 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
             "project": item(a, "project")?, "repo": repo, "kind": kind,
             "revision": py::value::getitem_value(item(&idx, "sources")?, repo)?,
             "entries": entries, "next": next,
-            "gaps": item(&need(c, "project", item(a, "project")?)?, "gaps")?,
+            "gaps": super::project_extend::unread(&need(c, "project", item(a, "project")?)?)?,
             "coverage": "static declarations only",
         }));
     }
@@ -2359,6 +2359,26 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
 }
 
 fn refresh(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    // Somebody who passes repos here means to add one. Saying yes to it and doing nothing would
+    // mislead them.
+    let Value::Object(given) = a else {
+        return Err(Error::raised("TypeError"));
+    };
+    let mut unknown: Vec<&str> = given
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !["project", "expected", "branch_rules"].contains(k))
+        .collect();
+    unknown.sort();
+    require(
+        unknown.is_empty(),
+        "unexpected_arguments",
+        &format!(
+            "{}. This only fetches the repositories that the project already has. Use \
+             project.extend to add one.",
+            unknown.join(", ")
+        ),
+    )?;
     // Branch rules and delivery lanes go through `lane_policy.refreshed`: still Python's.
     if py::within(a, &json!("branch_rules"))? {
         return Err(Error::new(FALLBACK, "branch rules"));
@@ -2397,7 +2417,7 @@ fn refresh(c: &mut Store, a: &Value) -> Result<Value, Error> {
     }
     // Validate all missing roots before writing any persistent mirrors.
     let mut available: Vec<(String, Value)> = Vec::new();
-    for name in py::iterate(item(&p, "gaps")?)? {
+    for name in super::project_extend::unread(&p)?.keys().map(|k| json!(k)) {
         let meta = inspect(
             py::value::getitem_value(item(&p, "repos")?, &name)?,
             item(&p, "branch")?,
@@ -2410,23 +2430,10 @@ fn refresh(c: &mut Store, a: &Value) -> Result<Value, Error> {
     intent_ready("intent.reconcile")?;
     let id = key_text(item(&p, "id")?)?.to_string();
     for (name, meta) in available {
-        let dest = c.home.join("repos").join(&id).join(format!("{name}.git"));
-        require(!dest.exists(), "existing_mirror", "")?;
-        let source = OsString::from(text_of(item(&meta, "path")?)?);
-        let target = dest.clone().into_os_string();
-        git(
-            dest.parent().expect("parent"),
-            &[
-                OsStr::new("clone"),
-                OsStr::new("--no-local"),
-                OsStr::new("--bare"),
-                OsStr::new("--"),
-                source.as_os_str(),
-                target.as_os_str(),
-            ],
-        )?;
+        let dest =
+            super::project_extend::mirror(c, &p, &name, text_of(item(&meta, "path")?)?, None)?;
+        set_entry(&mut p, "mirrors", &name, json!(dest))?;
         set_entry(&mut p, "inventory", &name, meta)?;
-        set_entry(&mut p, "mirrors", &name, json!(dest.to_string_lossy()))?;
         match p.get_mut("gaps") {
             Some(Value::Object(g)) => {
                 g.shift_remove(&name);
@@ -2482,15 +2489,11 @@ fn set_entry(p: &mut Value, field: &str, name: &str, value: Value) -> Result<(),
     }
 }
 
-fn set_policy(c: &mut Store, a: &Value) -> Result<Value, Error> {
-    let project = need(c, "project", item(a, "project")?)?;
-    require(
-        c.role == "owner" && item(a, "policy")?.is_object(),
-        "denied",
-        "",
-    )?;
-    if delivery_rollout::enabled(item(&project, "policy")?)? {
-        let pid = item(&project, "id")?;
+/// `ruled(c, project, policy)`: the project with this policy, once everything in it holds.
+pub fn ruled(c: &mut Store, project: &Value, policy: &Value) -> Result<Value, Error> {
+    require(c.role == "owner" && policy.is_object(), "denied", "")?;
+    if delivery_rollout::enabled(item(project, "policy")?)? {
+        let pid = item(project, "id")?;
         let deployment = get_record(c, "deployment", pid)?.unwrap_or_else(|| json!({}));
         require(
             !py::truthy(py::get_opt(&deployment, "pending")?.unwrap_or(&Value::Null)),
@@ -2509,39 +2512,45 @@ fn set_policy(c: &mut Store, a: &Value) -> Result<Value, Error> {
             )?;
         }
     }
-    let enrolled = delivery_readiness_enroll(item(a, "policy")?, Some(item(&project, "policy")?))?;
-    let a = py::merge(a, json!({"policy": enrolled}));
-    let new_policy = item(&a, "policy")?;
-    quality::validate(new_policy)?;
-    let pid = key_text(item(&project, "id")?)?.to_string();
-    intent_validate(c, &pid, new_policy)?;
-    if py::within(new_policy, &json!("execution"))? {
+    let policy = delivery_readiness_enroll(policy, Some(item(project, "policy")?))?;
+    quality::validate(&policy)?;
+    let pid = key_text(item(project, "id")?)?.to_string();
+    intent_validate(c, &pid, &policy)?;
+    if py::within(&policy, &json!("execution"))? {
         execution::require_configured(c)?;
     }
     require(
-        !py::within(new_policy, &json!("quality_retired"))?,
+        !py::within(&policy, &json!("quality_retired"))?,
         "use_quality_retire",
         "",
     )?;
     let one = json!(1);
-    let revision = py::add(get(&project, "quality_revision", &one)?, &one)?;
-    let new = put(
-        c,
-        "project",
-        &pid,
-        py::merge(
-            &project,
-            json!({"policy": new_policy, "quality_revision": revision}),
-        ),
-        item(&a, "expected")?,
-    )?;
+    let revision = py::add(get(project, "quality_revision", &one)?, &one)?;
+    Ok(py::merge(
+        project,
+        json!({"policy": policy, "quality_revision": revision}),
+    ))
+}
+
+/// `index_links(c, project)`.
+pub fn index_links(c: &mut Store, project: &Value) -> Result<(), Error> {
     let empty = json!({});
-    let review = get(item(&new, "policy")?, "review", &empty)?;
+    let review = get(item(project, "policy")?, "review", &empty)?;
     if py::truthy(get(review, "signals", &Value::Null)?) {
         // A newly installed mapping may apply to links that predate this controller.
         ticket_investigation::index_links(c)?;
     }
+    Ok(())
+}
+
+fn set_policy(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    let project = need(c, "project", item(a, "project")?)?;
+    let pid = key_text(item(&project, "id")?)?.to_string();
+    let data = ruled(c, &project, item(a, "policy")?)?;
+    let new = put(c, "project", &pid, data, item(a, "expected")?)?;
+    index_links(c, &new)?;
     quality::ingest(c, &new, None, None)?;
+    let empty = json!({});
     let mut rules = set_of(get(item(&project, "policy")?, "intent", &empty)?)?;
     for r in set_of(get(item(&new, "policy")?, "intent", &empty)?)? {
         if !rules.iter().any(|x| py::eq(x, &r)) {
@@ -2549,7 +2558,7 @@ fn set_policy(c: &mut Store, a: &Value) -> Result<Value, Error> {
         }
     }
     intent_reconcile(c, &new, Some(&rules))?;
-    curate(c, "project", &new, None)
+    super::blind_checks::told(curate(c, "project", &new, None)?)
 }
 
 fn impact(c: &Store, a: &Value) -> Result<Value, Error> {

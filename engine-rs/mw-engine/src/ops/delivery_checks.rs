@@ -1040,6 +1040,182 @@ impl Scan<'_> {
     }
 }
 
+/// What somebody wrote long ago. Private material, size and what the owner's policy names stop a
+/// change however old they are.
+pub const OLD: [&str; 5] = ["conflict", "format", "manifest", "syntax", "type"];
+/// Nobody can tell what else is wrong in such a file.
+pub const UNREAD: [&str; 2] = ["manifest", "syntax"];
+/// Such a file cannot do its work. The rest of `OLD` is about how a line is written.
+pub const BROKEN: [&str; 3] = ["manifest", "syntax", "conflict"];
+const NAMED: [&str; 6] = [
+    "advisories",
+    "allowed_licenses",
+    "banned_licenses",
+    "banned_packages",
+    "dependency_pins",
+    "exact_dependencies",
+];
+
+/// `bytes.strip()`.
+fn strip_ascii(b: &[u8]) -> &[u8] {
+    let ws = |c: &u8| matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c);
+    let start = b.iter().position(|c| !ws(c)).unwrap_or(b.len());
+    let end = b.iter().rposition(|c| !ws(c)).map_or(start, |i| i + 1);
+    &b[start..end.max(start)]
+}
+
+/// `stops(files, findings, before, known, policy)`: the findings that stop a change. `before` are
+/// the files it began with, and `known` is what was found in those.
+///
+/// What was there already stays visible, but does not count. A line that moved is still the old
+/// one. A copy of it is new. A file that could not be read has to be right once somebody changes
+/// it.
+pub fn stops(
+    files: &Artifact,
+    findings: &[Value],
+    before: &Artifact,
+    known: &[Value],
+    policy: &Value,
+) -> Result<Vec<Value>, Error> {
+    let old = stopping(files, findings, before, known, policy)?;
+    Ok(findings
+        .iter()
+        .zip(old)
+        .filter(|(_, o)| !o)
+        .map(|(f, _)| f.clone())
+        .collect())
+}
+
+/// A finding as `key` reads it: its path, rule, observed value and the stripped bytes of its line.
+type Key = (String, String, String, Vec<u8>);
+
+/// `stops`, as whether each of `findings` was there before (`id(f) in old`).
+pub fn stopping(
+    files: &Artifact,
+    findings: &[Value],
+    before: &Artifact,
+    known: &[Value],
+    policy: &Value,
+) -> Result<Vec<bool>, Error> {
+    use std::collections::HashMap;
+    let now: HashMap<&str, &[u8]> = files
+        .iter()
+        .map(|(n, _, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    let then: HashMap<&str, &[u8]> = before
+        .iter()
+        .map(|(n, _, d)| (n.as_str(), d.as_slice()))
+        .collect();
+    let lines = |current: bool, path: &str| -> Vec<Vec<u8>> {
+        let data = if current { &now } else { &then }
+            .get(path)
+            .copied()
+            .unwrap_or(b"");
+        byte_lines(data).into_iter().map(<[u8]>::to_vec).collect()
+    };
+    let text = |v: &Value| -> Result<String, Error> {
+        v.as_str()
+            .map(str::to_string)
+            .ok_or_else(|| Error::raised("TypeError"))
+    };
+    let key = |f: &Value, current: bool| -> Result<Key, Error> {
+        let path = text(py::item(f, "path")?)?;
+        let rows = lines(current, &path);
+        let line = py::item(f, "line")?
+            .as_i64()
+            .ok_or_else(|| Error::raised("TypeError"))?;
+        let code = if 0 < line && line <= rows.len() as i64 {
+            strip_ascii(&rows[(line - 1) as usize]).to_vec()
+        } else {
+            Vec::new()
+        };
+        let observed =
+            canonical(py::item(f, "observed")?).map_err(|_| Error::raised("TypeError"))?;
+        Ok((path, text(py::item(f, "rule")?)?, observed, code))
+    };
+    // The last line that changed in this file. What comes after it is still in its place.
+    let last = |path: &str| -> usize {
+        let (a, b) = (lines(false, path), lines(true, path));
+        let shortest = a.len().min(b.len());
+        let front = a
+            .iter()
+            .zip(&b)
+            .position(|(x, y)| x != y)
+            .unwrap_or(shortest);
+        let back = a
+            .iter()
+            .rev()
+            .zip(b.iter().rev())
+            .position(|(x, y)| x != y)
+            .unwrap_or(shortest);
+        b.len() - back.min(shortest - front)
+    };
+    let empty = json!({});
+    let asked = |f: &Value| -> Result<bool, Error> {
+        if py::item(f, "rule")? == "manifest" {
+            for k in NAMED {
+                if py::truthy(py::get(policy, k, &Value::Null)?) {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        let Value::Object(forbidden) = py::get(policy, "forbidden_imports", &empty)? else {
+            return Err(Error::raised("AttributeError"));
+        };
+        let path = text(py::item(f, "path")?)?;
+        Ok(forbidden
+            .iter()
+            .any(|(prefix, names)| py::truthy(names) && path.starts_with(prefix.as_str())))
+    };
+    let rule_of = |f: &Value| -> Result<String, Error> { text(py::item(f, "rule")?) };
+    let kept = |rule: &str| OLD.contains(&rule) && !UNREAD.contains(&rule);
+    let mut left: Vec<(Key, i64)> = Vec::new();
+    for f in known {
+        if kept(&rule_of(f)?) {
+            let k = key(f, false)?;
+            match left.iter_mut().find(|(x, _)| *x == k) {
+                Some(slot) => slot.1 += 1,
+                None => left.push((k, 1)),
+            }
+        }
+    }
+    let mut old = vec![false; findings.len()];
+    for (i, f) in findings.iter().enumerate() {
+        if UNREAD.contains(&rule_of(f)?.as_str()) && !asked(f)? {
+            let path = text(py::item(f, "path")?)?;
+            let current = now
+                .get(path.as_str())
+                .ok_or_else(|| Error::raised("KeyError"))?;
+            if then.get(path.as_str()).is_some_and(|b| b == current) {
+                old[i] = true;
+            }
+        }
+    }
+    // A copy can stand above the old line. So the lines that are still in their place are matched
+    // first.
+    let mut order: Vec<(bool, usize)> = Vec::new();
+    for (i, f) in findings.iter().enumerate() {
+        if kept(&rule_of(f)?) {
+            let line = py::item(f, "line")?
+                .as_i64()
+                .ok_or_else(|| Error::raised("TypeError"))?;
+            order.push((line <= last(&text(py::item(f, "path")?)?) as i64, i));
+        }
+    }
+    order.sort_by_key(|(above, _)| *above);
+    for (_, i) in order {
+        let k = key(&findings[i], true)?;
+        if let Some(slot) = left.iter_mut().find(|(x, _)| *x == k)
+            && slot.1 > 0
+        {
+            slot.1 -= 1;
+            old[i] = true;
+        }
+    }
+    Ok(old)
+}
+
 /// `scan(files, policy)`: blocking findings, dependency inventory, components and imports.
 pub fn scan(files: &Artifact, policy: &Value) -> Result<Value, Error> {
     // The `ast` payload runs once, before the files are visited in order.
@@ -1731,6 +1907,32 @@ pub type Executor<'a> = &'a mut dyn FnMut(&Value, &Value) -> Result<(i64, String
 
 /// `test_command(artifact, policy, spec, executor=None)`: run one registered check command and
 /// classify what it proved.
+/// `adapter(argv)`: how the cases of this command are seen. None when they cannot be.
+pub fn adapter(argv: &Value) -> Result<Option<&'static str>, Error> {
+    if !py::truthy(argv) {
+        return Ok(None);
+    }
+    let head = index(argv, 0)?;
+    if !(head == "python3" || head == "python") {
+        return Ok(None);
+    }
+    let rest: Vec<Value> = argv.as_array().map(|a| a[1..].to_vec()).unwrap_or_default();
+    if rest == [json!("-m"), json!("unittest"), json!("-v")]
+        || rest == [json!("-m"), json!("unittest")]
+    {
+        return Ok(Some("unittest"));
+    }
+    let flag = rest.first().cloned().unwrap_or(Value::Null);
+    if rest.len() >= 2
+        && ["-c", "-ISc", "-Ic"]
+            .iter()
+            .any(|f| py::eq(&flag, &json!(f)))
+    {
+        return Ok(Some("inline"));
+    }
+    Ok(None)
+}
+
 pub fn test_command(
     package: &Path,
     artifact: &Path,
@@ -1744,19 +1946,12 @@ pub fn test_command(
     let marker = format!("mw-results-{}:", uid());
     let argv = py::item(spec, "argv")?.clone();
     let mut command = argv.clone();
-    let mut mode: Option<&str> = None;
-    let head = if py::truthy(&argv) {
-        Some(index(&argv, 0)?)
-    } else {
-        None
-    };
-    if let Some(program) = head.filter(|p| p == "python3" || p == "python") {
+    let mode = adapter(&argv)?;
+    if let Some(found) = mode {
+        let program = index(&argv, 0)?;
         let rest: Vec<Value> = argv.as_array().map(|a| a[1..].to_vec()).unwrap_or_default();
-        let unittest = rest == [json!("-m"), json!("unittest"), json!("-v")]
-            || rest == [json!("-m"), json!("unittest")];
         let flag = rest.first().cloned().unwrap_or(Value::Null);
-        if unittest {
-            mode = Some("unittest");
+        if found == "unittest" {
             let product = py::truthy(py::get(policy, "product", &Value::Null)?)
                 && py::eq(py::item(spec, "id")?, &json!("product"));
             let faults = if product { product_faults() } else { json!({}) };
@@ -1768,12 +1963,7 @@ pub fn test_command(
                 canonical(&faults).map_err(|_| Error::raised("ValueError"))?,
                 i64::from(contains(spec, &json!("compare_paths"))?).to_string(),
             ]);
-        } else if rest.len() >= 2
-            && ["-c", "-ISc", "-Ic"]
-                .iter()
-                .any(|f| py::eq(&flag, &json!(f)))
-        {
-            mode = Some("inline");
+        } else {
             let flag = flag.as_str().unwrap_or_default();
             let mut words = vec![
                 program,

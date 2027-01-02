@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// An engine error: the same `reason` codes and messages Python returns.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Error {
     pub code: String,
     pub message: String,
@@ -23,15 +23,32 @@ pub struct Error {
     /// reports it with its type name and no instance, as `controller.py`'s outer handler does.
     pub exception: Option<String>,
     /// `core.Error.next`: what to do instead, where that is known.
-    pub next: Option<String>,
+    /// Boxed, as `checkpoint` is.
+    pub next: Option<Box<str>>,
     /// The `checkpoint` attribute Python attaches to a `stacked` error: the draft, saved before
     /// the ticket moved onto another one.
     /// Boxed, so that every `Result` carrying an error stays small.
     pub checkpoint: Option<Box<str>>,
+    /// Where in the engine the error was made, as the last engine frame of a Python traceback.
+    /// `faults.note` keeps it; it is no part of what an error is, so equality ignores it.
+    pub at: Option<&'static std::panic::Location<'static>>,
 }
+
+impl PartialEq for Error {
+    fn eq(&self, other: &Self) -> bool {
+        self.code == other.code
+            && self.message == other.message
+            && self.exception == other.exception
+            && self.next == other.next
+            && self.checkpoint == other.checkpoint
+    }
+}
+
+impl Eq for Error {}
 
 impl Error {
     /// `core.Error(code, message)`. An empty message reads as the code, as in Python.
+    #[track_caller]
     pub fn new(code: &str, message: impl Into<String>) -> Self {
         Error {
             code: code.to_string(),
@@ -39,16 +56,18 @@ impl Error {
             exception: None,
             next: None,
             checkpoint: None,
+            at: Some(std::panic::Location::caller()),
         }
     }
 
     /// `core.Error(code, message, next=...)`.
     pub fn with_next(mut self, next: impl Into<String>) -> Self {
-        self.next = Some(next.into());
+        self.next = Some(next.into().into_boxed_str());
         self
     }
 
     /// A Python built-in exception, by type name: `Error::raised("KeyError")`.
+    #[track_caller]
     pub fn raised(name: &str) -> Self {
         let code = if matches!(name, "ValueError" | "KeyError" | "TypeError")
             || name.ends_with("DecodeError")
@@ -63,6 +82,7 @@ impl Error {
             exception: Some(name.to_string()),
             next: None,
             checkpoint: None,
+            at: Some(std::panic::Location::caller()),
         }
     }
 
@@ -98,6 +118,7 @@ pub enum Open {
     Python(&'static str),
 }
 
+#[track_caller]
 pub fn require(condition: bool, code: &str, message: &str) -> Result<(), Error> {
     if condition {
         Ok(())

@@ -454,6 +454,39 @@ pub fn source(project: &Value, pins: &Value) -> Result<Vec<(String, i64, Vec<u8>
     delivery_inputs::source(project, pins, &mut git_fn, None)
 }
 
+/// `inherited(p, files, scan, bases, policy)`: take what was there before out of the findings of
+/// this scan, and return it.
+pub fn inherited(
+    p: &Value,
+    files: &checks::Artifact,
+    scan: &mut Value,
+    bases: &Value,
+    policy: &Value,
+) -> Result<Vec<Value>, Error> {
+    let found = list(item(scan, "findings")?)?;
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut include = HashSet::new();
+    for f in &found {
+        include.insert(text(item(f, "path")?)?.to_string());
+    }
+    let before = delivery_inputs::source(p, bases, &mut git_fn, Some(&include))?;
+    let known = list(item(&checks::scan(&before, policy)?, "findings")?)?;
+    let old = checks::stopping(files, &found, &before, &known, policy)?;
+    let mut stops = Vec::new();
+    let mut was = Vec::new();
+    for (f, o) in found.into_iter().zip(old) {
+        if o {
+            was.push(f);
+        } else {
+            stops.push(f);
+        }
+    }
+    scan["findings"] = json!(stops);
+    Ok(was)
+}
+
 /// `guard(c, ticket, attempt)`.
 pub fn guard(c: &mut Store, ticket: &Value, attempt: &Value) -> Result<Value, Error> {
     let t = c.need_value("ticket", ticket)?;
@@ -608,7 +641,8 @@ fn prune_plan(c: &mut Store, w: &Value) -> Result<PrunePlan, Error> {
         Ok(py::iterate(v)?.iter().map(py::str).collect::<BTreeSet<_>>())
     };
     require(
-        names(&pins)? == names(paths)? && names(paths)? == names(mirrors(&project)?)?,
+        names(&pins)? == names(paths)?
+            && names(paths)? == names(&Value::Object(delivery_inputs::spoken(&project, &pins)?))?,
         "workspace_changed",
         "",
     )?;
@@ -1637,6 +1671,38 @@ fn surviving_paths(
 
 /// `reconcile(c, p, candidate, previous, review=False)`: account for commits since the serving
 /// release, including intervening landings.
+/// `since(c, p, previous)`: where the serving release stands in each repository, and which
+/// repositories it did not have yet.
+///
+/// One that joined the project later counts from the state it came with.
+pub fn since(c: &Store, p: &Value, previous: &Value) -> Result<(Value, Vec<String>), Error> {
+    if !truthy(previous) {
+        let mut initial = Map::new();
+        for (n, i) in dict(item(p, "inventory")?)? {
+            initial.insert(n.clone(), item(i, "head")?.clone());
+        }
+        return Ok((Value::Object(initial), Vec::new()));
+    }
+    let prior = item(
+        item(&c.need_value("release", previous)?, "manifest")?,
+        "pins",
+    )?
+    .clone();
+    let spoken = delivery_inputs::spoken(p, &prior)?;
+    let mut first: Vec<String> = dict(item(p, "mirrors")?)?
+        .keys()
+        .filter(|k| !spoken.contains_key(*k))
+        .cloned()
+        .collect();
+    first.sort();
+    let mut out = dict(&prior)?.clone();
+    for n in &first {
+        let head = item(item(item(p, "joined")?, n)?, "head")?.clone();
+        out.insert(n.clone(), head);
+    }
+    Ok((Value::Object(out), first))
+}
+
 pub fn reconcile(
     c: &mut Store,
     p: &Value,
@@ -1644,19 +1710,7 @@ pub fn reconcile(
     previous: &Value,
     review: bool,
 ) -> Result<(Vec<Value>, Value), Error> {
-    let mut initial = Map::new();
-    for (n, i) in dict(item(p, "inventory")?)? {
-        initial.insert(n.clone(), item(i, "head")?.clone());
-    }
-    let prior = if truthy(previous) {
-        item(
-            item(&c.need_value("release", previous)?, "manifest")?,
-            "pins",
-        )?
-        .clone()
-    } else {
-        Value::Object(initial)
-    };
+    let (prior, first) = since(c, p, previous)?;
     let mut material: BTreeSet<String> = BTreeSet::new();
     let mut unlinked: Vec<(String, BTreeSet<String>)> = Vec::new();
     for (n, path) in mirror_items(p)? {
@@ -1846,6 +1900,15 @@ pub fn reconcile(
         "material": material.into_iter().collect::<Vec<_>>(), "cancelled": cancelled,
         "companions": records,
     });
+    if !first.is_empty() {
+        // The serving release has nothing of these. What they came with goes out for the first
+        // time too.
+        let mut went = Map::new();
+        for n in &first {
+            went.insert(n.clone(), item(&prior, n)?.clone());
+        }
+        result["first_release"] = Value::Object(went);
+    }
     if !truthy(item(candidate, "changed")?) && truthy(get(candidate, "ticket")?) {
         let ticket = get_record(c, "ticket", item(candidate, "ticket")?)?;
         let request = get_or(&ticket, "release_request", json!({}))?;
@@ -2355,7 +2418,10 @@ pub fn recipe(
         && entries
             .iter()
             .all(|v| is(item(v, "surface").unwrap_or(&Value::Null), "service"));
-    if truthy(&previous) && service_only {
+    if truthy(&previous)
+        && service_only
+        && !dict(item(&manifest, "reconciliation")?)?.contains_key("first_release")
+    {
         // Preserve client identity only for a service-only deployment. A changed
         // client must earn a fresh rendered-verification result as a new build.
         let paths = list(item(item(&manifest, "reconciliation")?, "material")?)?;
@@ -2399,7 +2465,7 @@ fn request_release(c: &mut Store, a: &Value) -> Result<Value, Error> {
         "",
     )?;
     require(!truthy(get(&p, "preserved_assets")?), "git_review_only", "")?;
-    let current = !truthy(item(&p, "gaps")?)
+    let current = super::project_extend::unread(&p)?.is_empty()
         && truthy(item(&p, "mirrors")?)
         && same(get(a, "pins")?, &heads(&p)?);
     require(current, "stale_base", "")?;
@@ -3013,21 +3079,16 @@ fn verify_steps(
             return Err(Error::new("quality_failure", first));
         }
     }
-    let scan = checks::scan(&files, &policy)?;
+    let mut scan = checks::scan(&files, &policy)?;
+    let old = inherited(p, &files, &mut scan, item(cand, "bases")?, &policy)?;
+    scan["inherited"] = json!(old);
     let blob = c.blob(canon(&scan)?.as_bytes())?;
     append(run, "evidence", json!(blob))?;
     let findings = list(item(&scan, "findings")?)?;
     run["findings"] = json!(findings.iter().take(40).cloned().collect::<Vec<_>>());
+    run["inherited"] = json!(old.iter().take(40).cloned().collect::<Vec<_>>());
+    run["inherited_count"] = json!(old.len());
     if !findings.is_empty() {
-        let baseline = checks::scan(&source(p, item(cand, "bases")?)?, &policy)?;
-        let known = list(item(&baseline, "findings")?)?;
-        let inherited: Vec<Value> = findings
-            .iter()
-            .filter(|f| known.iter().any(|k| same(k, f)))
-            .take(40)
-            .cloned()
-            .collect();
-        run["inherited"] = json!(inherited);
         return Err(Error::new("static_failure", py::str(&findings[0])));
     }
     // Source comparisons must never see candidate-only release history or generated assets.
@@ -4784,28 +4845,34 @@ pub fn withdrawn(c: &mut Store, r: &Value, previous: &Value, reason: &str) -> Re
 /// depend on worker admission.
 pub fn expire_flags(c: &mut Store, progressive_only: bool) -> Result<(), Error> {
     for rid in rollout::watching(c)? {
-        let release = c.need_value("release", &rid)?;
-        if progressive_only && !has(item(&release, "manifest")?, "rollout")? {
-            continue;
+        let key = py::str(&rid);
+        super::faults::aside(c, "release", &key, |c| expire(c, &rid, progressive_only))?;
+    }
+    Ok(())
+}
+
+fn expire(c: &mut Store, rid: &Value, progressive_only: bool) -> Result<(), Error> {
+    let release = c.need_value("release", rid)?;
+    if progressive_only && !has(item(&release, "manifest")?, "rollout")? {
+        return Ok(());
+    }
+    if !truthy(get(&release, "restoring")?) {
+        let live = one_of(item(&release, "state")?, &["paused", "canary"]);
+        if !live || py::lt(&json!(now()), item(item(&release, "flag")?, "expires")?)? {
+            return Ok(());
         }
-        if !truthy(get(&release, "restoring")?) {
-            let live = one_of(item(&release, "state")?, &["paused", "canary"]);
-            if !live || py::lt(&json!(now()), item(item(&release, "flag")?, "expires")?)? {
-                continue;
-            }
+    }
+    if let Err(exc) = rollback(c, &release, "expired canary", false) {
+        if !py::is_error(&exc) {
+            return Err(exc);
         }
-        if let Err(exc) = rollback(c, &release, "expired canary", false) {
-            if !py::is_error(&exc) {
-                return Err(exc);
-            }
-            c.rollback();
-            c.lock()?;
-            c.event(
-                "recovery.error",
-                &record_id(item(&release, "id")?)?,
-                &json!({"reason": exc.code}),
-            )?;
-        }
+        c.rollback();
+        c.lock()?;
+        c.event(
+            "recovery.error",
+            &record_id(item(&release, "id")?)?,
+            &json!({"reason": exc.code}),
+        )?;
     }
     Ok(())
 }
@@ -5558,6 +5625,15 @@ fn check_edit(c: &mut Store, a: &Value) -> Result<Value, Error> {
         source(&project, &Value::Object(pins))?
     };
     let mut result = checks::scan(&files, item(&p, "policy")?)?;
+    let old = inherited(
+        &p,
+        &files,
+        &mut result,
+        item(&w, "bases")?,
+        item(&p, "policy")?,
+    )?;
+    result["inherited"] = json!(old.iter().take(40).cloned().collect::<Vec<_>>());
+    result["inherited_count"] = json!(old.len());
     let root = c.root.clone();
     if truthy(item(&super::quality::plan(&root, &p, false)?, "packs")?) {
         result["quality"] = super::quality::scan(
@@ -5804,11 +5880,20 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     match op {
         "release.history" => {
             let exact = a.as_object().is_some_and(|m| {
-                m.len() == 2 && m.contains_key("project") && m.contains_key("baseline")
+                let keys: HashSet<&str> = m
+                    .keys()
+                    .map(String::as_str)
+                    .filter(|k| *k != "accept")
+                    .collect();
+                keys == HashSet::from(["project", "baseline"])
             });
             require(c.role == "owner" && exact, "denied", "")?;
             let project = c.need_value("project", item(a, "project")?)?;
-            let review = delivery_baseline_archive(c, &project, item(a, "baseline")?)?;
+            let empty = json!([]);
+            let accept =
+                super::delivery_baseline::names(py::get_opt(a, "accept")?.unwrap_or(&empty))?;
+            let review =
+                super::delivery_baseline::archive(c, &project, item(a, "baseline")?, &accept)?;
             delivery_baseline_confirm_heads(c, &review)?;
             Ok(review)
         }
@@ -6177,10 +6262,6 @@ fn delivery_scope_execute(
 
 fn delivery_scope_retain(c: &mut Store, run: &mut Value) -> Result<(), Error> {
     super::delivery_scope::retain(c, run)
-}
-
-fn delivery_baseline_archive(c: &mut Store, p: &Value, baseline: &Value) -> Result<Value, Error> {
-    super::delivery_baseline::archive(c, p, baseline)
 }
 
 fn delivery_baseline_approved_archive(

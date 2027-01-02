@@ -170,52 +170,59 @@ pub fn worked(c: &Store, slot: &Value) -> Result<(), Error> {
 }
 
 /// `resume(c)`: an older version suspends a ticket at the limit. Let it go on.
-pub fn resume(c: &Store) -> Result<(), Error> {
+pub fn resume(c: &mut Store) -> Result<(), Error> {
     for t in c.all("ticket")? {
-        if !py::eq(at(&t, "state")?, &json!("suspended"))
-            || !py::eq(at(&t, "cause")?, &json!("quota"))
-            || py::truthy(&get(&t, "attempt")?)
-            || asked(&t)?
-            || py::truthy(&get(&t, "review_target")?)
-            || py::truthy(&get(&t, "review_submission")?)
-        {
+        if !py::eq(at(&t, "state")?, &json!("suspended")) {
             continue;
         }
-        let candidate = get(&t, "candidate")?;
-        let key = if py::truthy(&candidate) {
-            candidate
-        } else {
-            json!("")
-        };
-        if c.get_id("pr", &key)?.is_some_and(|x| py::truthy(&x)) {
-            continue;
-        }
-        let last_id = get(&t, "last_attempt")?;
-        let key = if py::truthy(&last_id) {
-            last_id
-        } else {
-            json!("")
-        };
-        let last = c.get_id("attempt", &key)?.unwrap_or_else(py::dict);
-        if !py::eq(&get(&last, "reason")?, &json!("quota")) || py::truthy(&get(&last, "launching")?)
-        {
-            continue;
-        }
-        let saved = py::truthy(&get(&t, "checkpoint")?)
-            || !c
-                .get_id("workspace", at(&last, "id")?)?
-                .is_some_and(|x| py::truthy(&x));
-        if saved {
-            // Without a saved draft somebody has to look at the work first.
-            let spared = work::spare(c, &t, at(&last, "id")?)?;
-            work::transition(
-                c,
-                &t,
-                "ready",
-                &json!("the agent's limit no longer stops it"),
-                json!({"spared": spared}),
-            )?;
-        }
+        let id = py::str(at(&t, "id")?);
+        super::faults::aside(c, "ticket", &id, |c| go_on(c, &t))?;
+    }
+    Ok(())
+}
+
+fn go_on(c: &mut Store, t: &Value) -> Result<(), Error> {
+    if !py::eq(at(t, "cause")?, &json!("quota"))
+        || py::truthy(&get(t, "attempt")?)
+        || asked(t)?
+        || py::truthy(&get(t, "review_target")?)
+        || py::truthy(&get(t, "review_submission")?)
+    {
+        return Ok(());
+    }
+    let candidate = get(t, "candidate")?;
+    let key = if py::truthy(&candidate) {
+        candidate
+    } else {
+        json!("")
+    };
+    if c.get_id("pr", &key)?.is_some_and(|x| py::truthy(&x)) {
+        return Ok(());
+    }
+    let last_id = get(t, "last_attempt")?;
+    let key = if py::truthy(&last_id) {
+        last_id
+    } else {
+        json!("")
+    };
+    let last = c.get_id("attempt", &key)?.unwrap_or_else(py::dict);
+    if !py::eq(&get(&last, "reason")?, &json!("quota")) || py::truthy(&get(&last, "launching")?) {
+        return Ok(());
+    }
+    let saved = py::truthy(&get(t, "checkpoint")?)
+        || !c
+            .get_id("workspace", at(&last, "id")?)?
+            .is_some_and(|x| py::truthy(&x));
+    if saved {
+        // Without a saved draft somebody has to look at the work first.
+        let spared = work::spare(c, t, at(&last, "id")?)?;
+        work::transition(
+            c,
+            t,
+            "ready",
+            &json!("the agent's limit no longer stops it"),
+            json!({"spared": spared}),
+        )?;
     }
     Ok(())
 }

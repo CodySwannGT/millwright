@@ -451,31 +451,67 @@ pub fn request(
     body: Option<&Value>,
     auth: &str,
 ) -> Result<Request, Error> {
-    let headers = vec![
-        ("Authorization", format!("Bearer {auth}")),
-        ("Accept", "application/vnd.github+json".to_string()),
-        ("User-Agent", "Millwright".to_string()),
-        ("Content-Type", "application/json".to_string()),
-    ];
-    let data = match body {
+    let data = encoded(body)?;
+    let repository = item(app, "repository")?
+        .as_str()
+        .ok_or_else(|| Error::raised("TypeError"))?;
+    Ok(built(
+        method,
+        format!("/repos/{repository}{path}"),
+        data,
+        auth,
+    ))
+}
+
+fn encoded(body: Option<&Value>) -> Result<Option<Vec<u8>>, Error> {
+    Ok(match body {
         Some(b) => Some(
             canonical(b)
                 .map_err(|_| Error::new("github_unavailable", ""))?
                 .into_bytes(),
         ),
         None => None,
-    };
-    let repository = item(app, "repository")?
-        .as_str()
-        .ok_or_else(|| Error::raised("TypeError"))?;
-    Ok(Request {
+    })
+}
+
+/// `_send(auth, method, path, body)`'s request.
+fn built(method: &str, target: String, body: Option<Vec<u8>>, auth: &str) -> Request {
+    let headers = vec![
+        ("Authorization", format!("Bearer {auth}")),
+        ("Accept", "application/vnd.github+json".to_string()),
+        ("User-Agent", "Millwright".to_string()),
+        ("Content-Type", "application/json".to_string()),
+    ];
+    Request {
         host: "api.github.com",
         timeout_seconds: 20,
         method: method.to_string(),
-        target: format!("/repos/{repository}{path}"),
+        target,
         headers,
-        body: data,
-    })
+        body,
+    }
+}
+
+/// `graphql(c, app, query, variables, permissions)`: read what would take hundreds of REST
+/// requests. The credential is read only and issued for this repository.
+pub fn graphql(
+    c: &mut Store,
+    app: &Value,
+    query: &str,
+    variables: &Value,
+    permissions: &Value,
+) -> Result<Value, Error> {
+    let reads = match permissions.as_object() {
+        Some(m) if !m.is_empty() => m.values().all(|v| v == "read"),
+        _ => false,
+    };
+    require(query.starts_with("query(") && reads, "github_read_only", "")?;
+    let auth = token(c, app, permissions)?;
+    let body = encoded(Some(&json!({"query": query, "variables": variables})))?;
+    send(
+        &built("POST", "/graphql".into(), body, &auth),
+        &Origin::github(),
+    )
 }
 
 /// `api`'s path check, before any credential is requested.

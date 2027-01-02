@@ -13,6 +13,9 @@ pub const GRADE: &str = "# Compare a newcomer's work with what the team did\n\n`
 
 pub const LIMITS: &str = "Session names are what the caller says they are. Use a session with no earlier contact with this project. A clean round covers the kind of work it tried, not everything that could come up. new_work counts tasks finished after the last pages were written. Those are the strongest evidence, because a page can give older work away. untested_pages are pages no other session has worked from yet.";
 
+pub const NEW: &str =
+    "The project has a repository that no session has worked in yet. Choose work from there too.";
+
 pub const CREDENTIAL: &str = "Say where the credential is kept. Never record the credential.";
 
 /// `A_YES[kind]`: whoever answers has to see that a yes is more than an answer.

@@ -411,7 +411,10 @@ pub fn audit(c: &mut Store, args: &Value) -> Result<Value, Error> {
     out.insert("advisory".into(), json!(true));
     out.insert("pins".into(), Value::Object(pins.clone()));
     out.insert("intake_pins".into(), at(&intake, "pins")?.clone());
-    out.insert("gaps".into(), get(&project, "gaps", json!({}))?);
+    out.insert(
+        "gaps".into(),
+        Value::Object(super::project_extend::unread(&project)?),
+    );
     out.insert("repositories".into(), Value::Object(repos));
     out.insert("analyzer".into(), json!(dig(&Value::Array(analyzers))?));
     out.insert("embedded_platform".into(), json!(platform));

@@ -10391,6 +10391,78 @@
    ],
    "files": {},
    "expect": {
+    "raise": "AttributeError"
+   },
+   "after": [
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"c802093635754b30b18da2ec9c00aa94fe21c0e17b0d9f00d8b131f961f39476\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "system",
+     "instance",
+     "{\"autonomous\":true,\"paused\":false,\"slots\":2,\"uuid\":\"u1\"}"
+    ]
+   ],
+   "events": []
+  },
+  {
+   "name": "delivery gaps unread",
+   "fn": "delivery",
+   "args": [
+    {
+     "id": "p",
+     "rev": 2,
+     "policy": {},
+     "mirrors": {},
+     "gaps": {
+      "x": "source_unavailable"
+     }
+    }
+   ],
+   "records": [
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"a8f0f38219b1161f67606e91ae58eec4a1cec54b3ba013c3ee6ecd1c7e5ad72a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "system",
+     "instance",
+     "{\"autonomous\":true,\"paused\":false,\"slots\":2,\"uuid\":\"u1\"}"
+    ]
+   ],
+   "files": {},
+   "expect": {
     "ok": {
      "state": "blocked",
      "reason": "delivery_source_gap",
@@ -10416,7 +10488,85 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"c802093635754b30b18da2ec9c00aa94fe21c0e17b0d9f00d8b131f961f39476\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"a8f0f38219b1161f67606e91ae58eec4a1cec54b3ba013c3ee6ecd1c7e5ad72a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "system",
+     "instance",
+     "{\"autonomous\":true,\"paused\":false,\"slots\":2,\"uuid\":\"u1\"}"
+    ]
+   ],
+   "events": []
+  },
+  {
+   "name": "delivery gaps newer",
+   "fn": "delivery",
+   "args": [
+    {
+     "id": "p",
+     "rev": 2,
+     "policy": {},
+     "mirrors": {},
+     "gaps": {
+      "x": "needs_a_newer_version"
+     }
+    }
+   ],
+   "records": [
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"fbf1d2e60ae7bf55a47f71d434343acdda0b363726417f6cb4631f205262749f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "system",
+     "instance",
+     "{\"autonomous\":true,\"paused\":false,\"slots\":2,\"uuid\":\"u1\"}"
+    ]
+   ],
+   "files": {},
+   "expect": {
+    "ok": {
+     "state": "blocked",
+     "reason": "delivery_checks_missing",
+     "owner": "agent",
+     "next": "Identify the missing check executors and propose a project policy update.",
+     "evidence": {}
+    }
+   },
+   "after": [
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"fbf1d2e60ae7bf55a47f71d434343acdda0b363726417f6cb4631f205262749f\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,
@@ -11516,6 +11666,86 @@
     }
    },
    "expect": {
+    "raise": "AttributeError"
+   },
+   "after": [
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"66ccb56071f124a86c4461bbed14026cb6347bb3e969cbf0745d196d7a14ca52\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "system",
+     "instance",
+     "{\"autonomous\":true,\"paused\":false,\"slots\":2,\"uuid\":\"u1\"}"
+    ]
+   ],
+   "events": []
+  },
+  {
+   "name": "assess delivery unread",
+   "fn": "assess",
+   "args": [
+    {
+     "id": "p",
+     "rev": 2,
+     "policy": {},
+     "mirrors": {},
+     "gaps": {
+      "x": "source_unavailable"
+     }
+    },
+    {
+     "kind": "delivery"
+    }
+   ],
+   "records": [
+    [
+     2,
+     "worker",
+     "local",
+     "{\"enabled\":true,\"generation\":1,\"id\":\"local\",\"qualified\":false,\"rev\":1,\"slots\":1,\"updated\":1767000000}"
+    ],
+    [
+     3,
+     "profile",
+     "offline",
+     "{\"enabled\":true,\"id\":\"offline\",\"metered\":false,\"model\":\"patch\",\"provider\":\"offline\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     4,
+     "writer",
+     "primary",
+     "{\"authority\":\"3760f522a941f77aa86a614e87a367460799e63f7a3199b2d92fe77215052699\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+    ],
+    [
+     5,
+     "system",
+     "instance",
+     "{\"autonomous\":true,\"paused\":false,\"slots\":2,\"uuid\":\"u1\"}"
+    ]
+   ],
+   "files": {
+    "keys/k1": {
+     "text": "secret",
+     "mode": "600"
+    }
+   },
+   "expect": {
     "ok": [
      {
       "state": "blocked",
@@ -11543,7 +11773,7 @@
      4,
      "writer",
      "primary",
-     "{\"authority\":\"66ccb56071f124a86c4461bbed14026cb6347bb3e969cbf0745d196d7a14ca52\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+     "{\"authority\":\"3760f522a941f77aa86a614e87a367460799e63f7a3199b2d92fe77215052699\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
     ],
     [
      5,

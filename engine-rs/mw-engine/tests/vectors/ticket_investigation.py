@@ -172,6 +172,12 @@ for name, (p, t, extra) in {
                                                                     *signal_rows]),
     "legacy episode": (project, dict(ticket, kind="incident", dedup="e1"),
                        [["episode", "e1", {k: v for k, v in episode.items() if k != "recent"}], *signal_rows]),
+    # A ticket always has a role (work.submit sets it). The ones above lack it, and a ticket with
+    # an episode now asks ticket_start.steady, which reads it: KeyError in Python and Rust alike.
+    "episode with role": (project, dict(ticket, episode="e1", role="implementation"), rows),
+    "legacy episode with role": (project, dict(ticket, kind="incident", dedup="e1", role="implementation"),
+                                 [["episode", "e1", {k: v for k, v in episode.items() if k != "recent"}],
+                                  *signal_rows]),
     "external": (project, dict(ticket, external="X-1"), links[:3]),
     "external many": ({**project, "policy": dict(policy, review=review2)}, dict(ticket, external="X-1"), links),
     "nothing": (project, ticket, []),

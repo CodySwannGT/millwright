@@ -192,23 +192,31 @@ for r in [ROUND, dict(ROUND, grade=None), {k: v for k, v in ROUND.items() if k n
     add("summary", [r], intake._summary)
 
 
-def streak(rows):
-    return intake._streak(rows)
+def streak(rows, joined):
+    return intake._streak(rows, joined)
 
 
-def verdict(rows, asked):
-    return list(intake._verdict(rows, asked))
+def verdict(rows, asked, joined):
+    return list(intake._verdict(rows, asked, joined))
 
 
-GOOD = dict(grade=dict(clean=True), state="finished", heard={"q6": None})
+# A clean round names the repositories it read. One without pins cannot say.
+GOOD = dict(grade=dict(clean=True), state="finished", heard={"q6": None}, pins={"app": "a" * 40})
+BOTH = dict(GOOD, pins={"app": "a" * 40, "api": "b" * 40})
+UNPINNED = {k: v for k, v in GOOD.items() if k != "pins"}
 BAD = dict(grade=dict(clean=False), state="finished", heard={})
 for rows in [[], [GOOD], [GOOD, GOOD], [BAD, GOOD, GOOD], [GOOD, BAD], [GOOD, dict(attempts=[1], state="finished"), GOOD],
-             [GOOD, GOOD, dict(attempts=[1], state="tried")], [GOOD, GOOD, dict(state="abandoned")]]:
-    add("streak", [rows], streak)
+             [GOOD, GOOD, dict(attempts=[1], state="tried")], [GOOD, GOOD, dict(state="abandoned")], [UNPINNED]]:
+    add("streak", [rows, []], streak)
+# A repository that joined the project later: only rounds that read it count.
+for rows, joined in [([GOOD, GOOD], ["api"]), ([GOOD, BOTH], ["api"]), ([BOTH, BOTH], ["api"]),
+                     ([BOTH, GOOD, BOTH], ["api", "app"]), ([BOTH], ["web"])]:
+    add("streak", [rows, joined], streak)
 weighted = [dict(q, weight=q["importance"]) for q in QUESTIONS]
-for rows, asked in [([GOOD, GOOD], []), ([GOOD, GOOD], weighted), ([GOOD, GOOD], weighted[2:4]),
-                    ([GOOD, GOOD], [dict(weighted[5], state="answered")]), ([], weighted[:1])]:
-    add("verdict", [rows, asked], verdict)
+for rows, asked, joined in [([GOOD, GOOD], [], []), ([GOOD, GOOD], weighted, []), ([GOOD, GOOD], weighted[2:4], []),
+                            ([GOOD, GOOD], [dict(weighted[5], state="answered")], []), ([], weighted[:1], []),
+                            ([BOTH, BOTH], [], ["api"]), ([GOOD, BOTH], [], ["api"])]:
+    add("verdict", [rows, asked, joined], verdict)
 
 for data, like in [("", "a" * 40), ("68656c6c6f", "a" * 40), ("68656c6c6f", "a" * 64), ("00ff", "b" * 39)]:
     add("oid", [data, like], lambda d, l: intake._oid(bytes.fromhex(d), l))

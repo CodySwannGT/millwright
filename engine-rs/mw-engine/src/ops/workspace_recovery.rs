@@ -300,7 +300,13 @@ pub fn inspect(
 ) -> Result<Vec<(String, Vec<u8>)>, Error> {
     let paths = at(w, "paths")?;
     let (a, b) = (set_of(pins)?, set_of(paths)?);
-    let ok = same_set(&a, &b)? && same_set(&b, &set_of(at(project, "mirrors")?)?)?;
+    let ok = same_set(&a, &b)?
+        && same_set(
+            &b,
+            &set_of(&Value::Object(super::delivery_inputs::spoken(
+                project, pins,
+            )?))?,
+        )?;
     require(ok, "workspace_changed", "")?;
     let mut missing = Vec::new();
     for (repo, path) in items(paths)? {

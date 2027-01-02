@@ -93,6 +93,12 @@ pub fn standing(c: &Store, cid: &Value) -> Result<bool, Error> {
     let Value::Object(bases) = at(&cand, "bases")? else {
         return Err(Error::raised("AttributeError"));
     };
+    let Value::Object(heads) = &now else {
+        return Err(Error::raised("AttributeError"));
+    };
+    if heads.len() != bases.len() || !heads.keys().all(|k| bases.contains_key(k)) {
+        return Ok(false);
+    }
     for (n, base) in bases {
         let head = py::item(&now, n)?;
         if !(py::eq(head, base) || py::eq(head, py::item(pins, n)?)) {

@@ -497,6 +497,14 @@ fn ops_health_matches_python() {
     let Open::Ready(mut c) = Store::open(&t.rs, &root(), "h-host", false) else {
         panic!("could not open the Rust twin");
     };
+    // The sample also asks whether work runs here (machine_room.look), which reads each active
+    // attempt's ticket, as every real attempt has. The seeded ones above have none.
+    for x in c.all("attempt").unwrap() {
+        let mut data = x.as_object().unwrap().clone();
+        data.insert("ticket".into(), json!("t-none"));
+        let id = x["id"].as_str().unwrap().to_string();
+        c.put("attempt", &id, &data, None).unwrap();
+    }
     let mut telemetry = c.need("telemetry", "scheduler").unwrap();
     telemetry["sampled"] = json!(NOW - 300);
     let data = telemetry.as_object().unwrap().clone();

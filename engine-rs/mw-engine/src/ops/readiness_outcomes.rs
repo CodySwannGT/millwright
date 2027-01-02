@@ -422,6 +422,16 @@ pub fn assess(
     if is(py::at(need, "kind")?, "factory") {
         return factory(stats(c, project, observe)?);
     }
+    objective_rows(c, project, need, observe)
+}
+
+/// `assess(c, project, need, observe)` for a need of kind `objective`, which only reads.
+pub fn objective_rows(
+    c: &Store,
+    project: &Value,
+    need: &Value,
+    observe: &mut Measurements,
+) -> Result<Vec<Value>, Error> {
     let o = c.get_value("objective", py::at(need, "id")?)?;
     let o = match o {
         Some(o) if py::truthy(&o) && py::eq(py::at(&o, "project")?, py::at(project, "id")?) => o,

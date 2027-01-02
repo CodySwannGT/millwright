@@ -129,21 +129,49 @@ pub fn free(
     profiles: &Value,
     active: &[Value],
 ) -> Result<Option<Value>, Error> {
-    let allowed = get_or(at(p, "policy")?, "workers", json!([]))?;
-    if !py::eq(at(t, "role")?, &json!("implementation")) {
-        return Ok(None);
-    }
     for x in open(c, active)? {
-        if !py::within(&allowed, at(&x, "id")?)? {
-            continue;
-        }
-        for name in py::iterate(profiles)? {
-            if takes(c, &x, &name)? {
-                return Ok(Some(x));
-            }
+        if may(c, &x, p, t, profiles)? {
+            return Ok(Some(x));
         }
     }
     Ok(None)
+}
+
+/// `_may(c, place, p, t, profiles)`.
+fn may(c: &Store, place: &Value, p: &Value, t: &Value, profiles: &Value) -> Result<bool, Error> {
+    if !py::eq(at(t, "role")?, &json!("implementation")) {
+        return Ok(false);
+    }
+    let allowed = get_or(at(p, "policy")?, "workers", json!([]))?;
+    if !py::within(&allowed, at(place, "id")?)? {
+        return Ok(false);
+    }
+    for name in py::iterate(profiles)? {
+        if takes(c, place, &name)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `again(c, p, t, profiles)`: when the first pause ends of a machine that could take this
+/// ticket. None when there is no such pause.
+pub fn again(c: &Store, p: &Value, t: &Value, profiles: &Value) -> Result<Option<Value>, Error> {
+    let mut first: Option<Value> = None;
+    for x in c.all("reach")? {
+        if !py::truthy(at(&x, "enabled")?)
+            || !py::lt(&json!(now()), &get_or(&x, "away", json!(0))?)?
+            || !may(c, &x, p, t, profiles)?
+        {
+            continue;
+        }
+        let away = at(&x, "away")?.clone();
+        first = match first {
+            Some(f) if !py::lt(&away, &f)? => Some(f),
+            _ => Some(away),
+        };
+    }
+    Ok(first)
 }
 
 /// `waiting(c, active)`: whether any machine could take something now.
