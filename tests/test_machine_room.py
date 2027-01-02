@@ -1,9 +1,16 @@
 """The factory says whether its machine has enough room for its work, from what it measured over days."""
+import hashlib
 import json
 import os
+import plistlib
+import subprocess
 import sys
+import tempfile
+import time
 import unittest
+import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import test_faults as shared
@@ -387,6 +394,80 @@ class Room(shared.Case):
             self.assertEqual(any("fewer tickets" in x for x in machine_room.options(self.c, "processor")), slots > 1)
 
 
+    def service(self, kind):
+        """This factory runs as a service of a Mac. `kind` is what launchctl says about it, None that it says nothing."""
+        asked = []
+
+        def run(words, timeout, **_):
+            self.assertLessEqual(timeout, 10)  # A launchctl that hangs must not hold up the controller.
+            asked.append(words)
+            if kind is None or isinstance(kind, Exception):
+                raise kind or FileNotFoundError("launchctl")
+            text = "gui/501/x = {\n\tstate = running\n\n" + f"\tspawn type = {kind}\n\tjetsam priority = 40\n" + "}\n"
+            return SimpleNamespace(stdout=text, returncode=0) if kind else SimpleNamespace(stdout="", returncode=113)
+
+        self.enterContext(patch.object(machine_room.sys, "platform", "darwin"))
+        self.enterContext(patch.dict(os.environ, XPC_SERVICE_NAME="0"))  # As below the first process of a service.
+        self.enterContext(patch.object(machine_room.subprocess, "run", run))
+        return asked
+
+    def test_a_service_that_macos_holds_back_is_named_at_once_with_the_remedy(self):
+        label = "org.millwright." + hashlib.sha256(str(self.c.home.resolve()).encode()).hexdigest()[:16]
+        for kind in ("daemon (3)", "background (5)", "adaptive (6)"):
+            with self.subTest(kind):
+                asked = self.service(kind)
+                found = self.report()
+                self.assertEqual(asked, [["launchctl", "print", f"gui/{os.getuid()}/{label}"]])
+                row, = found["short"]
+                self.assertEqual((found["state"], row["what"]), ("short", "service"))
+                self.assertIn("less processor time", row["say"])
+                self.assertIn("millwright provision once", row["options"][0])
+                with patch.object(machine_room, "now", lambda: self.at):
+                    self.assertEqual(machine_room.pointer(self.c)["machine"]["say"], [row["say"]])
+
+    def test_a_service_without_the_limit_is_not_named_and_no_answer_is_not_hidden(self):
+        for kind, runs in (("interactive (4)", "free"), ("", "unknown"), (None, "unknown"), (subprocess.TimeoutExpired("launchctl", 5), "unknown")):
+            with self.subTest(str(kind)):
+                self.service(kind)
+                self.assertEqual(("short" in self.report(), self.report()["service"]), (False, dict(runs=runs)))
+        asked = self.service("daemon (3)")
+        with patch.object(machine_room.sys, "platform", "linux"):  # Nobody is asked, and nothing is said about it.
+            self.assertEqual((set(self.report()) & {"short", "service"}, asked), (set(), []))
+
+    def test_the_notice_ends_with_the_limit_even_when_no_work_follows(self):
+        self.service("daemon (3)")
+        self.assertIn("short", self.report())  # Also before anything has worked here.
+        self.service("interactive (4)")
+        self.assertNotIn("short", self.report())
+        self.assertEqual(self.c.get("telemetry", "machine"), None)
+
+    def test_what_came_of_the_renewal_is_told(self):
+        place = self.root / "site/versions/x"
+        folder = self.root / "site/service-renewal"
+        for path in (place, folder):
+            path.mkdir(parents=True)
+        self.service("daemon (3)")
+        self.assertEqual(self.report()["service"], dict(runs="limited"))
+        row = dict(label=machine_room.label(self.c.home), home="/private", since=5, at=7, reason="a ticket is being worked on")
+        with patch.object(machine_room, "ROOT", place):
+            for state, told in (("waiting", "Nothing now"), ("renewing", "Nothing now"), ("went_back", "provision once"), ("stopped", "provision once")):
+                (folder / "state.json").write_text(json.dumps(dict(row, state=state)))
+                found = self.report()
+                self.assertEqual(found["service"], dict(runs="limited", renewal=dict(state=state, since=5, at=7, reason=row["reason"])))
+                self.assertIn(told, found["short"][0]["options"][0])
+            # Somebody paused the factory for it. That must not be forgotten.
+            (folder / "state.json").write_text(json.dumps(dict(row, state="renewed", spawn="interactive")))
+            self.assertEqual(self.report()["service"]["renewal"]["spawn"], "interactive")
+            for paused, reason, said in ((False, None, False), (True, "storage", False), (True, "maintenance", True)):
+                self.c.put("system", "instance", dict(self.c.need("system", "instance"), paused=paused, pause_reason=reason))
+                self.assertEqual("still paused" in self.report()["service"].get("next", ""), said)
+            (folder / "state.json").write_text(json.dumps(dict(row, state="waiting")))
+            self.assertNotIn("next", self.report()["service"])
+            for broken in ("", "[]", "{}", json.dumps(dict(row, state="other")), json.dumps(dict(row, state="waiting", at="x")), json.dumps(dict(row, state="waiting", label="x"))):
+                (folder / "state.json").write_text(broken)
+                self.assertEqual(self.report()["service"], dict(runs="limited"))
+
+
 class Here(unittest.TestCase):
     def test_this_machine_shows_what_it_can(self):
         seen = machine_room.waits()
@@ -394,6 +475,43 @@ class Here(unittest.TestCase):
         self.assertTrue(all(value >= 0 for value in seen.values()), seen)
         if sys.platform == "linux" and Path("/proc/schedstat").exists():
             self.assertIn("processor", seen)
+
+    def test_the_limit_is_seen_from_where_the_controller_runs(self):
+        """Below a service, two processes down and without its environment, as the supervisor starts the controller. On a Mac
+        with a real throwaway service. Elsewhere launchctl is a stand-in."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        home = root / ("home-" + uuid.uuid4().hex)
+        home.mkdir()
+        label = "org.millwright." + hashlib.sha256(str(home).encode()).hexdigest()[:16]
+        engine = str(Path(machine_room.__file__).parent)
+        code = f"import os, sys; sys.path.insert(0, {engine!r}); import machine_room; from pathlib import Path; "
+        code += "{} print(os.environ.get('XPC_SERVICE_NAME', '0'), machine_room.service(Path({!r})))"
+        domain = f"gui/{os.getuid()}"
+        mac = sys.platform == "darwin" and not subprocess.run(["launchctl", "print", domain], capture_output=True).returncode
+        self.addCleanup(lambda: mac and subprocess.run(["launchctl", "bootout", f"{domain}/{label}"], capture_output=True))
+        for kind, expected in ((None, "limited"), ("Interactive", "free")):
+            with self.subTest(expected):
+                out = root / (expected + ".out")
+                inner = [sys.executable, "-B", "-c", code.format("" if mac else "machine_room.sys.platform = 'darwin';", str(home))]
+                middle = [sys.executable, "-B", "-c", f"import subprocess; subprocess.run({inner!r})"]
+                outer = [sys.executable, "-B", "-c", f"import subprocess; subprocess.run({middle!r}, stdout=open({str(out) + '.new'!r}, 'w')); "
+                                                     f"import os; os.rename({str(out) + '.new'!r}, {str(out)!r})"]
+                if mac:
+                    unit = root / (expected + ".plist")
+                    unit.write_bytes(plistlib.dumps(dict(Label=label, ProgramArguments=outer, RunAtLoad=True, **({"ProcessType": kind} if kind else {}))))
+                    subprocess.run(["launchctl", "bootstrap", domain, str(unit)], check=True)
+                else:
+                    (root / "launchctl").write_text(f"#!/bin/sh\ntest \"$2\" = {domain}/{label} || exit 113\necho '\tspawn type = {(kind or 'daemon').lower()} (3)'\n")
+                    (root / "launchctl").chmod(0o755)
+                    subprocess.run(outer, check=True, env=dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", XPC_SERVICE_NAME="0"))
+                until = time.monotonic() + 120
+                while not out.exists() and time.monotonic() < until:
+                    time.sleep(.1)
+                self.assertEqual(out.read_text().split(), ["0", expected])
+                if mac:
+                    subprocess.run(["launchctl", "bootout", f"{domain}/{label}"], check=True)
+                    while not subprocess.run(["launchctl", "print", f"{domain}/{label}"], capture_output=True).returncode and time.monotonic() < until:
+                        time.sleep(.1)
 
 
 def load_tests(*_):

@@ -4,12 +4,15 @@ It does not ask whether the machine is shared: one with room to spare is fine, a
 in which the factory worked here counts. What is kept is one small record with a sum for each day.
 """
 
+import json
 import os
 import platform
+import re
+import subprocess
 import sys
 from pathlib import Path
 
-from core import digest, now
+from core import ROOT, digest, now
 
 DAY, WEEK = 86400, 7
 GAP = 900  # Seconds between two looks. After more than that the machine slept or the factory stood still.
@@ -17,6 +20,8 @@ WORKED = 900  # Seconds of work that make a day count.
 LOST = 0.2  # The part of its working time a day has to lose before it counts as short.
 ENOUGH = 3  # Days that an answer needs: as many bad ones make it `short`, as many with room make it `ready`.
 WHAT = ("processor", "memory", "disk")
+ENDED = ("renewed", "went_back", "stopped")  # As in renew_service.py.
+RENEWAL = ("waiting", "renewing", "returning", *ENDED)
 
 
 def waits():
@@ -43,6 +48,39 @@ def waits():
         except (OSError, StopIteration, ValueError):
             pass
     return seen
+
+
+def label(home):
+    """What provision.py calls the service of this factory. macOS tells it only to the first process of a service, and this
+    never runs there."""
+    return "org.millwright." + digest(str(Path(home).resolve()).encode())[:16]
+
+
+def service(home):
+    """How macOS runs the service of this factory, and with it everything the factory does here: `limited` or `free`.
+    `unknown` if it does not say so. None on another system."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        seen = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label(home)}"], capture_output=True, text=True, timeout=5)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "unknown"
+    kind = re.search(r"^\s*spawn type = (\w+)", seen.stdout, re.M)
+    if seen.returncode or not kind:
+        return "unknown"
+    return "free" if kind[1] == "interactive" else "limited"
+
+
+def renewal(home):
+    """What renew_service.py last wrote about replacing the definition of this service. None if it never did."""
+    if ROOT.parent.name != "versions":
+        return None
+    try:
+        with (ROOT.parents[1] / "service-renewal/state.json").open("rb") as f:
+            row = json.loads(f.read(65536))
+        return row if row["label"] == label(home) and row["state"] in RENEWAL and type(row["at"]) is int and type(row["since"]) is int else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def lost(then, seen, seconds):
@@ -90,6 +128,11 @@ def report(c):
     days = [v for k, v in c.get("telemetry", "machine", {}).get("days", {}).items()
             if 0 <= today - int(k) < WEEK and v["worked"] >= WORKED]
     short, hidden, mixed = [], [], []
+    runs, row = service(c.home), renewal(c.home)
+    if runs == "limited":
+        short.append(dict(
+            what="service", say="macOS gives this factory's service less processor time and disk than other programs. "
+                                "In a measurement the same tests took twice as long.", options=renew(row)))
     for what in WHAT:
         known = [v for v in days if what in v]
         bad = [v for v in known if v[what] >= LOST * v["worked"]]
@@ -112,9 +155,28 @@ def report(c):
         state="short" if short else "ready" if told else "unknown", days=len(days), **({"short": short} if short else {}),
         # Never guessed. Whoever reads `ready` has to see what it does not cover.
         **({"not_shown": hidden} if hidden else {}),
+        **({"service": about_service(c, runs, row)} if runs else {}),
         **({} if told else dict(next=(
             " ".join(mixed) + f" That is between the two: `ready` needs {ENOUGH} days with room, and `short` needs {ENOUGH} without."
             if mixed else f"An answer needs {ENOUGH} days of a week on which the factory works on this machine."))))
+
+
+def renew(row):
+    """What helps against the limit of macOS, given what has been tried."""
+    if row and row["state"] in ("waiting", "renewing"):
+        return ["Nothing now: the service is renewed as soon as nothing runs here.",
+                "If that takes too long, pause the factory with the reason maintenance. Then it happens when the running work "
+                "has ended. Resume the factory when it says `renewed` here."]
+    return ["Run millwright provision once with this machine's configuration, then look here again. The service is renewed as "
+            "soon as nothing runs here. If the factory does not answer as usual afterwards, the old definition comes back."]
+
+
+def about_service(c, runs, row):
+    """How macOS runs the service, and what came of a renewal. Whoever paused the factory for that has to hear that it can go on."""
+    state, row = c.need("system", "instance"), row or dict(state=None)
+    paused = row["state"] in ENDED and state["paused"] and state.get("pause_reason") == "maintenance"
+    return dict(runs=runs, **({"renewal": {k: row[k] for k in ("state", "since", "at", "reason", "spawn", "cut_off") if k in row}} if row["state"] else {}),
+                **({"next": "The factory is still paused for maintenance. Resume it if that was for this."} if paused else {}))
 
 
 def options(c, what, host=0):

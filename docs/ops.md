@@ -47,7 +47,29 @@ Use `python3 scripts/provision.py --guide --config example.json` for a guided co
 
 Use `python3 scripts/provision.py --config example.json --host SSH_ALIAS`, or omit --host to install locally. From an existing controller use `millwright provision --host SSH_ALIAS --config example.json`. Use a restricted known_hosts entry and explicit private SSH alias. The installer refuses interactive login and unverified host keys. Confirm each person's authorization using the host and network identity provider. Rerun the same command after interruption. Hostname, package signatures, setup and the candidate probe are checked again. A restore configuration can include a "restore" object with file, identity and sha256 from the backup procedure, with target-side paths. No password or key material belongs in JSON.
 
-With explicit host authorization set service true to register a user launchd agent on macOS or user systemd unit on Linux. Set watch true as well to register the independent puller. Account login, Linux lingering, OS approvals and disk unlock must support the required uptime. A service definition differing from an existing unit is refused. Record returned unit labels for later teardown. Admin commands use `millwright status --host SSH_ALIAS` and require the remote SSH account to resolve millwright and MW_HOME without interactive shell setup. Never enable owner RPC on a worker key.
+With explicit host authorization set service true to register a user launchd agent on macOS or user systemd unit on Linux. Set watch true as well to register the independent puller. Account login, Linux lingering, OS approvals and disk unlock must support the required uptime. A service definition differing from an existing unit is refused, except for the renewal below. Record returned unit labels for later teardown. Admin commands use `millwright status --host SSH_ALIAS` and require the remote SSH account to resolve millwright and MW_HOME without interactive shell setup. Never enable owner RPC on a worker key.
+
+### Renew the service of a factory on a Mac
+
+macOS gives a launchd agent without `ProcessType` less processor time and disk, and everything it starts as well. In a measurement the same tests took twice as long. New factories are set to `Interactive`. An update cannot change this for a factory that was set up before, so each of those needs one command once:
+
+1. Look at `health`. If `machine.service.runs` is `limited`, run `millwright provision --config example.json` with the configuration of that factory. The answer lists the agent under `scheduled`. Nothing has been restarted yet.
+2. A launchd job of its own, named like the agent with `.renew` at the end, waits until no request, ticket or check runs. Then it replaces the definition, restarts the service and waits until the scheduler has completed a cycle.
+3. Look at `health` again. `machine.service.renewal.state` says `waiting` or `renewing` with the reason, and at the end one of these:
+
+| State | Meaning |
+|---|---|
+| `renewed` | Done. `runs` says `free`. |
+| `went_back` | The new definition did not work, for example because the factory did not answer as usual within three minutes. The old one runs again. `reason` says why. |
+| `stopped` | It gave up and left the service as it is, because somebody else changed the definition or the job was cut off three times. |
+
+After `went_back` or `stopped`, resolve the reason and run the command again.
+
+- **It never gets quiet:** pause the factory with the reason `maintenance`. Running work still finishes. Resume the factory afterwards, because the renewal does not do that. `health` reminds you. While the factory is paused for any other reason, the renewal waits.
+- **Requests during the restart:** a new request waits for the writer lock before it does anything. If the restart ends it, the caller gets the reason `transport`. Send the same request ID again. It counts once, also if only the answer was lost. The job holds the lock for at most two minutes. Then it is ended and the lock is free.
+- **Interruption:** launchd starts the job again, also after a restart of the Mac, and it goes on where it was.
+- **What stays the same:** the agent keeps the Python and PATH it was set up with. The puller keeps the limit, because nobody waits for it.
+- **Teardown:** the `.renew` job removes itself at the end. If you take the factory down before that, boot out and delete the `.renew` agent first.
 
 ## Worker enrollment
 
