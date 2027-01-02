@@ -258,6 +258,19 @@ class Looks(Case):
         self.set(limits=dict(day_seconds=900 + 100, ticket_seconds=900))
         self.assertEqual((self.go("2")["state"], self.last("2")["why"], self.read("saw")), ("completed", "start_day", []))
 
+    def test_a_look_leaves_room_for_reported_errors_and_is_no_other_ticket(self):
+        self.assertEqual(self.go()["state"], "completed")
+        self.set(limits=dict(day_seconds=2000, ticket_seconds=900))
+        for n, (reported, why) in enumerate((({"docs"}, "start_day"), (set(), None)), 2):
+            with self.subTest(reported), patch.object(ticket_start.Usage, "reported", reported):
+                self.assertEqual((self.go(self.another(n))["state"], self.last(str(n)).get("why")), ("completed", why))
+        self.set(limits=dict(day_seconds=9000, day_tickets=3))
+        key = self.another(4)
+        self.assertEqual(work.blockers(self.c, self.of(key)), ["authorization", "start_day"])
+        self.c.call("ticket.revise", dict(ticket=self.of(key)["id"], expected=self.of(key)["rev"], changes=dict(authorized=True, profile="writer")))
+        t = self.go(key)
+        self.assertEqual((t["state"], t["cause"], self.last(key).get("state")), ("completed", "release active", "fine"), getattr(self, "error", None))
+
     def test_an_agent_that_the_owner_took_back_is_not_asked(self):
         p = self.c.need("profile", "reader")
         self.c.put("profile", "reader", dict(p, enabled=False))
