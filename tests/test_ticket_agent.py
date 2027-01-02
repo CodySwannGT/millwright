@@ -200,13 +200,18 @@ class Agents(Case):
         def start(**attempt):
             self.offset += 5
             booked = work.economy.reserve(self.c, ticket_start.staffed(self.c, self.of("1")), core.uid())
-            self.c.put("attempt", booked["id"], dict(ticket="elsewhere", project="docs", state="completed", **attempt))
+            self.c.put("attempt", booked["id"], dict(dict(ticket="elsewhere", project="docs", state="completed", launch_budget=dict(cash=0)), **attempt))
             self.c.put("reservation", booked["id"], dict(booked, ticket="elsewhere", scopes=[]))  # Work on some other ticket.
             return booked["profile"], booked["because"]
         self.assertEqual([start() for _ in range(4)], [("one", "nothing sets them apart"), ("two", turns), ("one", turns), ("two", turns)])
         # A new one is next once. It does not have to catch up.
         self.agent("new")
         self.assertEqual([start()[0] for _ in range(4)], ["new", "one", "two", "new"])
+        # Whoever only moved a finished change did not work, so it is still next. One that is about to begin had its turn.
+        self.assertEqual([start(launch_budget=None)[0], start(launch_budget=None, state="active")[0], start()[0]], ["one", "one", "two"])
+        for x in self.c.all("attempt"):
+            self.c.put("attempt", x["id"], dict(x, state="completed", launch_budget=x["launch_budget"] or x["state"] == "active"))
+        self.assertEqual(start()[0], "new")
         # Another machine has logins of its own, so what it does is no turn here.
         self.assertEqual([start(place="far")[0], start()[0], start()[0]], ["one", "one", "two"])
         # What the owner says comes first, and so does a failure on this ticket.

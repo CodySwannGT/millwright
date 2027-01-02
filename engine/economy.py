@@ -219,7 +219,8 @@ def check_storage(c, attempt_id, paths):
 
 
 # What an agent can be ahead of the next best with, in this order.
-AHEAD = ("it could also work on the change if that is needed", "the chosen routing puts it first", "another agent could not finish this ticket", "it did better in a comparison",
+AHEAD = ("it could also work on the change if that is needed", "the chosen routing puts it first",
+         "another agent could not finish this ticket", "it did better in a comparison",
          "the numbers entered for the agents favor it", "nothing else sets them apart, and its last start was longest ago")
 
 
@@ -227,7 +228,10 @@ def _starts(c, t, ledger):
     """When each agent last got work where this ticket goes. Another machine has a login of its own."""
     last = {}
     for x in ledger:
-        if c.get("attempt", x["id"], {}).get("place") == t.get("place"):
+        run = c.get("attempt", x["id"], {})
+        # Moving a finished change, or stopping before the agent began, was no work for it.
+        began = run.get("state") == "active" or run.get("launch_budget") or run.get("transfer_budget")
+        if began and run.get("place") == t.get("place"):
             last[x["profile"]] = max(last.get(x["profile"], 0), x["at"])
     return last
 

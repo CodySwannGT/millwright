@@ -206,7 +206,8 @@ class Cap(shared.Case):
         t = self.moving(provider="claude", authorized=True, profiles=["paid", "writer"])
         self.stored(provider="claude", expected_cost=0, expected_seconds=1)
         self.agent("writer", expected_cost=1, expected_seconds=900)
-        self.assertEqual(work.explain(self.c, t, True)["route"]["profile"], "writer")
+        route = work.explain(self.c, t, True)["route"]
+        self.assertEqual((route["profile"], route["because"]), ("writer", "it could also work on the change if that is needed"))
         self.c.put("ticket", t["id"], dict(t, version=t.get("version", 0) + 1))
         self.by_itself()
         self.assertEqual((self.of("1")["state"], self.c.all("attempt")[-1]["route"]["profile"], self.started.exists()), ("completed", "writer", True))
