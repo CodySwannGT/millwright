@@ -63,6 +63,7 @@ class Case(shared.Case):
         self.set(**self.setting())
         self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True, paused=False))
         self.enterContext(patch.object(agents, "qualified", lambda *_: True))
+        self.enterContext(patch.object(work, "room", lambda *_: True))  # However busy the machine is that runs this.
         self.comments = []
         self.sync()
         self.complete()
