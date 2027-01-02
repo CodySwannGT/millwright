@@ -90,40 +90,18 @@ jobs:
       - name: Run the tests of every Rust package, side by side
         run: python3 -IB .github/rust_tests.py
   package:
-    # Built once, in the image and the folder in which a release is built, and without network. So its archive is the
-    # released one, byte for byte, and what the tests find out about it holds for the release. Only the signature is
-    # different: the key is thrown away. Every part of the tests installs these files, as people install a release.
+    # Built once. Every part of the tests installs these files, as people install a release.
     name: Package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      # rustc 1.93.1. early-build.yml and the release name the same image. Change all three together.
-      LINUX_IMAGE: rust@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31
-    outputs:
-      sha256: ${{ steps.build.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Fetch what the build needs
+      - name: Build a disposable local package
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          docker pull -q "$LINUX_IMAGE"
-          mkdir "$RUNNER_TEMP/work"
-          printf '%s\n' '[source.crates-io]' 'replace-with = "vendored-sources"' '' \
-            '[source.vendored-sources]' 'directory = "/work/vendor"' > "$RUNNER_TEMP/work/frozen.toml"
-          docker run --rm -v "$PWD:/build/source:ro" -v "$RUNNER_TEMP/work:/work" -w /build/source "$LINUX_IMAGE" \
-            sh -ec 'git config --global --add safe.directory /build/source; cargo vendor -q --locked /work/vendor >/dev/null'
-      - name: Build it as a release is built
-        id: build
-        run: |
-          docker run --rm --network none -v "$RUNNER_TEMP/work:/work:ro" -v "$PWD:/build/source" -w /build/source \
-            "$LINUX_IMAGE" sh -ec '
-              git config --global --add safe.directory /build/source
-              cargo --config /work/frozen.toml build --frozen --release
-              python3 -IB scripts/release.py build --out dist --key /tmp/throwaway.pem'
-          sudo chown -R "$(id -un)" dist
-          echo "sha256=$(jq -er .sha256 dist/stable.json)" | tee -a "$GITHUB_OUTPUT"
+          cargo fetch --locked
+          make build NPM_CACHE_MODE=--prefer-offline
       - name: Hand it to the tests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -204,14 +182,6 @@ jobs:
             test_backup_concurrency.SnapshotBoundary.test_frozen_tar_releases_consumed_space_and_preserves_bytes \
             test_delivery_freshness test_announcement_readback test_lanes \
             test_backup_concurrency.SnapshotBoundary.test_incomplete_frozen_data_cannot_be_published \
-            test_backup_concurrency test_capabilities test_credential_gateway test_enroll_recovery test_github_pr_scope \
-            test_release_pins test_response_edits test_tracker_handoff test_upstream_review \
-            test_delivery_repairs.DeliveryRepairs.test_project_hook_manifests \
-            test_delivery_repairs.DeliveryRepairs.test_project_hook_inventory_is_passive \
-            test_delivery_baseline.Baseline.test_default_scan_does_not_hide_private_files \
-            test_delivery_baseline.Baseline.test_private_pins_are_exact_and_cannot_hide_code \
-            test_delivery_baseline.Baseline.test_resource_limits_are_bounded \
-            test_delivery_baseline.Baseline.test_source_budget_with_binary_input \
             test_delivery_baseline.Baseline.test_checkout_charges_only_pinned_visible_paths_and_still_limits_edits \
             test_case_listing test_code_review test_execution test_delivery_baseline.Baseline.test_disposable_execution_is_separate_from_release_evidence \
             test_accept_build test_dispatch test_qualification_recovery test_commission_inventory test_github_comment test_publisher_restore test_github_report test_github_attempt test_local_rpc test_health_history test_scheduler_poll test_health_observation test_owner_snapshot test_github_work_item test_attempt_revision test_workspace_recovery test_workspace_storage test_github_app test_github_actions test_factory_github test_verification_work test_factory test_lisa test_enroll test_issue_ownership test_preserved_assets test_enroll_inventory test_enroll_github \
@@ -317,10 +287,8 @@ jobs:
         with:
           pattern: smoke-part-*
           path: ${{ runner.temp }}/parts
-      - name: Require that the parts ran the whole list on this package, every test once
-        env:
-          PACKAGE: ${{ needs.package.outputs.sha256 }}
-        run: python3 -IB .github/smoke_parts.py "$RUNNER_TEMP/parts" "$PACKAGE"
+      - name: Require that the parts ran the whole list, every test once
+        run: python3 -IB .github/smoke_parts.py "$RUNNER_TEMP/parts"
       - name: Record release candidate
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |

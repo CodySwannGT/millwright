@@ -1,0 +1,87 @@
+# The Linux tests of a release, on a real Linux machine: the same image, the same archive, the same runner, no network.
+#
+# A release runs these tests on a Mac in an emulated container, which takes about 18 minutes. Nothing uses the result of
+# this workflow yet. It first has to show that both agree.
+#
+# What is the same as in a release, and why:
+# - The image and the folder of the build. So the archive is the released one, byte for byte. Only the signature is not:
+#   its key is thrown away.
+# - The tests run in that image too, as root, with its Python 3.11 and without network, Docker or Chrome. checks.yml runs
+#   most of these tests as well, but with a newer Python and with all of those at hand.
+# - linux_suite.py is the release's own runner. The release can compare it, and this file, with its own copies.
+# The transcript keeps every line of every test, so that a reader does not have to believe a summary.
+name: Linux release tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  # A new push to a pull request replaces the run before. On main every commit keeps its own run.
+  group: linux-release-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # rustc 1.93.1. early-build.yml and the release name the same image. Change all three together.
+  LINUX_IMAGE: rust@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31
+jobs:
+  linux:
+    name: Linux release tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prove that the runner notices a failed, skipped or missing test
+        run: python3 -IB .github/test_linux_suite.py -v
+      - name: Fetch what the build and the tests need
+        run: |
+          work="$RUNNER_TEMP/work"
+          mkdir -p "$work/age" "$work/state"
+          npm ci --ignore-scripts --no-audit --no-fund
+          docker pull -q "$LINUX_IMAGE"
+          printf '%s\n' '[source.crates-io]' 'replace-with = "vendored-sources"' '' \
+            '[source.vendored-sources]' 'directory = "/work/vendor"' > "$work/frozen.toml"
+          docker run --rm -v "$PWD:/build/source:ro" -v "$work:/work" -w /build/source "$LINUX_IMAGE" \
+            sh -ec 'git config --global --add safe.directory /build/source; cargo vendor -q --locked /work/vendor >/dev/null'
+          curl --fail --silent --show-error --retry 2 --max-time 30 \
+            https://deb.debian.org/debian/pool/main/a/age/age_1.1.1-1+b3_amd64.deb -o "$work/age.deb"
+          echo "574664c44f1c69ec9cb8f6f25ae3eaba647c923f62b65cca5086c899c1c26e09  $work/age.deb" | sha256sum -c -
+          dpkg-deb --extract "$work/age.deb" "$work/age"
+      - name: Build the package as a release is built, without network
+        run: |
+          docker run --rm --network none -v "$RUNNER_TEMP/work:/work:ro" -v "$PWD:/build/source" -w /build/source \
+            "$LINUX_IMAGE" sh -ec '
+              git config --global --add safe.directory /build/source
+              cargo --config /work/frozen.toml build --frozen --release
+              python3 -IB scripts/release.py build --out dist --key /tmp/throwaway.pem'
+          jq -er '"Package: " + .sha256' dist/stable.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install it and run the tests, without network
+        run: |
+          docker run --rm --network none -e MW_LANES=4 -v "$PWD/dist:/feed:ro" -v "$RUNNER_TEMP/work/state:/state" \
+            -v "$RUNNER_TEMP/work/age/usr/bin:/opt/age:ro" -v "$PWD/scripts/release.py:/source/scripts/release.py:ro" \
+            -v "$PWD/.github/linux_suite.py:/source/linux_suite.py:ro" \
+            -v "$PWD/.github/linux_tests.txt:/source/linux_tests.txt:ro" -w /state "$LINUX_IMAGE" sh -ec '
+              export PATH=/opt/age:$PATH
+              python3 -IB /source/scripts/release.py install --feed /feed --prefix /tmp/site --trust /feed/trust.pem
+              cd /tmp/site/current
+              export MW_HOME=/tmp/authority MW_BIN=$PWD/bin/millwright PYTHONPATH=$PWD/tests
+              git config --global user.name Test
+              git config --global user.email test@example.org
+              python3 -IB /source/linux_suite.py run $(cat /source/linux_tests.txt) >/state/linux.log 2>&1' \
+            && passed=yes || passed=no
+          log="$RUNNER_TEMP/work/state/linux.log"
+          grep -E '^(MW-SUITE|MW-TIMING|Ran )' "$log" || true
+          test "$passed" = yes || { grep -E -A30 '^(ERROR|FAIL):' "$log" || tail -60 "$log"; exit 1; }
+      - name: Keep the transcript and the package, under the number of this attempt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-release-attempt-${{ github.run_attempt }}
+          path: |
+            dist/*
+            ${{ runner.temp }}/work/state/linux.log
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 30
