@@ -59,6 +59,19 @@ def spare(c, t, id):
     return t.get("spared", 0) + 1
 
 
+def goes_on(c, t, ws):
+    """Put the saved draft into the new folder. Not when somebody else has changed the same file since and the work may start again."""
+    import agents
+
+    try:
+        agents.restore(c, t, ws)
+    except Error as e:
+        if not (drafted(t) or t.get("sent_back")) or e.code != "rebase_required":
+            raise
+        return False
+    return True
+
+
 def drafted(t):
     """Whether the ticket's saved draft is finished work that only has to move to a new base."""
     return bool(t.get("checkpoint")) and t.get("drafted") == t["checkpoint"]
@@ -937,16 +950,10 @@ def _run(c, a, t, slot):
         elif t["state"] == "planning":
             ws = c.call("git.prepare", params)
             draft, finished = drafted(t), False
-            if t.get("checkpoint"):
-                try:
-                    agents.restore(c, t, ws)
-                    cp = c.need("checkpoint", t["checkpoint"])
-                    finished = (draft and cp["intent"] == slot["intent"]
-                                and c.need("attempt", cp["attempt"])["version"] == slot["version"])
-                except Error as e:
-                    # Both changed the same file. The work starts again from what landed.
-                    if not (draft or t.get("sent_back") == t["checkpoint"]) or e.code != "rebase_required":
-                        raise
+            if t.get("checkpoint") and goes_on(c, t, ws):
+                cp = c.need("checkpoint", t["checkpoint"])
+                finished = (draft and cp["intent"] == slot["intent"]
+                            and c.need("attempt", cp["attempt"])["version"] == slot["version"])
             spared = {}
             if draft:
                 spared = {"drafted": None, **({"spared": spare(c, t, slot["id"])} if finished else {})}
@@ -967,7 +974,8 @@ def _run(c, a, t, slot):
             current(c, tid)
             candidate = c.call("git.commit", params)
             t = transition(
-                c, t, "verifying", "candidate committed", candidate=candidate["id"], checkpoint=None
+                c, t, "verifying", "candidate committed", candidate=candidate["id"], checkpoint=None,
+                **({"sent_back": None} if t.get("sent_back") else {})
             )
             c.commit()
             if a.get("until") == "commit":
@@ -1000,8 +1008,9 @@ def _run(c, a, t, slot):
                 current(c, tid)  # Time has passed.
                 t = c.need("ticket", tid)
                 if found["state"] == "wrong":
-                    draft = left(c, t, slot)
-                    return finish(c, slot, "repair", "second_look", checkpoint=draft, sent_back=draft)
+                    # Ready-made edits are made for the base, not for a change that is there already.
+                    draft = None if t.get("edits") else left(c, t, slot)
+                    return finish(c, slot, "repair", "second_look", checkpoint=draft, sent_back=bool(draft))
             t = transition(c, t, "integrating", "independent proof", evidence=proof["evidence"])
             c.commit()
             if a.get("until") == "verify":

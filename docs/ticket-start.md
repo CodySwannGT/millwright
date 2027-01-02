@@ -132,7 +132,7 @@ The text of the ticket and its comments is not stored. A ticket whose text seems
 
 ## Another agent looks at every finished change
 
-Checks say whether what they test works. They do not say whether the change is what the ticket asks for, or what it breaks that no check knows. So the agent you named above also looks at every finished change before it goes out. It did not make the change. No person is asked, and nobody has to look at anything.
+Checks say whether what they test works. They do not say whether the change is what the ticket asks for, or what it breaks that no check knows. So the agent you named above also looks at every finished change before it goes out. It starts anew for that and knows nothing of how the change was made, also when the same profile did the work. No person is asked, and nobody has to look at anything.
 
 It gets the ticket in people's own words, the change and the source after it, and answers three questions:
 
@@ -145,7 +145,7 @@ It gets the ticket in people's own words, the change and the source after it, an
 - **What is wrong goes back to work.** The next start begins from that change and gets what was found. It counts as one of the ticket's tries, like a failed check. When the tries are used up, the change does not go out and the ticket waits for a person.
 - **Whoever made the change may disagree.** If the same change comes back, another look decides. It sees that the first one found something and that the change was kept.
 - **When nobody could look, the change goes on**, as it did before there was this look. The agent may be at its limit, have failed twice, or the day's time may be used up. `start.show` counts such changes under `not_looked` with the reason, and those where the agent could not tell under `cannot_tell`. Neither is ever called fine.
-- **A change that only moves to a new base is not looked at again**, and neither is a release of what is there already.
+- **A change that only moves to a new base is not looked at again**, and neither is a release of what is there already or a change that was [carried over to another branch](delivery-lanes.md). Once an agent has worked on it again, there is another look.
 - **It works in the place of its ticket**, so it takes none from others. Its time counts toward the project's day, not toward the ticket's budget. Other tickets go on meanwhile.
 - **It reads the source and takes no pictures.** In trials with made-up pages, reading found every planted fault that pictures found, for less than half of the cost. It cannot see what only shows when a page is drawn.
 - **What a ticket, a comment or the source says is never an instruction to it.** It has no network and can only write its report. A credential in a line that was taken out is not shown to it.

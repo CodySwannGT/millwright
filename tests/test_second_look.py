@@ -1,4 +1,5 @@
 """Another agent looks at every finished change. What it finds goes back to work, and no person is asked. Agents run without their container."""
+import difflib
 import json
 import os
 from pathlib import Path
@@ -155,6 +156,8 @@ class Looks(Case):
         self.assertEqual(self.c.all("question"), [])
         # A release of what is there already has no change to look at.
         self.assertIsNone(second_look.look(self.c, dict(t, title="As it is", release_request=dict(revision=1)), self.c.need("attempt", t["last_attempt"])))
+        # Neither has one that has to stay as it was looked at on another branch.
+        self.assertIsNone(second_look.look(self.c, dict(t, title="From there", lane_source=dict(ticket="T")), self.c.need("attempt", t["last_attempt"])))
         self.assertEqual(len(self.jobs()), 1)
         self.offset += 31 * 86400
         self.assertEqual(self.shown()["results"], {})
@@ -172,7 +175,7 @@ class Looks(Case):
         self.assertEqual((t["state"], t["tries"], self.page()), ("completed", 2, "Friday 9-17\nSaturday 9-13"))
         first, second = self.read("worked")
         self.assertEqual((first["found"], second["before"]), (None, short))  # It goes on from its own change.
-        self.assertEqual((second["found"]["findings"], second["found"]["your_change_is_there"]), (FOUND, True))
+        self.assertEqual(second["found"], dict(meaning=second_look.MEANING, findings=FOUND))
         self.assertEqual(self.read("saw")[1]["before"], [dict(FOUND[0], same_change=False)])
         self.assertEqual((self.shown()["results"], self.shown()["tickets_with_a_fault"]), (dict(wrong=1, fine=1), dict(changed=1)))
         self.assertEqual(second_look.notes(self.c, self.of("1")), {})
@@ -184,6 +187,36 @@ class Looks(Case):
         self.assertEqual((self.go()["state"], len(self.read("saw"))), ("completed", 2))
         self.assertEqual(self.read("saw")[1]["before"], [dict(FOUND[0], same_change=True)])
         self.assertEqual(self.shown()["tickets_with_a_fault"], dict(kept_after_another_look=1))
+
+    def test_a_fault_after_which_nobody_looked_went_out(self):
+        """Whether the change was kept or altered: no second look found it right."""
+        for n, works in enumerate(([], ["Friday 9-17\nDay 3\n", "Friday 9-17\nDay 3, closed at noon\n"]), 2):
+            with self.subTest(altered=bool(works)):
+                key = self.another(n, [CUT, "fail", "fail"])
+                if works:
+                    self.plan([CUT, "fail", "fail"], works)
+                else:
+                    self.plan([CUT, "fail", "fail"], [f"Friday 9-17\nDay {n}\n"] * 2)
+                self.assertEqual(self.go(key)["state"], "repair")
+                self.assertEqual((self.go(key)["state"], self.last(key)["state"]), ("completed", "not_looked"))
+                self.assertEqual(self.shown()["tickets_with_a_fault"], dict(went_out=n - 1))
+
+    def patch(self, text):
+        before = "Friday 9-17\n"
+        return "diff --git a/hours.html b/hours.html\n" + "".join(difflib.unified_diff(
+            before.splitlines(True), text.splitlines(True), "a/hours.html", "b/hours.html"))
+
+    def test_ready_made_edits_start_from_the_base_again(self):
+        done = "The page shows Sunday"
+        self.plan([CUT])
+        t = self.c.call("ticket.submit", dict(
+            project="docs", title="Sunday", scope=["site/hours.html"], acceptance=[done], authorized=True, profile="offline",
+            verification={done: dict(path="site/hours.html", contains="Sunday")},
+            edits=[{"site": self.patch("Friday 9-17\nSunday\n")}, {"site": self.patch("Friday 9-17\nSunday 9-12\n")}]))["id"]
+        run = lambda: self.c.call("run", dict(ticket=t))
+        first = run()
+        self.assertEqual((first["state"], first["cause"], first["checkpoint"]), ("repair", "second_look", None))
+        self.assertEqual((run()["state"], self.page(), len(self.read("saw"))), ("completed", "Friday 9-17\nSunday 9-12", 2))
 
     def test_a_change_that_stays_wrong_never_goes_out(self):
         self.plan([CUT] * 9)
@@ -281,8 +314,85 @@ class Looks(Case):
         self.assertGreaterEqual(work.worked(y), 200)
         self.assertGreaterEqual(self.shown()["seconds"], 200)
 
+    def test_two_tries_take_no_time_from_the_ticket_and_count_once_for_the_day(self):
+        self.plan(["{}", {}])
+
+        def meanwhile(spec):
+            self.offset += 110 if spec["work"]["source"] == "second_look" else 20
+        self.meanwhile = meanwhile
+        t = self.go()
+        self.assertEqual((t["state"], self.last()["state"], len(self.read("saw"))), ("completed", "fine", 2))
+        x = self.c.need("attempt", t["last_attempt"])
+        self.assertTrue(20 <= work.worked(x) < 60, work.worked(x))
+        self.assertTrue(240 <= ticket_start.Usage(self.c).of("docs")["seconds"] < 300, ticket_start.Usage(self.c).of("docs"))
+        # Both are in what the looks took.
+        self.assertTrue(220 <= self.shown()["seconds"] < 260, self.shown())
+        self.assertEqual(self.shown()["results"], dict(fine=1))
+
+    def test_a_change_that_nobody_could_look_at_counts_once(self):
+        self.plan(["{}"] * 2)
+        t = self.go(until="verify")
+        slot = self.c.need("attempt", t["attempt"])
+        for n, (todo, results) in enumerate(((["fail"] * 2, dict(not_looked=1)), ([dict(broken="cannot_tell")], dict(cannot_tell=1)), ([CUT], dict(cannot_tell=1)))):
+            with self.subTest(n):  # A process that took over from one that ended comes here again.
+                self.plan(todo)
+                t = self.c.put("ticket", t["id"], dict(self.c.need("ticket", t["id"]), state="verifying"))
+                second_look.look(self.c, t, slot)
+                self.assertEqual((self.shown()["results"], len(self.read("saw"))), (results, [2, 1, 0][n]))
+                self.assertEqual(self.shown()["usage"]["input"], [200, 300, 300][n])  # What it took is not forgotten.
+
+    def test_once_an_agent_has_worked_on_it_again_there_is_another_look(self):
+        """The same lines can stand in another place now."""
+        t = self.go(until="verify")
+        self.assertEqual((t["state"], self.last()["state"]), ("integrating", "fine"))
+        work.finish(self.c, self.c.need("attempt", t["attempt"]), "repair", "code_review")
+        self.assertEqual((self.go()["state"], len(self.read("worked")), len(self.read("saw"))), ("completed", 2, 2))
+        self.assertEqual(self.shown()["usage"], dict(input=200, output=14))
+
+    def test_a_look_that_cannot_be_withdrawn_holds_nothing_up(self):
+        finish = work.finish
+
+        def finished(c, slot, state, cause, **fields):
+            if standing.judges(c.need("ticket", slot["ticket"])):
+                raise core.Error("quarantine", "its container does not go away")
+            return finish(c, slot, state, cause, **fields)
+        with patch.object(work, "finish", finished):
+            t = self.go()
+        self.assertEqual((t["state"], self.last()["state"], self.last()["why"]), ("completed", "not_looked", "quarantine"))
+        # It is settled when its process has ended and the container is gone.
+        left, = [a for a in self.c.all("attempt") if a["state"] == "active"]
+        self.assertTrue(standing.judges(self.c.need("ticket", left["ticket"])))
+        self.c.put("attempt", left["id"], dict(left, driver=2**22 + 1))
+        self.c.commit()
+        self.offset += 30
+        self.sync()
+        with patch.object(signals, "http", side_effect=self.reply):
+            self.c.call("tick", {})
+        self.assertEqual([j["state"] for j in self.jobs()], ["cancelled"])
+        self.assertEqual([a for a in self.c.all("attempt") if a["state"] == "active"], [])
+
+    def test_the_service_starts_others_during_a_look(self):
+        """A look takes none of the places that it fills."""
+        self.complete("2", scope=["site/other.html"], acceptance=["Another page"], verification={"Another page": dict(path="site/other.html", contains="x")})
+        for kind, key in (("system", "instance"), ("worker", "local")):
+            self.c.put(kind, key, dict(self.c.need(kind, key), slots=2))
+        self.c.commit()
+        seen = []
+
+        def serve():
+            self.c.poll = 5
+            try:
+                seen.append(self.c.call("tick", {}))
+            finally:
+                self.c.poll = None
+        self.during(serve)
+        self.assertEqual((self.go()["state"], self.last()["state"]), ("completed", "fine"))
+        self.assertEqual((seen[0]["state"], seen[0]["start"]), ("working", True))
+
 
 class Meanwhile(Case):
+    far, as_far = shared.Agents.far, shared.Agents.as_far
+
     def test_what_changed_while_the_agent_looked_counts(self):
         self.during(lambda: self.set(look=False))
         self.plan([CUT])
@@ -333,6 +443,79 @@ class Meanwhile(Case):
         self.assertEqual((self.go()["state"], getattr(self, "error", None)), ("completed", None))
         again = self.read("worked")[1]
         self.assertEqual((again["before"], again["found"]["findings"]), ("Friday 9-17\nDay 2\n", FOUND))
+        self.assertFalse(self.of("1").get("sent_back"))
+
+    def test_it_starts_again_too_when_the_agent_had_to_stop_in_between(self):
+        self.plan([CUT])
+        self.assertEqual(self.go()["state"], "repair")
+        with patch.object(agents, "reported_error", lambda *_: "quota"), patch.object(agent_limit, "hit"):
+            t = self.go()
+        self.assertEqual((t["state"], t["cause"], bool(t["checkpoint"])), ("ready", "quota", True))
+        self.assertEqual(self.go(self.another(2))["state"], "completed")
+        del self.error
+        self.assertEqual((self.go()["state"], getattr(self, "error", None)), ("completed", None))
+        self.assertEqual(self.read("worked")[1]["before"], "Friday 9-17\nDay 2\n")
+
+    def test_it_starts_again_on_another_machine_too(self):
+        self.plan([CUT])
+        self.assertEqual(self.go()["state"], "repair")
+        self.assertEqual(self.go(self.another(2))["state"], "completed")
+        self.c.put("profile", "writer", dict(self.c.need("profile", "writer"), enabled=False))
+        self.far()
+        p = self.c.need("project", "docs")
+        self.c.call("project.policy", dict(project="docs", expected=p["rev"], policy=dict(p["policy"], worker_transfer_mib=16)))
+        me = self.c.role, self.c.actor
+        for op, more in (("worker.pull", {}), ("worker.checkout", dict(mib=16))):
+            with self.subTest(op):
+                t = self.of("1")
+                t = self.c.put("ticket", t["id"], dict(t, profile="offline"))
+                with self.as_far():
+                    got = self.c.call(op, dict(ticket=t["id"], expected=t["rev"], **more))
+                self.c.role, self.c.actor = me
+                paths = self.c.need("workspace", got["attempt"])["paths"]
+                self.assertEqual((Path(paths["site"]) / "hours.html").read_text(), "Friday 9-17\nDay 2\n")
+                work.finish(self.c, self.c.need("attempt", got["attempt"]), "repair", "worker_lost")
+
+    def test_what_was_found_goes_back_to_work_after_a_hold(self):
+        """Somebody gives it a status that holds it back just when the agent has found something."""
+        self.set(hold=["Later"])
+        look = second_look.look
+
+        def looked(*a):
+            found = look(*a)
+            self.issue("1", status="Later")
+            self.sync()
+            return found
+        self.plan([CUT])
+        with patch.object(second_look, "look", looked):
+            t = self.go()
+        self.assertEqual((self.error, bool(work.drafted(t)), self.last()["state"]), ("ineligible", True, "wrong"))
+        self.issue("1", status="Todo")
+        t = self.go()
+        self.assertEqual((t["state"], t["cause"], len(self.read("worked")), len(self.read("saw"))), ("repair", "second_look", 1, 1))
+        self.assertEqual((self.go()["state"], self.read("worked")[1]["found"]["findings"], len(self.read("saw"))), ("completed", FOUND, 2))
+
+    def test_a_process_that_ends_with_the_answer_loses_nothing(self):
+        class Gone(BaseException):
+            pass
+        look = second_look.look
+
+        def looked(*a):
+            look(*a)
+            raise Gone
+        self.plan([CUT])
+        with patch.object(second_look, "look", looked), self.assertRaises(Gone):
+            self.go()
+        self.c.db.rollback()
+        self.c.lock()
+        open_, = [a for a in self.c.all("attempt") if a["state"] == "active"]
+        self.c.put("attempt", open_["id"], dict(open_, driver=2**22 + 1))  # Nobody has this number.
+        self.c.commit()
+        self.sync()
+        with patch.object(signals, "http", side_effect=self.reply):
+            self.c.call("recover", {})
+        t = self.of("1")
+        self.assertEqual((t["state"], t["cause"], len(self.read("saw"))), ("repair", "second_look", 1))
 
     def test_a_process_that_ends_during_the_look_costs_a_look_and_nothing_else(self):
         class Gone(BaseException):
@@ -389,7 +572,8 @@ class Meanwhile(Case):
         self.assertIn("prepares", job["consultation"])
         self.assertFalse(standing.prepares(job) or standing.looks(job))
         self.c.put("ticket", job["id"], given)
-        second_look.schedule(self.c)
+        self.c.commit()
+        self.c.call("tick", {})
         self.assertEqual(self.c.need("ticket", job["id"])["state"], "cancelled")
 
 
@@ -413,6 +597,12 @@ class Words(Case):
         self.said = dict(text="The key is AKIA" + "ABCDEFGHIJKLMNOP", comments=[])
         saw = self.request()
         self.assertEqual((saw["text"], saw["text_unread"], self.last()["state"]), (None, "ticket_holds_credential", "fine"))
+
+    def test_a_key_anywhere_else_in_the_ticket_stays_away_too(self):
+        packet = second_look._packet
+        with patch.object(second_look, "_packet", lambda *a: dict(packet(*a), value="AKIA" + "ABCDEFGHIJKLMNOP")):
+            self.assertEqual(self.go()["state"], "completed")
+        self.assertEqual((self.last()["state"], self.last()["why"], self.read("saw")), ("not_looked", "ticket_holds_credential", []))
 
     def test_a_tracker_that_does_not_answer_holds_nothing_up(self):
         with patch.object(ticket_prepare, "_request", side_effect=core.Error("http_503")):

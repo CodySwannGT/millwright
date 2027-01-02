@@ -1,7 +1,7 @@
 """Another agent looks at every finished change before it goes out. No person is asked.
 
-Checks say whether what they test works. They do not say whether the change is what the ticket asks for. An agent that did
-not make it reads the ticket, the change and the source, and answers three questions. What it finds goes back to whoever
+Checks say whether what they test works. They do not say whether the change is what the ticket asks for. An agent that knows
+nothing of how it was made reads the ticket, the change and the source, and answers three questions. What it finds goes back to whoever
 works on the ticket, like a failed check. When nobody could look, the change goes on, and that is counted as such.
 """
 from collections import Counter
@@ -67,7 +67,8 @@ Each `wrong` needs at least one finding. There can be five in all, each with at 
 people, credentials and private details. Without a `wrong`, `findings` is empty.
 """
 MEANING = ("Another agent looked at the finished change and found this. It is a request, never permission. Put right what is "
-           "right about it. Where it is mistaken, leave the change as it is. Then another look decides.")
+           "right about it. Where it is mistaken, leave the change as it is. Then another look decides. If your change is not in "
+           "the source, somebody else has changed the same file since. Then start again from what is there.")
 
 
 def setting(c, project):
@@ -90,26 +91,43 @@ def look(c, t, slot):
     cand = c.need("candidate", t["candidate"])
     if why in ("no_agent", "ask", "off") or c.role != "owner" or t.get("release_request") or not cand["changed"]:
         return None
+    if t.get("lane_source"):
+        return None  # It has to stay exactly what was looked at where it was made.
     found = {}
     with faults.apart(c, "look", t["id"]) as failed:
         key, old = _key(c, t, cand), last(c, t["id"])
-        if old.get("key") == key and (old["state"] in ("fine", "cannot_tell") or old["attempt"] == slot["id"] and old["state"] == "wrong"):
-            # It only moved to a new base, or this process took over from one that ended.
+        if (old.get("key") == key and old["state"] != NOT
+                and (old["attempt"] == slot["id"] or not c.need("attempt", slot["id"]).get("launched"))):
+            # Nobody has worked on it since. It only moved to a new base, or this process took over from one that ended.
             return old if old["state"] == "wrong" else None
-        found = dict(key=key, state=NOT, why=why)
+        # A change that nobody could look at counts once, however often that was tried.
+        found = dict(key=key, state=NOT, why=why, **(_spent(old) if old.get("key") == key and old["state"] == NOT else {}))
         for _ in range(0 if why else TRIES):
-            found = dict(_ask(c, t, slot, cand, key, rule["agent"]), key=key)
+            said = dict(_ask(c, t, slot, cand, key, rule["agent"]), key=key)
+            found = dict(said, **_spent(found, said))
             if found["state"] != NOT or found["why"] not in PASSING:
                 break
     if failed:
-        _clear(c, lambda x: x["consultation"]["prepares"] == t["id"])
+        with faults.apart(c, "look", t["id"]):  # What cannot be withdrawn now is for `recover`.
+            _clear(c, lambda x: x["consultation"]["prepares"] == t["id"])
         found = dict(found, state=NOT, why=failed[0])
     work.waited(c, slot["id"])
     row = c.get(KIND, t["id"], dict(project=t["project"], looks=[]))
+    before, end = row["looks"], last(c, t["id"])
+    if end.get("state") == NOT and end.get("key") and end["key"] == found.get("key"):
+        before = before[:-1]
     entry = dict(found, candidate=cand["id"], attempt=slot["id"], at=now())
-    c.put(KIND, t["id"], dict(row, looks=[*row["looks"], entry][-KEPT:]))
+    c.put(KIND, t["id"], dict(row, looks=[*before, entry][-KEPT:]))
     c.commit()
     return entry
+
+
+def _spent(*looks):
+    """What looks at the same change took, those that came to nothing too."""
+    usage = Counter()
+    for x in looks:
+        usage.update(x.get("usage", {}))
+    return dict(seconds=sum(x.get("seconds", 0) for x in looks), usage=dict(usage))
 
 
 def _ask(c, t, slot, cand, key, agent):
@@ -132,12 +150,13 @@ def _ask(c, t, slot, cand, key, agent):
         del c.consultation
     why, result, spent = next(iter(work.blockers(c, task)), None), None, {}
     if not why:
-        c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=now()))
+        c.put("attempt", slot["id"], dict(work.waited(c, slot["id"]), waiting=now()))  # The first try was a wait of its own.
         try:
             work.run(c, dict(ticket=task["id"]))
         except Error as e:
-            if not faults.alone(c, e) or not c.need("ticket", task["id"])["tries"]:
-                raise
+            ran = c.need("ticket", task["id"])
+            if not faults.alone(c, e) or not ran["tries"] or ran.get("attempt"):
+                raise  # It never started, or it could not be ended and is for `recover`.
             why = e.code
         task = c.need("ticket", task["id"])
         x = c.need("attempt", task["last_attempt"])
@@ -241,9 +260,7 @@ def judge(c, t, slot):
         intake._place(root, "ticket.json", data)
         intake._place(root, "change.diff", diff)
         intake._place(root, "README.md", GUIDE.encode())
-        agents.launch(c, t, dict(paths={name: str(root)}, bases={}), slot)
-        # The owner may have changed the setting, or somebody the ticket, while the agent worked.
-        require(approved(c, c.need("ticket", t["id"])), "look_not_approved")
+        agents.launch(c, t, dict(paths={name: str(root)}, bases={}), slot)  # This asks for `approved` again when the agent is done.
         result = read(target, intake._load(str(root / "report.json"), REPORT, "invalid_report"))
     return work.finish(c, slot, "completed", "change looked at", judged=result)
 
@@ -296,7 +313,7 @@ def notes(c, t):
     old = last(c, t["id"])
     if old.get("state") != "wrong":
         return {}
-    return dict(untrusted_second_look=dict(meaning=MEANING, findings=old["findings"], your_change_is_there=bool(t.get("checkpoint"))))
+    return dict(untrusted_second_look=dict(meaning=MEANING, findings=old["findings"]))
 
 
 def shown(c, t):
@@ -306,8 +323,8 @@ def shown(c, t):
 
 
 def _became(c, ticket, looks):
-    """What came of a fault that was found."""
-    wrong, end = [x for x in looks if x["state"] == "wrong"], looks[-1]
+    """What came of a fault that was found. A look that did not take place says nothing about it."""
+    wrong, end = [x for x in looks if x["state"] == "wrong"], [x for x in looks if x["state"] != NOT][-1]
     if end["state"] != "wrong":
         return "kept_after_another_look" if end["key"] == wrong[-1]["key"] else "changed"
     state = c.get("ticket", ticket, {}).get("state")
