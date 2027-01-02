@@ -24,6 +24,9 @@ concurrency:
 env:
   # rustc 1.93.1. early-build.yml and the release name the same image. Change all three together.
   LINUX_IMAGE: rust@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31
+defaults:
+  run:
+    shell: bash # Also fails when only the first part of a pipe does.
 jobs:
   linux:
     name: Linux release tests
@@ -56,6 +59,7 @@ jobs:
               git config --global --add safe.directory /build/source
               cargo --config /work/frozen.toml build --frozen --release
               python3 -IB scripts/release.py build --out dist --key /tmp/throwaway.pem'
+          sudo chown -R "$(id -un)" . # The container writes as root.
           jq -er '"Package: " + .sha256' dist/stable.json | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install it and run the tests, without network
         run: |
