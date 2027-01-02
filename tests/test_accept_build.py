@@ -98,6 +98,8 @@ class InstalledScheduling(unittest.TestCase):
 
         def install(cmd, **kwargs):
             self.assertFalse(invalid, "invalid settings reached installation")
+            time.sleep(0.05)
+            self.installed_at = time.time()
             self.assertEqual(cmd[2:4], [str(script.with_name("release.py")), "install"])
             tests = prefix / "current" / "tests"
             tests.mkdir(parents=True)
@@ -153,6 +155,8 @@ class InstalledScheduling(unittest.TestCase):
         self.assertLessEqual(before, result["execution"]["anchor"])
         self.assertLessEqual(result["execution"]["anchor"], time.time())
         self.assertLessEqual(abs(result["execution"]["anchor"] - result["start"]), 1.0)
+        # Taken before installation: not the time of the launch, after the install and the preflight wait.
+        self.assertLess(result["execution"]["anchor"], self.installed_at)
         # A serial run cannot hold exclusive modules back, so the launcher refuses before installing.
         with self.assertRaisesRegex(ValueError, "MW_ACCEPT_JOBS of at least 2"):
             self.launch("1", "99", extra=marker, invalid=True)
@@ -576,21 +580,24 @@ class ParallelCases(unittest.TestCase):
         self.assertEqual(slept[:2], [10.0, 5.0])
 
     def test_the_wait_on_the_release_s_terms(self):
-        """settle_on_proof: anchor + module clock must reach the marker + SETTLE_S, at most PROOF_WAIT_MAX_S."""
+        """settle_on_proof: anchor + module clock must reach the marker + SETTLE_S; only a future date is capped."""
         self.assertEqual(suite.PROOF_WAIT_MAX_S, 60.0)
         origin = 5 * 10**9
-        # (anchor, seconds of module clock so far, marker mtime, expected sleeps)
-        for anchor, ran, mtime, expected in ((1000.0, 20.0, 1020.0, [10.0]),   # marker just now on the proof's terms
-                                             (1000.0, 20.0, 1016.0, [6.0]),    # marker aged 4 s
-                                             (1000.0, 20.0, 1005.0, []),       # old enough
-                                             (985.0, 20.0, 1020.0, [25.0]),    # 15 s of setup the proof does not see
-                                             (1000.0, 20.0, 1500.0, [60.0])):  # far in the future: capped
-            with self.subTest(anchor=anchor, mtime=mtime):
+        # (anchor, seconds of module clock so far, wall clock now, marker mtime, expected sleeps)
+        for anchor, ran, wall, mtime, expected in (
+                (1000.0, 20.0, 1020.0, 1020.0, [10.0]),     # marker just now on the proof's terms
+                (1000.0, 20.0, 1020.0, 1016.0, [6.0]),      # marker aged 4 s
+                (1000.0, 20.0, 1020.0, 1005.0, []),         # old enough
+                (985.0, 20.0, 1020.0, 1020.0, [25.0]),      # 15 s of setup the proof does not see
+                (1000.0, 20.0, 1090.0, 1090.0, [80.0]),     # a 70 s preflight wait: waited out in full, not capped
+                (1000.0, 20.0, 1620.0, 1620.0, [610.0]),    # the longest preflight wait, 600 s
+                (1000.0, 20.0, 1020.0, 1500.0, [70.0])):    # dated far ahead: capped 60 s past the settle
+            with self.subTest(anchor=anchor, wall=wall, mtime=mtime):
                 mono, slept = [origin + int(ran * 1e9)], []
                 def sleep(s):
                     slept.append(s)
                     mono[0] += int(s * 1e9)
-                suite.settle_on_proof(anchor, origin, mtime, mono_ns=lambda: mono[0], sleep=sleep)
+                suite.settle_on_proof(anchor, origin, mtime, mono_ns=lambda: mono[0], sleep=sleep, now=lambda: wall)
                 self.assertEqual([round(s, 6) for s in slept], expected)
         # A sleep that wakes early is continued.
         mono, slept = [origin + 20 * 10**9], []
@@ -598,7 +605,7 @@ class ParallelCases(unittest.TestCase):
             # The first sleep wakes halfway; later ones sleep in full.
             slept.append(s)
             mono[0] += int(s * 1e9 / (2 if len(slept) == 1 else 1))
-        suite.settle_on_proof(1000.0, origin, 1020.0, mono_ns=lambda: mono[0], sleep=short)
+        suite.settle_on_proof(1000.0, origin, 1020.0, mono_ns=lambda: mono[0], sleep=short, now=lambda: 1020.0)
         self.assertGreaterEqual(1000.0 + (mono[0] - origin) / 1e9, 1030.0 - 1e-6)
         self.assertEqual([round(s, 6) for s in slept], [10.0, 5.0])
 

@@ -30,7 +30,7 @@ SETTLE_S = 10.0
 # that figure trails the real start by everything before the clock starts (install, discovery, a load wait). The wait
 # is measured on the same terms: anchor plus the module clock (#435, #477).
 ANCHOR = "MW_ACCEPT_ANCHOR"
-PROOF_WAIT_MAX_S = 60.0  # a marker dated further ahead is refused by the release anyway
+PROOF_WAIT_MAX_S = 60.0  # beyond the settle and the setup the proof does not see: a marker dated further ahead is refused by the release anyway
 
 
 def inventory(test):
@@ -71,11 +71,18 @@ def settle(mtime, now=time.time, sleep=time.sleep):
         sleep(left)
 
 
-def settle_on_proof(anchor, origin_ns, mtime, mono_ns=time.monotonic_ns, sleep=time.sleep):
-    """Wait until anchor plus the module clock is SETTLE_S past the marker, at most PROOF_WAIT_MAX_S."""
+def settle_on_proof(anchor, origin_ns, mtime, mono_ns=time.monotonic_ns, sleep=time.sleep, now=time.time):
+    """Wait until anchor plus the module clock is SETTLE_S past the marker.
+
+    The proof's clock trails the wall clock by the setup it does not see (install, discovery, the preflight
+    load wait, up to 600 s). That lag is always waited out in full; only a marker dated beyond it is capped,
+    at PROOF_WAIT_MAX_S more."""
+    def proof():
+        return anchor + (mono_ns() - origin_ns) / 1e9
     def behind():
-        return mtime + SETTLE_S - (anchor + (mono_ns() - origin_ns) / 1e9)
-    limit = mono_ns() + int(PROOF_WAIT_MAX_S * 1e9)
+        return mtime + SETTLE_S - proof()
+    lag = max(0.0, now() - proof())
+    limit = mono_ns() + int((SETTLE_S + lag + PROOF_WAIT_MAX_S) * 1e9)
     while (left := behind()) > 0 and (cap := (limit - mono_ns()) / 1e9) > 0:
         sleep(min(left, cap))
 
