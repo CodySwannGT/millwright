@@ -131,7 +131,19 @@ from `landing/N-GROUP` branches. The jobs go with the Python engine (#234 step 6
 ## The releases
 
 <!-- landing.py: table -->
-(generated)
+Sizes are MiB of the request previous.py sends, measured at 934d9bbb2592 against e77bc47a and main 02bd02d0.
+
+| # | Stage | Over the release before | Over the one before that | Files | Entry points switched on | Operations served from here |
+|---|---|---|---|---|---|---|
+| 1 | foundation | 7.05 | 7.05 | 253 | – | 0 |
+| 2 | platform | 1.49 | 8.53 | 60 | controller, embed | 27 |
+| 3 | delivery | 5.45 | 6.94 | 106 | – | 51 |
+| 4 | economy | 2.64 | 8.09 | 77 | – | 73 |
+| 5 | quality | 6.10 | 8.74 | 130 | – | 77 |
+| 6 | commands | 0.00 | 6.10 | 1 | tunnel, metrics_page, review, quality_gate, ci, enroll, session, gateway, operator | 0 |
+| 7 | work | 1.08 | 1.08 | 51 | – | 43 |
+| 8 | operations | 7.31 | 8.39 | 73 | – | 24 |
+| 9 | guardrail_look | 0.00 | 7.31 | 1 | – | 0 |
 <!-- /landing.py -->
 
 guardrail_look is measured again when its port is done.
@@ -157,7 +169,7 @@ exactly as in 1.40.66, with nothing recorded. The new commands `metrics page`, `
 runs everything on Python.
 
 <!-- landing.py: ops foundation -->
-(generated)
+**Operations served:** none.
 <!-- /landing.py -->
 
 ### 2. Platform
@@ -167,7 +179,9 @@ answers and stored bytes, and hands the others to Python before any effect, with
 fallback record. `millwright engine --set python` sends everything back to Python at once.
 
 <!-- landing.py: ops platform -->
-(generated)
+**Operations served:** `access.grant`, `access.revoke`, `audit.verify`, `capability.bind`, `capability.inventory`, `capability.observe`, `evidence`, `help`, `list`, `logs`, `outside.allow`, `outside.ask`, `outside.list`, `outside.open`, `outside.projects`, `outside.revoke`, `outside.tickets`, `platform.notes`, `preview`, `profile.inspect`, `profile.probe`, `profile.put`, `record`, `shell.clone`, `workspace.list`, `workspace.recover`, `workspace.storage`.
+Owned here, but always Python's (`Decline::PythonOnly`): `worker.capacity`, `worker.chunk`.
+Owned here, but only restricted workers send them, so Python serves them: `worker.checkout`, `worker.heartbeat`, `worker.pull`, `worker.return`.
 <!-- /landing.py -->
 
 **Depends on:** the foundation.
@@ -179,7 +193,7 @@ operations whose owner records metrics wait for release 4, and `git.connect`, `g
 `git.publish` for release 7.
 
 <!-- landing.py: ops delivery -->
-(generated)
+**Operations served:** `check.baseline`, `check.edit`, `check.exception`, `check.plan`, `check.post_deploy`, `check.run`, `check.show`, `environment.attest`, `environment.native`, `environment.plan`, `environment.prepare`, `environment.reset`, `environment.stop`, `execution.compare`, `execution.configure`, `execution.plan`, `execution.sandbox`, `git.commit`, `git.land`, `git.pr`, `git.prepare`, `git.prune`, `github.disable`, `github.inventory`, `github.setup`, `github.status`, `notes.compensate`, `notes.draft`, `notes.feed`, `notes.publish`, `operation.plan`, `project.extend`, `release.cancel_unsent`, `release.correct`, `release.entitle`, `release.gateway`, `release.history`, `release.list`, `release.observe`, `release.preview`, `release.readback`, `release.reconcile`, `release.request`, `release.revoke`, `release.rollback`, `release.run`, `release.stop`, `review.record`, `review.request`, `review.status`, `schema.evolve`.
 <!-- /landing.py -->
 
 **Depends on:** the foundation. `github_actions` calls metrics (release 4); `publication` calls
@@ -194,7 +208,7 @@ with a due lesson reaches `ticket.submit` (release 7) through `maintain` and `di
 request goes to Python before any effect (`held`), or fails closed after one; the stage run shows which.
 
 <!-- landing.py: ops economy -->
-(generated)
+**Operations served:** `capacity.import`, `capacity.measure`, `capacity.sample`, `capacity.set`, `cost.list`, `cost.policy`, `cost.results`, `cost.routes`, `cost.usage`, `diagnostic.capture`, `diagnostic.export`, `diagnostic.followup`, `diagnostic.replay`, `experiment.evaluate`, `experiment.expose`, `experiment.reverse`, `experiment.start`, `github.attempt`, `github.checks`, `github.comment`, `github.delivery`, `github.issue`, `github.merge`, `github.observe`, `github.report`, `github.reports`, `learning.add`, `learning.approve`, `learning.compare`, `learning.drift`, `learning.export`, `learning.identity`, `learning.pin`, `learning.propose`, `learning.publisher`, `learning.qualify`, `learning.receive`, `learning.register`, `learning.report`, `learning.run`, `learning.scan`, `learning.sharing`, `learning.status`, `learning.trust`, `metrics.allocate`, `metrics.catalog`, `metrics.compare`, `metrics.deployment`, `metrics.explain`, `metrics.export`, `metrics.history`, `metrics.identity`, `metrics.import`, `metrics.intervals`, `metrics.otlp`, `metrics.query`, `metrics.reconcile`, `metrics.record`, `metrics.scan`, `metrics.score`, `metrics.share`, `metrics.status`, `metrics.stops`, `metrics.timeline`, `metrics.trust`, `objective.record`, `objective.result`, `objective.set`, `quote`, `reproduce`, `routing.fit`, `routing.score`, `routing.study`.
 <!-- /landing.py -->
 
 **Depends on:** delivery.
@@ -205,7 +219,7 @@ request goes to Python before any effect (`held`), or fails closed after one; th
 improvement, intake, intent, missions, the ontology, projects and quality.
 
 <!-- landing.py: ops quality -->
-(generated)
+**Operations served:** `assurance.configure`, `assurance.plan`, `check.calibration`, `check.debt`, `check.periodic`, `check.predict`, `claim.record`, `context`, `decision.answer`, `decision.ask`, `decision.revise`, `discover`, `effort.abandon`, `effort.advance`, `effort.report`, `effort.resume`, `effort.start`, `feedback.plan`, `feedback.report`, `feedback.usage`, `friction.review`, `guardrail.assess`, `guardrail.choose`, `guardrail.correct`, `guidance.audit`, `guidance.selection`, `handoff.note`, `handoff.packet`, `improvement.next`, `improvement.plan`, `improvement.run`, `improvement.withdraw`, `intake.answer`, `intake.attempt`, `intake.begin`, `intake.compare`, `intake.finish`, `intake.grade`, `intake.note`, `intake.past`, `intake.propose`, `intake.repair`, `intake.settle`, `intake.sheet`, `intake.status`, `intake.tasks`, `intent.inspect`, `intent.reconcile`, `mission.portfolio`, `mission.retire`, `mission.scan`, `mission.set`, `mission.status`, `ontology.ask`, `ontology.impact`, `ontology.index`, `ontology.put`, `ontology.rebuild`, `ontology.search`, `ontology.validate`, `prd.coverage`, `prd.put`, `product.discover`, `project.adopt`, `project.create`, `project.inventory`, `project.policy`, `project.refresh`, `quality.evaluate`, `quality.guardrails`, `quality.inventory`, `quality.packs`, `quality.prove`, `quality.restore`, `quality.retire`, `quality.review`, `quality.scan`.
 <!-- /landing.py -->
 
 **Depends on:** platform (`knowledge` calls `audit.verify`) and economy (`effort.*`, owned by
@@ -224,7 +238,7 @@ each older command's hand-off to its script was compared with the published bina
 every differential against the Rust.
 
 <!-- landing.py: ops commands -->
-(generated)
+**Operations served:** none.
 <!-- /landing.py -->
 
 **Depends on:** library code from platform, delivery, economy, quality and operations, which the
@@ -238,7 +252,8 @@ guardrails are looked at stays on Python until release 9. The service poll (`tic
 every release (`Decline::Timer`).
 
 <!-- landing.py: ops work -->
-(generated)
+**Operations served:** `callback`, `chat.notify`, `chat.receive`, `claim`, `commission`, `configure`, `dispatch`, `doctor`, `effects.reconcile`, `explain`, `export`, `foreman`, `git.connect`, `git.fetch`, `git.publish`, `history`, `integrations.configure`, `integrations.discover`, `integrations.handoff`, `integrations.plan`, `integrations.remove`, `integrations.send`, `integrations.status`, `integrations.sync`, `integrations.test`, `pause`, `recover`, `resume`, `run`, `signals.accept`, `signals.batch`, `signals.local`, `start.set`, `start.show`, `status`, `suspend`, `ticket.cancel`, `ticket.hold`, `ticket.refine`, `ticket.reject`, `ticket.revise`, `ticket.submit`, `ticket.timeline`.
+Owned here, but always Python's (`Decline::PythonOnly`): `tick`.
 <!-- /landing.py -->
 
 **Depends on:** delivery (`publication`) and quality (`ontology.index`).
@@ -253,7 +268,8 @@ archive with release 7 and release 7's with it. `doctor` (release 7) reaches `pr
 and falls back until here.
 
 <!-- landing.py: ops operations -->
-(generated)
+**Operations served:** `archive`, `backup`, `backup.receipt`, `backup.staged`, `credential.grant`, `credential.revoke`, `credential.use`, `health.configure`, `health.refresh`, `invite`, `join`, `migration.callback`, `offboard`, `platform.rollback`, `platform.status`, `preflight`, `project.migrate`, `provision`, `restore`, `restore.checked`, `schedule.record`, `update`, `worker.reach`, `worker.revoke`.
+Owned here, but always Python's (`Decline::PythonOnly`): `health`.
 <!-- /landing.py -->
 
 **Depends on:** platform (`audit.verify`).
@@ -266,7 +282,7 @@ lane_inventory.py), with their vectors, shadows and differentials. Its size is m
 are done; with release 8 it must stay under 10 MiB, which leaves about 2.6 MiB.
 
 <!-- landing.py: ops guardrail_look -->
-(generated)
+**Operations served:** none.
 <!-- /landing.py -->
 
 **Depends on:** all before.
