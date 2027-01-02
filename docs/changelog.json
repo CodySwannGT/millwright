@@ -2,14 +2,6 @@
   "schema": 1,
   "history": [
     {
-      "version":"1.40.77", "date":"2027-01-02",
-      "audience":"operators",
-      "changes":[
-        {"id": "pr-491", "title": "A finished change in a connected project waits until it has been sent", "body": "In a project connected to its repository, a ticket that ran by itself could end as done while its change stayed in the factory's own copy, and the tracker said done too. Now such a ticket stops with not_sent once its change is finished and checked, and the factory's copy does not move. Send it with millwright run --ticket TICKET --until verify, then millwright git publish. health lists waiting changes, and changes earlier versions left only in the copy."},
-        {"id": "pr-321", "title": "The MCP server starts the program named by MW_BIN", "body": "When MW_BIN is set and not empty, the MCP server starts that program instead of looking for a local build. Otherwise nothing changes. Contributed from outside the project."}
-      ]
-    },
-    {
       "version":"1.40.76", "date":"2027-01-02",
       "audience":"operators",
       "changes":[

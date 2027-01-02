@@ -25,6 +25,7 @@ from test_runtime import IMAGE
 sys.path.insert(0, str(ROOT / "engine"))
 import controller
 import core
+import follow
 import ops
 import ops_health
 import outside
@@ -395,6 +396,9 @@ class Tickets(Case):
                 t = c.call("ticket.submit", dict(project="shop", title=f"Ticket {n}", instructions="Only for us inside", authorized=True,
                                                  scope=["shop/README.md"], acceptance=["It works"]))
                 c.put("ticket", t["id"], dict(t, state=state, **more))
+            for cause in ("not_sent", "sent"):
+                t = c.call("ticket.submit", dict(project="shop", title="Change " + cause, authorized=True))
+                c.put("ticket", t["id"], dict(t, state="suspended", cause=cause))
             c.call("ticket.submit", dict(project="crm", title="Of another client"))
             t = c.call("ticket.submit", dict(project="shop", title="The password: " + SECRET))
             c.call("ticket.submit", dict(project="shop", title="Ticket 6", authorized=True))
@@ -402,13 +406,17 @@ class Tickets(Case):
         self.assertEqual({t["title"]: (t["state"], t["waits_for_a_person"]) for t in every["tickets"] if t["title"].startswith("Ticket")}, {
             "Ticket 0": ("waiting", False), "Ticket 1": ("being worked on", False), "Ticket 2": ("being checked", False), "Ticket 3": ("done", False),
             "Ticket 4": ("closed", False), "Ticket 5": ("stopped", True), "Ticket 6": ("waiting", True)})
-        self.assertEqual(len(self.says(key, SHOW)["tickets"]), 6)
+        sending = lambda found: {t["title"]: (t["state"], t["waits_for_a_person"]) for t in found["tickets"] if t["title"].startswith("Change")}
+        self.assertEqual(sending(every), {"Change not_sent": ("stopped", True), "Change sent": ("waiting for a merge", True)})
+        with patch.object(follow, "setting", return_value="send"):  # Then the factory brings it there by itself.
+            self.assertEqual(sending(self.says(key, SHOW))["Change not_sent"], ("being checked", False))
+        self.assertEqual(len(self.says(key, SHOW)["tickets"]), 8)
         for hidden in ("Only for us inside", "another client", SECRET, "budget", "profile"):
             self.assertNotIn(hidden, json.dumps(every))
         with patch.object(outside, "PAGE", 3):
             first = self.says(key, SHOW, state="all")
             self.assertEqual((len(first["tickets"]), first["next"]), (3, 3))
-            self.assertEqual(len({t["ticket"] for n in (0, 3, 6) for t in self.says(key, SHOW, state="all", offset=n)["tickets"]}), 8)
+            self.assertEqual(len({t["ticket"] for n in (0, 3, 6, 9) for t in self.says(key, SHOW, state="all", offset=n)["tickets"]}), 10)
 
 
 class Door(Case):

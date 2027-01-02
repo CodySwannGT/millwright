@@ -1,4 +1,5 @@
 """Tickets that start by themselves, with every agent in its real container. Needs Docker, so the hosted checks leave it out."""
+from contextlib import nullcontext
 import json
 import os
 import signal
@@ -6,11 +7,13 @@ import subprocess
 import time
 import traceback
 import unittest
+from unittest.mock import patch
 
 import test_error_reports as reports
 import test_ticket_agent as shared
 from test_ticket_agent import agents
 import test_ticket_prepare as prepare
+from test_cut_off import late, worker_io
 
 PREPARER = """import json, pathlib, sys
 data = json.load(sys.stdin)
@@ -47,6 +50,14 @@ else:
     page, line = pathlib.Path("site/about.html"), "Phone 555 0100"
 page.write_text(page.read_text() + line + "\\n")
 print(json.dumps(dict(outcome="edited", noticed=found)))"""
+# Changes one page and hangs. Whoever finds that page changed does the rest, and writes down what it was told.
+HALF = """import json, pathlib, sys, time
+given, page = json.load(sys.stdin), pathlib.Path("site/hours.html")
+if "Saturday" not in page.read_text():
+    page.write_text(page.read_text() + "Saturday 9-13\\n")
+    time.sleep(600)
+pathlib.Path("site/sign.html").write_text(str(given["unfinished"]["files"]))
+print(json.dumps(dict(outcome="edited")))"""
 PHONE = dict(value="Customers can call", scope=["site/about.html"], acceptance=["The page shows a phone number"],
              verification={"The page shows a phone number": dict(path="site/about.html", contains="555 0100")}, instructions="Add one line.")
 
@@ -104,6 +115,26 @@ class Container(shared.Case):
         self.c.call("tick", {})
         done = self.c.need("ticket", ticket)
         self.assertEqual((done["state"], done["tries"], listed()), ("completed", 2, []), done)
+
+
+    def test_an_agent_that_hangs_leaves_its_half_and_the_next_one_finishes(self):
+        """The tools in the image decide whether work is saved on the way, so this needs the real one."""
+        self.set()
+        self.sync()
+        self.agent(argv=["python3", "-ISc", HALF])
+        self.complete(scope=["site/hours.html", "site/sign.html"])
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True, paused=False))
+        with patch.object(worker_io, "EVERY", 1):
+            for ends, state, cause in ((late, "suspended", "agent_timeout"), (nullcontext, "completed", "release active")):
+                self.sync()
+                with ends():
+                    self.c.call("tick", {})
+                self.offset += 60
+                t = self.of("1")
+                self.assertEqual((t["state"], t["cause"]), (state, cause), t)
+        mirror = self.c.need("project", "docs")["mirrors"]["site"]
+        show = lambda name: subprocess.run(["git", "-C", mirror, "show", "main:" + name], capture_output=True, text=True, check=True).stdout
+        self.assertEqual((show("hours.html"), show("sign.html"), t["tries"]), ("Friday 9-17\nSaturday 9-13\n", "['site/hours.html']", 2))
 
 
 class Prepared(prepare.Case):

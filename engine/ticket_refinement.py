@@ -394,4 +394,6 @@ def amend(c, t, changes):
         if t["tries"]:
             require(proposed["review_target"]["remote"] == t["review_target"]["remote"], "protected")
     t.update(changes)
+    if "budget" in changes:
+        t["usual"] = {}  # From now on somebody chose it.
     validate(t)
