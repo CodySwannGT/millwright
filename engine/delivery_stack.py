@@ -43,7 +43,8 @@ def standing(c, cid):
     if cand.get("on") and not landed(c, cand["on"]):
         return standing(c, cand["on"])
     now = delivery.heads(c.need("project", cand["project"]))
-    return all(now[n] in (base, cand["pins"][n]) for n, base in cand["bases"].items())
+    return now.keys() == cand["bases"].keys() and all(
+        now[n] in (base, cand["pins"][n]) for n, base in cand["bases"].items())
 
 
 def base(c, t, attempt):

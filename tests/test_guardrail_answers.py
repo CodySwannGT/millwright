@@ -272,6 +272,12 @@ class Answers(Case):
     def test_a_projects_own_question_stays_that_question_when_its_name_becomes_a_built_in_one(self):
         self.taken("code.parts", "code", "code.unused")
 
+    def test_a_projects_own_question_about_its_credentials_stays_its_own(self):
+        self.taken("secrets.cared-for", "secrets", "secrets.history")
+
+    def test_a_projects_own_question_about_its_credentials_keeps_what_it_replaces(self):
+        self.taken("secrets.cared-for", "secrets", "secrets.history", replaces="secrets.history")
+
     def test_a_projects_own_question_keeps_what_it_replaces_when_its_name_becomes_a_built_in_one(self):
         self.taken("code.parts", "code", "code.unused", replaces="code.unused")
 

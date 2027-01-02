@@ -101,6 +101,8 @@ What a session says about its own readiness is recorded as `claimed_ready` and n
 
 `untested_pages` are pages the last session wrote, or that were settled since it began. No other session has worked from them yet.
 
+When the project [takes in another repository](operator.md#add-a-repository-to-a-project-that-is-already-here), earlier rounds say nothing about it. A project that was `ready` becomes `recheck`, and the count of clean rounds starts again. `untested_repositories` names it until a session was graded on work in it. Choose tasks from there.
+
 ## Get it into the repository
 
 ```sh

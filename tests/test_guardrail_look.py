@@ -1,6 +1,7 @@
 """One agent examines a whole project and hands back one report. Offline, synthetic projects."""
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -60,6 +61,12 @@ class Look(shared.Case):
         self.assertTrue(all(f"`{name}`" in guide or f'"{name}"' in guide for name in guardrail_look.FIELDS))
         self.assertEqual(self.c.all("guardrail_answer"), [])
 
+    def test_the_instructions_name_only_questions_that_exist(self):
+        named = {name for name in re.findall(r"`([a-z]+\.[a-z][a-z-]*)`", guardrail_look.GUIDE)
+                 if name.partition(".")[0] in shared.AREAS}
+        self.assertLessEqual({"secrets.cared-for", "shipping.keeps-up", "shipping.acted-on"}, named)
+        self.assertLessEqual(named, set(shared.QUESTIONS))
+
     def test_one_report_answers_many_questions(self):
         self.look()
         result = self.report(self.row(), self.row("running.alarms", "missing"),
@@ -70,6 +77,48 @@ class Look(shared.Case):
         found = self.question("security.attack")
         self.assertEqual((found["state"], found["respondent_kind"], found["seen_working"]), ("covered", "agent", False))
         self.assertEqual(self.steps("ask"), ["running.recovery"])
+
+    def test_a_repository_that_joined_later_gets_every_answer_another_look(self):
+        self.look()
+        self.report(self.row(), self.row("behavior.pieces", "not_needed"), self.row("running.alarms", "missing", importance="low"),
+                    self.row("running.recovery", "unknown", ask_client="Has anyone restored a backup?"))
+        self.c.call("guardrail.correct", dict(project="p", question="behavior.pieces", state="not_needed", expected=1,
+                                              said="It is one page"))
+        self.look("since")
+        self.report(self.row("behavior.pieces", "not_needed"))
+        names = ["behavior.pieces", "running.alarms", "running.recovery", "security.attack"]
+        self.assertEqual(self.steps("recheck"), [])
+        repo(self.root / "lab", {"scan.yml": "on: nothing\n"})
+        asked = dict(project="p", expected=self.project()["rev"], name="lab", path=str(self.root / "lab"))
+        shown = self.c.call("project.extend", asked)
+        self.assertEqual((shown["answers"], "Every readiness answer needs another look" in shown["effect"]), (4, True))
+        self.c.call("project.extend", dict(asked, approve=shown["approve"]))
+        self.assertEqual(sorted(self.steps("recheck")), names)
+        found = {name: self.question(name) for name in names}
+        self.assertEqual({q["reason"] for name, q in found.items() if name != "behavior.pieces"}, {"new_repository"})
+        # It is covered in the repository that somebody looked at. About the other one nobody knows yet.
+        self.assertEqual([found[name]["state"] for name in names], ["not_needed", "missing", "unknown", "partial"])
+        self.assertEqual(found["behavior.pieces"]["said"]["standing"], "agrees")
+        given = {q["id"]: q for q in self.look("again")["questions"]}
+        self.assertEqual(given["security.attack"]["reason"], "new_repository")
+        self.assertEqual((self.folder / "source/lab/scan.yml").read_text(), "on: nothing\n")
+        self.report(self.row(), self.row("behavior.pieces", "not_needed"), self.row("running.alarms", "missing", importance="low"))
+        self.assertEqual(self.steps("recheck"), ["running.recovery"])
+        self.assertEqual((self.question("security.attack")["state"], self.question("security.attack")["reason"]), ("covered", "recorded"))
+
+    def test_an_agent_that_was_looking_meanwhile_said_nothing_about_a_repository_that_joined(self):
+        self.look()
+        self.assertEqual([x.name for x in (self.folder / "source").iterdir()], ["src"])
+        repo(self.root / "lab", {"scan.yml": "on: nothing\n"})
+        asked = dict(project="p", expected=self.project()["rev"], name="lab", path=str(self.root / "lab"))
+        self.c.call("project.extend", dict(asked, approve=self.c.call("project.extend", asked)["approve"]))
+        self.assertEqual(self.report(self.row(), self.row("behavior.pieces", "not_needed"))["refused"], [])
+        found = [self.question(name) for name in ("security.attack", "behavior.pieces")]
+        self.assertEqual([(q["state"], q["reason"]) for q in found], [("partial", "new_repository"), ("not_needed", "new_repository")])
+        self.assertEqual(sorted(self.steps("recheck")), ["behavior.pieces", "security.attack"])
+        self.look("again")
+        self.report(self.row(), self.row("behavior.pieces", "not_needed"))
+        self.assertEqual((self.steps("recheck"), self.question("security.attack")["state"]), ([], "covered"))
 
     def test_one_bad_answer_does_not_lose_the_others_and_can_be_sent_again(self):
         self.look()

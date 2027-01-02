@@ -8,6 +8,7 @@ from collections import Counter
 from functools import cached_property
 
 from core import digest, now, require
+import faults
 from operations import TICKET_START as OPS
 from trackers import link
 
@@ -112,10 +113,15 @@ def origin(c, t):
     return "agent" if t.get("parent") or t.get("source") in FACTORY else "team"
 
 
+def steady(c, p, t):
+    """Whether the standing yes holds for an alert that stops or returns. Its cause is usually still there."""
+    rule = ordinary(p, t) and active(c, p["id"])
+    return bool(rule and rule["tickets"] == "everything")
+
+
 def own(c, p, t):
     """The factory's own tickets have no issue in the tracker. The tracker must still be readable."""
-    rule = not t.get("external") and ordinary(p, t) and active(c, p["id"])
-    return bool(rule and rule["tickets"] == "everything")
+    return not t.get("external") and steady(c, p, t)
 
 
 def observe(rule, old, title, body_hash, fact, ours=lambda marks: False, closed=False, again=False):
@@ -303,16 +309,23 @@ def fill(c):
     import ticket_investigation
 
     for t in c.all("ticket"):
-        if (t["state"] != "submitted" or t.get("attempt") or t.get("authorized") or t.get("hold")
-                or t["scope"] and t["acceptance"]):
+        if t["state"] != "submitted" and not t.get("source_changed"):
             continue
-        p = c.need("project", t["project"])
-        if (not p["policy"].get("review", {}).get("bindings") or not active(c, p["id"])
-                or reasons(c, p, t, admit=False) or held(c, t)):
-            continue
-        found = ticket_investigation.current(c, p, t)
-        if found["ready"] and found["gaps"] and set(found["gaps"]) <= set(found["proposal"]):
-            c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=found["proposal"]))
+        with faults.apart(c, "ticket", t["id"]):
+            if (t.get("source_changed") and t.get("episode") and not t.get("external") and not t.get("attempt")
+                    and t["state"] not in FINISHED and steady(c, c.need("project", t["project"]), t)):
+                # Its alert stopped before the standing yes, or under a version that made that a reason to wait.
+                t = c.put("ticket", t["id"], {k: v for k, v in t.items() if k != "source_changed"})
+            if (t["state"] != "submitted" or t.get("attempt") or t.get("authorized") or t.get("hold")
+                    or t["scope"] and t["acceptance"]):
+                continue
+            p = c.need("project", t["project"])
+            if (not p["policy"].get("review", {}).get("bindings") or not active(c, p["id"])
+                    or reasons(c, p, t, admit=False) or held(c, t)):
+                continue
+            found = ticket_investigation.current(c, p, t)
+            if found["ready"] and found["gaps"] and set(found["gaps"]) <= set(found["proposal"]):
+                c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=found["proposal"]))
 
 
 def resume(c):
@@ -320,14 +333,17 @@ def resume(c):
     import work
 
     for t in c.all("ticket"):
-        if (t["state"] != "suspended" or t["cause"] != "ineligible" or t.get("authorized") or t.get("attempt")
-                or t.get("start", {}).get("text") != text(t) or t.get("review_target") or t.get("review_submission")
-                or c.get("pr", t.get("candidate") or "")):  # From there on, something may have landed.
+        if t["state"] != "suspended":
             continue
-        last = c.get("attempt", t.get("last_attempt") or "", {})
-        if (last.get("start") and last.get("reason") == "ineligible" and not last.get("launching")
-                and not work.blockers(c, t, False)):
-            work.transition(c, t, "ready", "the owner's setting counts again")
+        with faults.apart(c, "ticket", t["id"]):
+            if (t["cause"] != "ineligible" or t.get("authorized") or t.get("attempt")
+                    or t.get("start", {}).get("text") != text(t) or t.get("review_target") or t.get("review_submission")
+                    or c.get("pr", t.get("candidate") or "")):  # From there on, something may have landed.
+                continue
+            last = c.get("attempt", t.get("last_attempt") or "", {})
+            if (last.get("start") and last.get("reason") == "ineligible" and not last.get("launching")
+                    and not work.blockers(c, t, False)):
+                work.transition(c, t, "ready", "the owner's setting counts again")
 
 
 def stopped(c, rule):

@@ -9,6 +9,7 @@ import sys
 import time
 
 from core import Error, canonical, digest, require
+import project_extend
 import quality_git
 import quality_learning as learning
 import quality_packs as packs
@@ -148,7 +149,7 @@ def ingest(c, p, pins=None, reports=None):
             report=blob,
             summary=summary,
             controls=controls,
-            gaps=p.get("gaps", {}),
+            gaps=project_extend.unread(p),
         ),
     )
     if controls["packs"]:
@@ -164,7 +165,14 @@ def ingest(c, p, pins=None, reports=None):
         result = scan(c, p, source(p, pins), pins, pins, intake=not same)
         allowances = {} if p["managed"] else result["allowances"]
         if same:
-            allowances = dict(Counter(prior["allowances"]) & Counter(allowances))
+            # A repository that came later brings its own debt, as it would have at the first look: what it had when it
+            # joined, or what is there now if it was part of the project all along and could not be read before.
+            new = pins.keys() - c.need("quality_scan", prior["scan"])["pins"].keys()
+            then = dict(pins, **{name: row["head"] for name, row in p.get("joined", {}).items() if name in new})
+            first = result if then == pins else scan(c, p, source(p, then), then, then, intake=True)
+            found = json.loads(c.read(first["report"]))["findings"] if new else ()
+            brought = Counter(f["fingerprint"] for f in found if f["path"].partition("/")[0] in new)
+            allowances = dict((Counter(prior["allowances"]) + brought) & Counter(allowances))
         c.put(
             "quality_baseline",
             p["id"],

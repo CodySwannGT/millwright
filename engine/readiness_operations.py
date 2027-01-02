@@ -4,6 +4,7 @@ import json
 import os
 import stat
 
+import project_extend
 import trackers
 from core import Error, digest, now
 
@@ -273,7 +274,7 @@ def delivery(c, p, *, include_readback=True):
     import delivery as releases
     import knowledge
 
-    if p.get("gaps"):
+    if project_extend.unread(p):
         return result("blocked", "delivery_source_gap", "agent",
                       "Resolve missing source mirrors in the project inventory.")
     if "delivery_lane" in p or "lane_review" in p:

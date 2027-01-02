@@ -41,13 +41,14 @@ def age(seconds):
 
 def read():
     status = rpc("status")
+    health = rpc("health", controller=True)
     events = rpc("history", tail=40)
     return dict(
         now=int(time.time()), instance=status["instance"], queue=status["queue"],
         tickets={t["id"]: t for t in rpc("list", kind="ticket")},
         attempts=[x for x in rpc("list", kind="attempt") if x["state"] == "active"],
         questions=[q for q in rpc("list", kind="question") if q["state"] == "pending"],
-        alerts=[a[0] for a in rpc("health", controller=True)["alerts"]],
+        alerts=[a[0] for a in health["alerts"]], short=[x["say"] for x in health.get("machine", {}).get("short", [])],
         events=[dict(seq=e["seq"], at=e["at"], kind=e["kind"], id=e["id"], state=(
             e["data"]["body"].get("state") if isinstance(e["data"]["body"], dict) else None)) for e in events])
 
@@ -68,7 +69,8 @@ def lines(v, width=80, height=24, failed=False):
            " · ".join(("PAUSED " + instance.get("pause_reason", "") if instance.get("paused") else "Admissions open",
                        "automatic dispatch" if instance["autonomous"] else "manual dispatch",
                        f"{len(v['attempts'])} of {instance['slots']} slots busy",
-                       "alerts: " + ", ".join(v["alerts"]) if v["alerts"] else "healthy"))]
+                       "alerts: " + ", ".join(v["alerts"]) if v["alerts"] else "healthy")),
+           *v.get("short", [])]
 
     def section(name, rows, empty=None, total=None):
         if rows or empty:

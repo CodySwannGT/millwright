@@ -41,7 +41,7 @@ Nobody has to name an agent. A ticket that names none goes to one of the [enroll
 A subscription limit, such as the one for five hours or for a week, resets by itself. Nobody has to do anything about it.
 
 - The agent rests for 10 minutes. After that, one ticket tries it. If the limit still holds, the next rest is twice as long, at most an hour. When the agent works again, the others follow.
-- Meanwhile a ticket goes to another agent that may do it. If there is none, it waits with `agent_limit`. Its draft is kept, and the start does not count as an attempt. `explain` shows in `waits_until` when the agent is tried again. `status` lists the agents that rest under `agents_at_limit`.
+- Meanwhile a ticket goes to another agent that may do it. If there is none, it goes to [another machine](other-machines.md) with a login of its own, or else it waits with `agent_limit`. Its draft is kept, and the start does not count as an attempt. `explain` shows in `waits_until` when the agent is tried again, or the other machine if its pause ends first. `status` lists the agents that rest under `agents_at_limit`.
 - Work that already runs with this agent goes on.
 - When you change the agent, for example with another sign-in, it is tried at once.
 - After 8 days the reason is `agent_stuck`. No limit lasts that long, so somebody should look at the agent. It is still tried every hour.
@@ -56,8 +56,11 @@ The same happens when something the work must keep to changes meanwhile: somebod
 - A change that was already being checked needs no agent again. Only its checks start anew. If the ticket or a rule has changed since, an agent goes on from the draft.
 - Each cut counts as one of the ticket's attempts, unless only the checks start anew. After three cuts the ticket waits for a person, because it may be the reason for them. Changing the ticket starts the count again.
 - Only the time in which something worked uses up the ticket's budget and the limits for a day. Sleep does not, and neither does the time in which the machine was off. A cost that nobody knows counts with the most it could be.
-- In four cases it waits for a person at once, and `explain` says why: part of the change may already be in place, somebody was working on it step by step, the draft could not be saved, or the run ended more than a week ago. The last one concerns tickets that an older version left lying.
+- In four cases it waits for a person at once, and `explain` says why: part of the change may already be in place, somebody was working on it step by step, the draft could not be saved, or the run ended more than a week ago. The last one concerns tickets that an older version left lying. The draft also counts as not saved when an older one is still there, because that one lacks the newest work.
+- After waking up, the old run may not have noticed yet that its time is over. The ticket waits until that run has ended, for an hour at most. Nobody has to do anything.
 - To stop a ticket, use `ticket.hold`. Killing its process only interrupts it.
+- A check of the project that [can never pass](delivery.md#a-check-that-can-never-pass) stops a ticket after one try, with `check_never_passes`. It goes on by itself once that check is corrected.
+- An error that nobody expected stays with the ticket it came from. The factory tries again after 1, 5 and 30 minutes. Meanwhile the ticket takes no place from others and uses up neither its time nor its budget. After the pause it waits for a free place like any other ticket. `explain` shows the next try under `waits_until`. `millwright recover` ends the pause. If the last try fails too, the ticket stops with `unexpected_error`, keeps its draft if that can be read, and waits for a person. A ticket that gets a step further starts the count anew. All other tickets and projects go on in the same pass. An error that concerns everybody, such as a full disk or a home folder that is gone, still stops the whole pass until it is over. `health` names the ticket for two hours after the error was last seen.
 
 ## Limits
 
@@ -95,7 +98,11 @@ Use the `hold` status, `ticket.hold`, or `ticket.revise` with `"authorized":fals
 
 ## Alerts
 
-If the project maps an alert to one known outcome (`review.signals` in its policy, see [ticket refinement](ticket-refinement.md)), the factory fills in that outcome, its check and its paths, and starts. An alert without such a mapping waits for somebody, or the agent below, to say what fixing it means. An alert that has stopped meanwhile is worked on as well, because its cause is usually still there.
+If the project maps an alert to one known outcome (`review.signals` in its policy, see [ticket refinement](ticket-refinement.md)), the factory fills in that outcome, its check and its paths, and starts. An alert without such a mapping waits for somebody, or the agent below, to say what fixing it means.
+
+- **However often it is reported, it is one ticket.** Only reports that stand for different outcomes wait for somebody to decide.
+- **An alert that stops, or comes and goes, changes nothing about its ticket,** because its cause is usually still there. This holds with `everything`. With `ask` and `chosen`, such a ticket waits for another look.
+- **An error that is still reported a day after its fix was finished gets another ticket.** It names the first one and asks why that was not enough. `chain` limits how often this happens by itself. Two cases get none: a report that names a `release`, because the next release has an alert of its own, and an alert that is reported only once and never again.
 
 ## Let an agent fill in what is missing
 
