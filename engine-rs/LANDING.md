@@ -138,12 +138,12 @@ branches. The jobs go with the Python engine (#234 step 6).
 ## The releases
 
 <!-- landing.py: table -->
-Sizes are MiB of the request previous.py sends, measured at 28659d5b88b2 against 21e75e9f027d and main 21e75e9f027d.
+Sizes are MiB of the request previous.py sends, measured at fd3adbf7cb2b against 21e75e9f027d and main 21e75e9f027d.
 
 | # | Stage | Over the release before | Over the one before that | Files | Entry points switched on | Operations served from here |
 |---|---|---|---|---|---|---|
-| 1 | foundation | 6.96 | 6.96 | 256 | – | 0 |
-| 2 | platform | 1.47 | 8.41 | 55 | controller, embed | 27 |
+| 1 | foundation | 7.05 | 7.05 | 259 | – | 0 |
+| 2 | platform | 1.47 | 8.50 | 55 | controller, embed | 27 |
 | 3 | delivery | 5.45 | 6.92 | 106 | – | 51 |
 | 4 | economy | 2.63 | 8.08 | 75 | – | 73 |
 | 5 | quality | 6.09 | 8.71 | 128 | – | 77 |
