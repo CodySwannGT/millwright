@@ -61,6 +61,20 @@ class AppBinding(unittest.TestCase):
         self.provider.assert_called_once_with("api.github.com", timeout=20)
         return self.c.need("github_app", "source")
 
+    def test_only_the_rights_to_the_code_connect_a_project_again_that_lives_here_alone(self):
+        import upstream
+
+        app = self.authorize()
+
+        def after(**changes):
+            github_app.bind(self.c, dict(app, **changes))
+            return upstream.connected(self.c, "shop")
+        self.assertEqual(after(actions=["sync"]), {"web"})  # It may do less, and lives on GitHub as before.
+        self.c.call("git.disconnect", dict(id="source", expected=self.c.need("git_remote", "source")["rev"]))
+        self.assertEqual(upstream.connected(self.c, "shop"), set())
+        self.assertEqual([after(actions=["sync"]), after(enabled=False), after()], [set(), set(), {"web"}])
+        self.assertNotIn("ended", self.c.need("git_remote", "source"))
+
     def test_a_query_only_reads_with_the_access_of_its_own_repository(self):
         app = self.authorize()
         self.response.read.return_value = b'{"data":{}}'

@@ -187,6 +187,52 @@ class Agents(Case):
         self.assertGreaterEqual(second - first, 300)
         self.assertEqual(work.explain(self.c, self.of("1"))["waits_until"], first)
 
+    def test_equal_agents_take_turns(self):
+        self.set()
+        self.sync()
+        self.agent("one")
+        self.complete()
+        alone = self.reserved()
+        self.assertEqual((alone["profile"], alone["because"]), ("one", "no other agent can take it now"))
+        self.agent("two")
+        turns = "nothing else sets them apart, and its last start was longest ago"
+
+        def start(**attempt):
+            self.offset += 5
+            booked = work.economy.reserve(self.c, ticket_start.staffed(self.c, self.of("1")), core.uid())
+            self.c.put("attempt", booked["id"], dict(dict(ticket="elsewhere", project="docs", state="completed", launch_budget=dict(cash=0)), **attempt))
+            self.c.put("reservation", booked["id"], dict(booked, ticket="elsewhere", scopes=[]))  # Work on some other ticket.
+            return booked["profile"], booked["because"]
+        self.assertEqual([start() for _ in range(4)], [("one", "nothing sets them apart"), ("two", turns), ("one", turns), ("two", turns)])
+        # A new one is next once. It does not have to catch up.
+        self.agent("new")
+        self.assertEqual([start()[0] for _ in range(4)], ["new", "one", "two", "new"])
+        # Whoever only moved a finished change did not work, so it is still next. One that is about to begin had its turn.
+        self.assertEqual([start(launch_budget=None)[0], start(launch_budget=None, state="active")[0], start()[0]], ["one", "one", "two"])
+        for x in self.c.all("attempt"):
+            self.c.put("attempt", x["id"], dict(x, state="completed", launch_budget=x["launch_budget"] or x["state"] == "active"))
+        self.assertEqual(start()[0], "new")
+        # Another machine has logins of its own, so what it does is no turn here.
+        self.assertEqual([start(place="far")[0], start()[0], start()[0]], ["one", "one", "two"])
+        # What the owner says comes first, and so does a failure on this ticket.
+        self.agent("one", expected_seconds=1)
+        self.assertEqual([start() for _ in range(2)], [("one", "the numbers entered for the agents favor it")] * 2)
+        p = self.c.need("project", "docs")
+        self.agent("two", expected_seconds=70, quality=2)
+        self.c.call("project.policy", dict(project="docs", expected=p["rev"], policy=dict(p["policy"], routing="highest-quality")))
+        self.assertEqual(start(), ("two", "the chosen routing puts it first"))
+        with patch.object(work.economy.cut_off, "runs", lambda *_: dict(new=1)):
+            self.c.call("project.policy", dict(project="docs", expected=self.c.need("project", "docs")["rev"], policy=p["policy"]))
+            self.agent("one", enabled=False)
+            self.agent("two")
+            self.assertEqual(start(), ("two", "another agent could not finish this ticket"))
+        self.assertEqual(work.explain(self.c, self.of("1"), preview=True)["route"]["because"], turns)
+        # Whoever lists the agents on the ticket has given an order, and that stays.
+        self.agent("one")
+        for order in (["two", "one"], ["one", "two"]):
+            self.c.put("ticket", self.of("1")["id"], dict(self.of("1"), profiles=order))
+            self.assertEqual([start() for _ in range(2)], [(order[0], "nothing else sets them apart, and the ticket lists it first")] * 2)
+
     def limited(self, *keys, **fields):
         """A factory that runs by itself, with one agent and a ticket for each key."""
         self.set()

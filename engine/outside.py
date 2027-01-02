@@ -18,6 +18,7 @@ import known
 import ticket_notice
 import ticket_start
 import trackers
+import upstream
 from core import Error, digest, now, require, safe
 from operations import OUTSIDE as OPS
 
@@ -28,6 +29,7 @@ MAY = dict(read=("outside.projects", "outside.ask", "outside.tickets"),
 TITLE, TEXT, LINK, DAY, PAGE = 200, 20_000, 1000, 50, 50
 # They take room or change a letter, and nobody sees them. The rest is known by its kind.
 _UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0d\uffa0\U000e0100-\U000e01ef]")
+MERGE = "waiting for a merge"
 STATES = dict(completed="done", cancelled="closed", rejected="closed", superseded="closed", suspended="stopped",
               **dict.fromkeys(("planning", "implementing"), "being worked on"),
               **dict.fromkeys(("verifying", "integrating", "integrated", "staging", "observing", "sync_pending"), "being checked"))
@@ -165,22 +167,24 @@ def _ask(c, a):
                 not_included="This key does not cover the text of documents and code. Its owner can add that with source in outside.allow.")
 
 
-def _state(t):
+def _state(c, t):
     if t.get("external_closed") and t["state"] != "completed":
         return "closed"
+    if upstream.moves(c, t):
+        return MERGE if t["cause"] == upstream.SENT else "being checked"
     return "being worked on" if t.get("attempt") else STATES.get(t["state"], "waiting")
 
 
 def _waits(c, p, t):
     """Whether somebody has to do something before this goes on. What exactly stays in the factory."""
     gaps = not (t["scope"] and t["acceptance"]) and not (ticket_start.active(c, p["id"]) or {}).get("agent")
-    return _state(t) == "stopped" or _state(t) == "waiting" and bool(
+    return _state(c, t) in ("stopped", MERGE) or _state(c, t) == "waiting" and bool(
         t.get("hold") or gaps or not t.get("authorized") and ticket_start.reasons(c, p, t, admit=False))
 
 
 def _ticket(c, p, t, usual):
     title = usual.hide(t["title"], only_value=True) if credential_text.near(t["title"]) else t["title"]
-    row = dict(ticket=t["id"], title=title, state=_state(t), waits_for_a_person=_waits(c, p, t), changed=t["updated"])
+    row = dict(ticket=t["id"], title=title, state=_state(c, t), waits_for_a_person=_waits(c, p, t), changed=t["updated"])
     if ident := trackers.link(c, t).get("route"):
         row["issue"] = dict(list=ident, number=t["external"].split("/", 1)[1], **({"repository": r} if (r := trackers.repository(c, p, ident)) else {}))
     if t.get("opened_by", {}).get("place") == c.place["outside"]:
@@ -193,7 +197,7 @@ def _tickets(c, a):
     p, state, start = _project(c, a), a.get("state", "open"), a.get("offset", 0)
     require(state in ("open", "all") and type(start) is int and start >= 0, "invalid_list", "state is open or all.")
     found = [t for t in c.all("ticket") if t["project"] == p["id"] and not t.get("instrument") and t["role"] == "implementation"
-             and (state == "all" or _state(t) not in ("done", "closed"))]
+             and (state == "all" or _state(c, t) not in ("done", "closed"))]
     found.sort(key=lambda t: (-t["updated"], t["id"]))
     usual = known.ordinary(c, p["id"])
     return dict(project=p["id"], tickets=[_ticket(c, p, t, usual) for t in found[start:start + PAGE]],
@@ -244,7 +248,7 @@ def _open(c, a):
             "This project takes its work from its issue lists. Open an issue there: " + ", ".join(trackers.of(p)))
     place, same = c.place["outside"], [t for t in c.all("ticket") if t.get("opened_by", {}).get("place") == c.place["outside"]]
     # What was done once and is wanted again deserves another ticket. What somebody said no to stays closed.
-    done = sorted(t["id"] for t in same if t["title"] == title and _state(t) == "done")
+    done = sorted(t["id"] for t in same if t["title"] == title and _state(c, t) == "done")
     ident = digest([SOURCE, p["id"], place, title, text, done])
     if not any(t["dedup"] == ident for t in same):
         require(sum(t["created"] > now() - 86400 for t in same) < DAY, "too_many_tickets", f"This place opened {DAY} tickets within a day.")

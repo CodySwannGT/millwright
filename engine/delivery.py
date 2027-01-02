@@ -30,6 +30,7 @@ import quality_assets
 import delivery_transport as transport
 import reach
 import assurance
+import upstream
 from core import Error, canonical, digest, now, require, uid
 from operations import DELIVERY as OPS
 
@@ -70,6 +71,31 @@ def git(repo, *args, binary=False, data=None):
     return r.stdout if binary else r.stdout.decode().strip()
 
 
+def within(repo, commit, tip):
+    """Whether this commit is part of the history of the other one."""
+    try:
+        return git(repo, "merge-base", commit, tip) == commit
+    except Error:
+        return False
+
+
+def joined(repo, tip, pin):
+    """What a merge of `pin` would do there: `in` when all of it is there already, `clean` or `conflict`. It changes no branch.
+
+    None when nobody can say, for example because this Git is older than 2.38."""
+    env = dict(PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, LC_ALL="C")
+    try:
+        r = subprocess.run([*GIT, "--no-replace-objects", "-C", repo, "merge-tree", "--write-tree", "--no-messages", tip, pin],
+                           env=env, capture_output=True, timeout=45)
+    except subprocess.TimeoutExpired:
+        return None
+    if not re.match(rb"[0-9a-f]{40,64}\n", r.stdout):
+        return None
+    if r.returncode:
+        return "conflict"
+    return "in" if r.stdout.decode().strip() == git(repo, "rev-parse", tip + "^{tree}") else "clean"
+
+
 def mirrors(project):
     return project["mirrors"]
 
@@ -84,11 +110,14 @@ def source(project, pins):
     return delivery_inputs.source(project, pins, git)
 
 
-def guard(c, ticket, attempt):
+def guard(c, ticket, attempt, *, waiting=False):
+    """`waiting`: a finished change that only has to be sent or merged needs no run any more."""
     from work import current
 
     t = c.need("ticket", ticket)
     require(t["role"] != "evaluation", "protected_evaluation")
+    if waiting and upstream.waiting(t) and not t.get("attempt"):
+        return upstream.fits(c, t, attempt)
     require(t.get("attempt") == attempt, "stale_attempt")
     current(c, ticket)
     return t
@@ -686,8 +715,8 @@ def reconcile(c, p, candidate, previous, *, review=False):
             intent == knowledge.pins(c, task)
             and not task["hold"]
             and (task["state"] not in ("cancelled", "rejected", "suspended")
-                 or (work["id"] == candidate["id"] and task["state"] == "suspended"
-                     and task.get("cause") == "deployment_uncertain")),
+                 or (work["id"] == candidate["id"]
+                     and (upstream.waiting(task) or task["state"] == "suspended" and task.get("cause") == "deployment_uncertain"))),
             "stale_companion",
             task["id"],
         )
@@ -741,16 +770,16 @@ def reconcile(c, p, candidate, previous, *, review=False):
 
         require(review and candidate["changed"], "untracked_commit",
                 str({k: sorted(v)[:2] for k, v in unlinked.items() if v}))
-        upstream = {}
+        outside, waits = {}, upstream.waiting(c.need("ticket", candidate["ticket"]))
         for repo, unknown in unlinked.items():
             if not unknown:
                 continue
             base = candidate["bases"][repo]
-            seen = observed_base(c, p, repo, base)
+            seen = observed_base(c, p, repo, base, behind=waits)
             ancestors = git(mirrors(p)[repo], "rev-list", prior[repo] + ".." + base).splitlines()
             require(unknown.issubset(ancestors), "untracked_commit")
-            upstream[repo] = dict(seen, commits=len(unknown), digest=digest(sorted(unknown)))
-        result["upstream"] = upstream
+            outside[repo] = dict(seen, commits=len(unknown), digest=digest(sorted(unknown)))
+        result["upstream"] = outside
     return list(grouped.values()), result
 
 
@@ -980,7 +1009,7 @@ def validate_source(c, cand, t, p):
 
 
 def preflight(c, cand, *, review=False):
-    t = guard(c, cand["ticket"], cand["attempt"])
+    t = guard(c, cand["ticket"], cand["attempt"], waiting=review)
     p = c.need("project", t["project"])
     require(review or not (p.get("preserved_assets") or t.get("review_target")), "git_review_only")
     validate_source(c, cand, t, p)

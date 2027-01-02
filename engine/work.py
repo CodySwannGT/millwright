@@ -18,6 +18,7 @@ import knowledge
 import project_extend
 import reach
 import scopes
+import spend_cap
 import standing
 import worker_policy
 import ticket_investigation
@@ -61,13 +62,14 @@ def spare(c, t, id):
 
 
 def goes_on(c, t, ws):
-    """Put the saved draft into the new folder. Not when somebody else has changed the same file since and the work may start again."""
+    """Put the saved draft into the new folder. Not when somebody else has changed the same file since and the work may start again.
+    Where tickets start by themselves, it may: nobody is there to sort it out, and the draft stays in the ticket's history."""
     import agents
 
     try:
         agents.restore(c, t, ws)
     except Error as e:
-        if not (drafted(t) or t.get("sent_back")) or e.code != "rebase_required":
+        if e.code != "rebase_required" or not (drafted(t) or t.get("sent_back") or ticket_start.active(c, t["project"])):
             raise
         return False
     return True
@@ -136,7 +138,7 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
         source="local",
         profile="offline",
         recovery="restore previous verified manifest",
-        budget=dict(cash=0, seconds=900),
+        budget=dict(cash=0, seconds=ticket_start.USUAL),
         max_attempts=4,
         role="implementation",
     )
@@ -146,6 +148,8 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
     ).split():
         if key in a:
             t[key] = a[key]
+    if "budget" not in a:
+        t["usual"] = dict(seconds=ticket_start.USUAL)  # Nobody chose it, so it may grow. See cut_off._time.
     if embedded_refresh is not None:
         t["embedded_refresh"] = embedded_refresh
     if instrument:
@@ -217,10 +221,11 @@ def dependency(c, t, key):
         if lanes.pending(c, d["id"]):
             return "required ports outstanding"
     cand = c.get("candidate", d.get("candidate"))
-    if not cand or not c.get("pr", cand["id"], {}).get("state") == "landed":
+    merged = d.get("merged") if d["state"] == "completed" and cand and d.get("merged", {}).get("candidate") == cand["id"] else None
+    if not merged and (not cand or not c.get("pr", cand["id"], {}).get("state") == "landed"):
         return "not integrated"
     p = c.need("project", d["project"])
-    for name, sha in cand["pins"].items():
+    for name, sha in (merged["commits"] if merged else cand["pins"]).items():
         try:
             knowledge.git(p["mirrors"][name], "merge-base", "--is-ancestor", sha, "refs/heads/" + p["branch"])
         except Error:
@@ -347,11 +352,16 @@ def occupied(c, t, worker="local", reads=None):
         ("machine_busy", s["autonomous"] and worker == "local" and reads.machine_busy)) if yes]
 
 
+def able(c, p, t):
+    """The agents this ticket names, or else may have, without those that nothing stops at what a run may cost."""
+    crew = ticket_start.workers(c, p, t)
+    return [x for x in (economy._options(t) if crew is None else crew) if spend_cap.enforced(c.get("profile", x, {}))]
+
+
 def placement(c, p, t, worker="local", reads=None, moves=None):
     """What keeps this machine from one more session, and the other machine that takes it instead."""
     reads = reads or _QueueReads(c)
-    agents = ticket_start.workers(c, p, t)
-    names = economy._options(t) if agents is None else agents
+    names = able(c, p, t)
     # The limit belongs to the login of this machine. Another one has its own.
     rest = agent_limit.waiting(c, names, reads.active) if worker == "local" else None
     full = ([rest["reason"]] if rest else []) + occupied(c, t, worker, reads)
@@ -522,9 +532,11 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
     if t.get("external") and not p.get("tracker") and t.get("external_closed"):
         reasons.append("closed")
     crew = ticket_start.workers(c, p, t)
-    if crew == [] and worker == "local":
+    if worker == "local" and ticket_start.uncapped(c, p, t):
+        reasons.append(spend_cap.CAUSE)
+    elif crew == [] and worker == "local":
         reasons.append("no_agent")
-    elif (crew is None or worker != "local") and p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
+    if (crew is None or worker != "local") and p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
         p["policy"]["profiles"]
     ):
         reasons.append("profile_denied")
@@ -616,8 +628,7 @@ def order(c):
 def rested(c, t):
     """When an agent of this ticket is tried again, here or on a machine that has its pause."""
     p = c.need("project", t["project"])
-    crew = ticket_start.workers(c, p, t)
-    names = economy._options(t) if crew is None else crew
+    names = able(c, p, t)
     times = (agent_limit.waiting(c, names) or {}).get("until"), reach.again(c, p, t, names) if goes_out(t) else None
     return min((x for x in times if x), default=None)
 
@@ -629,8 +640,8 @@ def explain(c, t, preview=False, *, reads=None):
         # Evaluate the same admission transaction without retaining a reservation or learning updates.
         c.db.execute("SAVEPOINT explain_route")
         try:
-            booked = economy.reserve(c, staffed(c, t, place), uid())
-            route = {k: booked[k] for k in ("profile", "limits", "policy", "routing")}
+            booked = economy.reserve(c, staffed(c, t, place), uid(), **({"moves": True} if drafted(t) else {}))
+            route = {k: booked[k] for k in ("profile", "because", "limits", "policy", "routing")}
         except Error as e:
             reasons.append(e.code)
         finally:
@@ -676,11 +687,13 @@ def explain(c, t, preview=False, *, reads=None):
         elif reason == "waiting":
             wake.append("matching check callback")
         elif reason == "suspended" and (cut := cut_off.why(c, t)):
-            wake.append("somebody has to look, because it was cut off and " + cut_off.MEANING[cut])
+            wake.append("somebody has to look, because " + cut_off.LEAD[t["cause"] in cut_off.ENDED] + " and " + cut_off.MEANING[cut])
+        elif reason == "suspended" and cut_off.pauses(c, t):
+            wake.append("another try after a pause")
         elif reason == "suspended" and t["cause"] == blind_checks.CAUSE:
             wake.append(blind_checks.wake(c, t))
-        elif reason == "suspended" and t["cause"] == upstream.CAUSE:
-            wake.append(upstream.NEXT)
+        elif reason == "suspended" and t["cause"] in upstream.WORDS:
+            wake.append(upstream.wake(c, t))
         elif reason == "suspended" and cut_off.ending(c, t):
             wake.append("its earlier run has to end first")
         else:
@@ -701,11 +714,12 @@ def explain(c, t, preview=False, *, reads=None):
         next_reason=None if reasons else "finished_draft" if drafted(t) else "another_machine" if place else None,
         place=place["id"] if place and not reasons else None,
         waits_until=(rested(c, t) if {"agent_limit", "agent_stuck"} & set(reasons)
-                     else faults.until(c.get("attempt", t.get("attempt") or "", {}))),
+                     else faults.until(c.get("attempt", t.get("attempt") or "", {})) or cut_off.pauses(c, t)),
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
         **ticket_prepare.notes(c, t),
         **second_look.shown(c, t),
+        **cut_off.shown(c, t),
         **({"noticed_in": t["noticed_in"]} if t.get("noticed_in") else {}),
     )
 
@@ -730,7 +744,7 @@ def claim(c, a, *, comparison=False, moves=False):
     id = uid()
     place = placement(c, c.need("project", t["project"]), t, worker, moves=moves)[1]
     # The route of a worker on another machine is the offline one: it was checked above.
-    route = economy.reserve(c, staffed(c, t, place) if worker == "local" else t, id)
+    route = economy.reserve(c, staffed(c, t, place) if worker == "local" else t, id, **({"moves": True} if moves and drafted(t) else {}))
     # Anchor to the reservation, not a fresh allowance after checkout. An expiring
     # client authorization can shorten the lease but never extends its ceiling.
     start = route["at"]
@@ -831,6 +845,7 @@ def finish(c, slot, state, why, **fields):
     seconds = max(0, worked(dict(x, ended=at)))
     route = economy.settle(c, t, x["id"], dict(usage, seconds=seconds, outcome=state))
     c.put("attempt", x["id"], dict(x, state=state, reason=why, ended=at))
+    cut_off.saved(c, x["id"]).unlink(missing_ok=True)
     if t.get("on") and why != "stacked":
         fields.setdefault("on", None)  # Only the attempt that follows at once builds on the other ticket.
     return transition(c, t, state, why, attempt=None, last_attempt=x["id"], route=route, **fields)
@@ -959,16 +974,19 @@ def _run(c, a, t, slot):
             draft, finished = drafted(t), False
             if t.get("checkpoint") and goes_on(c, t, ws):
                 cp = c.need("checkpoint", t["checkpoint"])
+                slot = c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), continues=cp["id"]))
                 finished = (draft and cp["intent"] == slot["intent"]
                             and c.need("attempt", cp["attempt"])["version"] == slot["version"])
             spared = {}
             if draft:
                 spared = {"drafted": None, **({"spared": spare(c, t, slot["id"])} if finished else {})}
-                if not finished and counted(t) > t.get("max_attempts", 4):
-                    # Admission let this through as a move. A session needs an attempt that is left. The draft stays
-                    # in the ticket's history, and the next session starts from what landed.
-                    return finish(c, slot, "suspended", "attempt_limit", drafted=None, checkpoint=None,
-                                  spared=spare(c, t, slot["id"]))
+                lacks = (None if finished else "attempt_limit" if counted(t) > t.get("max_attempts", 4)
+                         else None if economy.book(c, t, slot["id"]) else "budget_exhausted")
+                if lacks:
+                    # Admission let this through as a move. A session needs an attempt and money that are left. The draft
+                    # stays in the ticket's history, and the next session starts from what landed.
+                    return finish(c, slot, "suspended", lacks, drafted=None, checkpoint=None, spared=spare(c, t, slot["id"]))
+                slot = c.need("attempt", slot["id"])
             t = transition(c, t, "implementing", "draft moved to the new base" if finished else "workspace anchored",
                            **spared)
             c.commit()
@@ -1040,8 +1058,8 @@ def _run(c, a, t, slot):
                 c.put("attempt", slot["id"], dict(active, automatic=False))
                 return dict(t, code_review=review)
             settled(c, t, slot)
-            if slot["automatic"] and upstream.missing(c, c.need("candidate", t["candidate"])):
-                return finish(c, slot, "suspended", upstream.CAUSE, checkpoint=left(c, t, slot), spared=spare(c, t, slot["id"]))
+            if slot["automatic"] and (cause := upstream.ends(c, c.need("candidate", t["candidate"]))):
+                return finish(c, slot, "suspended", cause, checkpoint=left(c, t, slot), spared=spare(c, t, slot["id"]))
             # A release needs the project to stay where its own ticket left it.
             turn(c, t, slot, ("staging",))
             if c.need("proof", t["candidate"]).get("pending_prd"):
@@ -1070,6 +1088,7 @@ def _run(c, a, t, slot):
             raise
         c.event("interrupted", tid, dict(code=e.code, message=str(e)[:450]))
         latest = c.need("ticket", tid)
+        agents.take(c, latest, slot)
         if (e.code == "stale_intent" and latest["state"] == "integrating"
                 or e.code in MOVED and latest["state"] in ("verifying", "integrating")):
             try:
@@ -1093,9 +1112,11 @@ def _run(c, a, t, slot):
                        **({"spared": spare(c, latest, slot["id"])} if again else {}))
             else:
                 saved = {}
-                if e.code in cut_off.CUT and c.get("workspace", slot["id"]):
+                # Whatever ended it, for example another machine that is gone.
+                part = c.need("attempt", slot["id"]).get("unfinished")
+                if (e.code in cut_off.CUT or part) and c.get("workspace", slot["id"]):
                     try:
-                        saved = dict(checkpoint=agents.snapshot(c, latest, slot))
+                        saved = dict(checkpoint=agents.snapshot(c, latest, slot), **({"sent_back": True} if part else {}))
                     except (Error, OSError):
                         pass
                 set_aside(c, latest, slot, e.code, **saved)
@@ -1328,8 +1349,10 @@ def paused_by_owner(c, t, code):
 
 
 def set_aside(c, t, slot, code, **fields):
-    if code == "worker_lost":
-        # Nothing came back from the other machine. The ticket goes on elsewhere, and that was no try of its own.
+    if code == spend_cap.CAUSE and not (now_ := c.need("attempt", slot["id"])).get("launching"):
+        c.put("attempt", slot["id"], dict(now_, usage=dict(cash=0)))  # The agent did not even start, so nothing was spent.
+    if code in ("worker_lost", spend_cap.CAUSE):
+        # Nothing came back from the other machine, or nothing began here. The ticket goes on elsewhere, and that was no try of its own.
         return finish(c, slot, "ready", code, spared=spare(c, t, slot["id"]), **fields)
     if paused_by_owner(c, t, code):
         if t["state"] == "verifying":
@@ -1341,6 +1364,10 @@ def set_aside(c, t, slot, code, **fields):
             except (Error, OSError):
                 pass
         return finish(c, slot, "ready", code, spared=spare(c, t, slot["id"]), **fields)
+    if (code == "ineligible" and t["state"] == "integrating" and fields.get("checkpoint")
+            and movable(c, t, dict(slot, automatic=True))):
+        # Somebody holds it back, and the work is finished and checked. When it goes on, nobody pays for it again.
+        fields["drafted"] = fields["checkpoint"]
     return finish(c, slot, "suspended", code, **fields)
 
 
@@ -1360,10 +1387,11 @@ def interrupted(c, t, slot, code, checkpoint):
              and not c.get("pr", t["candidate"]) and not slot.get("launching")
              and slot["version"] == t.get("version", 0)
              and slot["intent"] != knowledge.pins(c, t))
-    if code == "stale_attempt" and checkpoint and t["state"] == "integrating" and upstream.missing(c, c.need("candidate", t["candidate"])):
-        # Nobody sent it in time. It is still finished, and the wait for that was no work.
+    if (code in ("stale_attempt", "ineligible") and checkpoint and t["state"] == "integrating"
+            and (cause := upstream.ends(c, c.need("candidate", t["candidate"])))):
+        # Nobody sent it in time, or somebody holds it back. It is still finished, and the wait for that was no work.
         c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=t["updated"]))
-        return finish(c, slot, "suspended", upstream.CAUSE, checkpoint=checkpoint)
+        return finish(c, slot, "suspended", cause, checkpoint=checkpoint)
     # Something else landed first. The draft is still good and moves to the new base without another session.
     moved = code in MOVED and checkpoint and movable(c, t, slot)
     if not retry and not moved and not slot.get("launching"):
@@ -1407,6 +1435,7 @@ def left(c, t, slot):
 
     if c.get("workspace", slot["id"]):
         try:
+            agents.take(c, t, slot)
             return agents.snapshot(c, t, slot)
         except Exception as e:
             if not faults.alone(c, e):
@@ -1790,7 +1819,10 @@ def handle(c, op, a):
                 raise
             import friction
 
+            import follow
+            faults.step(c, follow.schedule)
             ticket_start.resume(c)
+            upstream.resume(c)
             agent_limit.resume(c)
             cut_off.resume(c)
             blind_checks.resume(c)
