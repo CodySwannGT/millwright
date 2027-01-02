@@ -351,9 +351,10 @@ def occupied(c, t, worker="local", reads=None):
 
 
 def able(c, p, t):
-    """The agents this ticket names, or else may have, without those that nothing stops at what a run may cost."""
+    """The agents this ticket names, or else may have, without those that nothing stops at what a run may cost. A finished
+    change starts no agent, so each of them will do."""
     crew = ticket_start.workers(c, p, t)
-    return [x for x in (economy._options(t) if crew is None else crew) if spend_cap.enforced(c.get("profile", x, {}))]
+    return [x for x in (economy._options(t) if crew is None else crew) if drafted(t) or spend_cap.enforced(c.get("profile", x, {}))]
 
 
 def placement(c, p, t, worker="local", reads=None, moves=None):
@@ -1345,8 +1346,8 @@ def paused_by_owner(c, t, code):
 
 
 def set_aside(c, t, slot, code, **fields):
-    if code == spend_cap.CAUSE:  # The agent did not even start, so nothing was spent.
-        c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), usage=dict(cash=0)))
+    if code == spend_cap.CAUSE and not (now_ := c.need("attempt", slot["id"])).get("launching"):
+        c.put("attempt", slot["id"], dict(now_, usage=dict(cash=0)))  # The agent did not even start, so nothing was spent.
     if code in ("worker_lost", spend_cap.CAUSE):
         # Nothing came back from the other machine, or nothing began here. The ticket goes on elsewhere, and that was no try of its own.
         return finish(c, slot, "ready", code, spared=spare(c, t, slot["id"]), **fields)

@@ -67,7 +67,7 @@ class Cap(shared.Case):
                 e = self.refusal("new", provider=provider, argv=argv, **PAID)
                 self.assertEqual((e.code, self.c.get("profile", "new")), ("unbounded_meter", None))
                 self.assertIn("Nothing ends a run of " + provider, str(e))
-                for way in ("subscription", "leave out metered", "claude with a key", "enabled false"):
+                for way in ("subscription", "leave out metered", "claude with a key", "profile.enable with enabled false"):
                     self.assertIn(way, e.next)
         before = self.stored()
         self.assertEqual(self.refusal("paid", provider="codex", argv=None, **PAID).code, "unbounded_meter")
@@ -75,6 +75,92 @@ class Cap(shared.Case):
         # Both ways out that it names are open.
         self.assertFalse(self.agent("paid", provider="codex", argv=None, enabled=False, **PAID)["enabled"])
         self.assertEqual(self.agent("paid", provider="codex", argv=None, volume="login")["volume"], "login")
+
+    def test_an_agent_is_turned_off_and_on_with_one_command(self):
+        before = self.stored()
+        for wrong in (dict(), dict(enabled="no"), dict(enabled=False, model="other"), dict(enabled=False, expected=before["rev"] + 1)):
+            with self.subTest(wrong), self.assertRaises(core.Error):
+                self.c.call("profile.enable", dict(id="paid", **wrong))
+        self.assertEqual(self.c.need("profile", "paid"), before)
+        off = self.c.call("profile.enable", dict(id="paid", enabled=False, expected=before["rev"]))
+        self.assertEqual({k: v for k, v in off.items() if k not in ("rev", "updated")}, {k: v for k, v in dict(before, enabled=False).items() if k not in ("rev", "updated")})
+        self.assertEqual(self.c.call("profile.enable", dict(id="paid", enabled=False))["rev"], off["rev"])  # Once more changes nothing.
+        with self.assertRaises(core.Error) as caught:
+            self.c.call("profile.enable", dict(id="paid", enabled=True))
+        self.assertEqual(caught.exception.code, "unbounded_meter")
+        # One that is stopped at its cost comes back as it was. Nobody has to send all of it again.
+        self.agent("key", provider="claude", argv=None, **PAID)
+        for on in (False, True):
+            key = self.c.call("profile.enable", dict(id="key", enabled=on))
+            self.assertEqual((key["enabled"], key["enforced_cash"]), (on, 2))
+        for changes in (dict(authorized=False), dict(expires=core.now() - 1)):
+            self.c.put("profile", "key", dict(key, enabled=False, **changes))
+            with self.subTest(changes), self.assertRaises(core.Error) as caught:
+                self.c.call("profile.enable", dict(id="key", enabled=True))
+            self.assertEqual(caught.exception.code, "unauthorized")
+
+    def moving(self, **fields):
+        """This agent finished a change, and something else landed first."""
+        self.stored()
+        t = self.begin(**fields)
+        with self.older(), patch.object(ops, "secret", lambda *_: "-"), self.answered():
+            self.assertEqual(self.c.call("run", dict(ticket=t["id"], until="verify"))["state"], "integrating")
+        slot, = self.c.all("attempt")
+        draft = agents.snapshot(self.c, self.of("1"), slot)
+        work.finish(self.c, slot, "ready", "stacked", checkpoint=draft, drafted=draft, spared=work.spare(self.c, self.of("1"), slot["id"]))
+        self.c.put("reservation", slot["id"], dict(self.c.need("reservation", slot["id"]), debit=dict(self.c.need("reservation", slot["id"])["debit"], cash=0)))
+        self.c.commit()
+        self.started.unlink()
+        return self.of("1")
+
+    def test_a_finished_change_moves_without_an_agent_and_without_money(self):
+        for fields in ({}, dict(authorized=True, profile="paid")):
+            with self.subTest(fields):
+                home = self.c
+                t = self.moving(**fields)
+                self.assertEqual((work.blockers(self.c, t), work.explain(self.c, t)["next_reason"]), ([], "finished_draft"))
+                self.assertEqual(self.by_itself(), "worked")
+                self.assertEqual((self.of("1")["state"], self.started.exists()), ("completed", False))
+                self.assertIs(home, self.c)
+                self.tearDown()
+                self.doCleanups()
+                self.setUp()
+
+    def test_if_it_needs_an_agent_after_all_it_waits_and_costs_nothing(self):
+        t = self.moving()
+        self.c.put("ticket", t["id"], dict(t, version=t.get("version", 0) + 1))  # What it asks for has changed.
+        self.by_itself()
+        t, last = self.of("1"), self.c.all("attempt")[-1]
+        self.assertEqual((t["state"], self.who(), self.started.exists()), ("ready", [spend_cap.CAUSE], False))
+        self.assertEqual({self.c.need("reservation", a["id"])["debit"]["cash"] for a in self.c.all("attempt")}, {0})
+        self.assertEqual(last["reason"], spend_cap.CAUSE)
+
+    def test_a_cost_that_nobody_knows_stays_booked(self):
+        self.stored()
+        t = self.begin()
+        with self.older():
+            slot = work.claim(self.c, dict(ticket=t["id"]))
+        self.c.put("attempt", slot["id"], dict(slot, launching=True))
+        work.set_aside(self.c, self.of("1"), self.c.need("attempt", slot["id"]), spend_cap.CAUSE)
+        self.assertEqual(self.c.need("reservation", slot["id"])["debit"]["cash"], 2)
+
+    def test_an_agent_that_costs_money_for_each_run_looks_at_nothing(self):
+        """Looks and preparation run by themselves and have no money of their own, even where the cost has an end."""
+        key = self.agent("key", provider="claude", argv=None, roles=["foreman"], volume="login")
+        allowed = dict(profile="key", revision=key["rev"], until=core.now() + 10**5)
+        self.assertTrue(work.standing.granted(self.c, "docs", allowed))
+        self.c.put("profile", "key", dict(key, **PAID))
+        self.assertFalse(work.standing.granted(self.c, "docs", dict(allowed, revision=key["rev"] + 1)))
+
+    def test_an_agent_that_is_turned_off_is_no_reason(self):
+        self.stored()
+        self.agent("writer", enabled=False)
+        self.begin(authorized=True, profiles=["paid", "writer"])
+        said = self.c.call("explain", dict(ticket=self.of("1")["id"]))
+        self.assertEqual(said["reasons"], [spend_cap.CAUSE])  # The other one cannot do it.
+        self.c.call("profile.enable", dict(id="paid", enabled=False))
+        self.assertNotIn(spend_cap.CAUSE, work.blockers(self.c, self.of("1")))
+        self.assertNotIn("no_spend_cap", self.c.call("health", {}))
 
     def test_the_others_are_enrolled_as_before(self):
         self.assertTrue(self.agent("key", provider="claude", argv=None, **PAID)["metered"])
@@ -202,18 +288,20 @@ class Cap(shared.Case):
         self.assertEqual((self.of("1")["state"], len(self.c.all("attempt"))), ("completed", 1))
 
     def test_health_names_it_and_is_well(self):
-        self.stored()
         self.agent("key", provider="claude", argv=None, **PAID)
+        before = self.c.call("health", {})["alerts"]
+        self.stored()
         report = self.c.call("health", {})
         row, = report["no_spend_cap"]
         self.assertEqual((row["agent"], row["provider"]), ("paid", "codex"))
-        self.assertIn("enabled false", row["next"])
-        self.assertNotIn("paid", str(report["alerts"]))  # An alert would hold up updates of the whole factory.
+        self.assertIn("millwright profile enable --id paid --enabled false", row["next"])
+        self.assertEqual(report["alerts"], before)  # An alert would hold up updates of the whole factory.
         self.agent("paid", provider="codex", argv=None, enabled=False, **PAID)
         self.assertNotIn("no_spend_cap", self.c.call("health", {}))
 
     def test_the_setting_for_tickets_names_it_where_it_matters(self):
         self.stored(projects=["docs"])
+        self.assertEqual([row["agent"] for row in self.c.call("start.show", dict(project="docs"))["no_spend_cap"]], ["paid"])
         plan = self.set()
         shown = self.c.call("start.show", dict(project="docs"))
         for answer in (plan, shown):

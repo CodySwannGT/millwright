@@ -78,13 +78,14 @@ def ordinary(p, t):
 
 def crew(c, p, cash=0, enforced=True):
     """Enrolled agents that may change this project. One that costs money for each run needs that much in the ticket's budget, and
-    something that ends the run there. With `enforced` false, those that lack only that."""
+    something that ends the run there. With `enforced` false, those that lack only that. With None, both."""
     allowed = p["policy"].get("profiles")
     return sorted(x["id"] for x in c.all("profile")
                   if x.get("enabled") and x.get("authorized") and x["provider"] != "offline" and x.get("expires", 0) > now()
                   and "implementation" in x.get("roles", ["implementation"]) and not x.get("resume")
                   and (not x.get("projects") or p["id"] in x["projects"]) and (not allowed or x["id"] in allowed)
-                  and (not x.get("metered") or x["enforced_cash"] <= cash) and spend_cap.enforced(x) == enforced)
+                  and (not x.get("metered") or x["enforced_cash"] <= cash)
+                  and (enforced is None or spend_cap.enforced(x) == enforced))
 
 
 def workers(c, p, t, enforced=True):
@@ -96,14 +97,25 @@ def workers(c, p, t, enforced=True):
             or not active(c, p["id"]) or not ordinary(p, t)):
         return None
     cash = (t.get("budget") or {}).get("cash", 0)
-    return crew(c, p, cash if type(cash) in (int, float) else 0, enforced)
+    # A finished change only moves to what is there now. That starts no agent, so it costs nothing.
+    return crew(c, p, cash if type(cash) in (int, float) else 0, None if moves(t) else enforced)
+
+
+def moves(t):
+    import work
+
+    return work.drafted(t)
 
 
 def uncapped(c, p, t):
     """Whether this ticket has an agent, and nothing would end its runs at what they may cost."""
+    if moves(t):
+        return False
     found = workers(c, p, t)
     if found is None:
-        return not any(spend_cap.enforced(c.get("profile", x, {})) for x in t.get("profiles") or [t.get("profile") or "offline"])
+        named = [c.get("profile", key, {}) for key in t.get("profiles") or [t.get("profile") or "offline"]]
+        able = [x for x in named if x.get("enabled") and x.get("expires", now()) >= now() and p["id"] in (x.get("projects") or [p["id"]])]
+        return bool(able) and not any(map(spend_cap.enforced, able))
     return not found and bool(workers(c, p, t, enforced=False))
 
 
@@ -497,7 +509,7 @@ def show(c, a):
     p = c.need("project", a["project"])
     rule = c.get(KIND, p["id"])
     if not rule:
-        return dict(project=p["id"], revision=0, tickets="ask", limits=LIMITS, people=people(c, p["id"]),
+        return dict(project=p["id"], revision=0, tickets="ask", limits=LIMITS, people=people(c, p["id"]), **spend_cap.told(c, p["id"]),
                     next="Every ticket waits for ticket.revise with authorized. Preview start.set to change that.")
     used = Usage(c).of(p["id"])
     return dict(project=p["id"], revision=rule["rev"], tickets=rule["tickets"], limits=rule["limits"],

@@ -220,6 +220,7 @@ def check_storage(c, attempt_id, paths):
 
 def reserve(c, ticket, attempt_id):
     import feedback
+    import work
     t = ticket
     require(not c.get("reservation", attempt_id), "duplicate_reservation")
     policy = _policy(c, t["project"])
@@ -266,7 +267,7 @@ def reserve(c, ticket, attempt_id):
             reasons.append("mandatory")
         if not numeric(cap) or cap > left["cash"] or p.get("metered") and not p.get("hard_cap_reference"):
             reasons.append("cash")
-        if not spend_cap.enforced(p):
+        if not spend_cap.enforced(p) and not work.drafted(t):  # A finished change moves without an agent.
             reasons.append(spend_cap.CAUSE)
         if used + 1 > p.get("quota", 1e12):
             reasons.append("quota")

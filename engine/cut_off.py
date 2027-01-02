@@ -67,11 +67,9 @@ def _finished(c, t, last):
 
 def _price(c, t):
     """The most that another run costs, with the cheapest agent that may do it. One with a subscription costs nothing."""
-    import economy
-    import ticket_start
+    import work
 
-    found = ticket_start.workers(c, c.need("project", t["project"]), t)
-    agents = [c.get("profile", name, {}) for name in (economy._options(t) if found is None else found)]
+    agents = [c.get("profile", name, {}) for name in work.able(c, c.need("project", t["project"]), t)]
     return min((p["enforced_cash"] if p.get("metered") else 0 for p in agents if p.get("enabled")), default=0)
 
 

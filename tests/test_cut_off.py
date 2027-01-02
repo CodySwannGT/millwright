@@ -962,7 +962,7 @@ class Waiting(Case):
         booked = self.c.need("reservation", slot["id"])
         self.assertEqual((recovered["cause"], booked["debit"]["cash"]), ("stale_attempt", 3))
         paid = self.c.need("profile", booked["profile"])
-        self.c.put("profile", paid["id"], dict(paid, metered=True, enforced_cash=3))
+        self.c.put("profile", paid["id"], dict(paid, provider="claude", metered=True, enforced_cash=3))
         self.assertAlmostEqual(booked["debit"]["seconds"], slot["reserved_until"] - slot["started"], delta=5)
         # That was all the money of the ticket. More time never means more money.
         self.assertEqual((self.again(recovered)["state"], cut_off.why(self.c, recovered)), ("suspended", "no_money_left"))

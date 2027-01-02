@@ -30,11 +30,12 @@ def enroll(p):
     """One that is turned off gets no work, so it may be kept as it is."""
     if p.get("enabled", True) and not enforced(p):
         raise Error("unbounded_meter", f"Nothing ends a run of {p['provider']} once it has cost enforced_cash, so it can cost more.",
-                    next=WAY + ". To turn off an agent that is there already, send it with enabled false.")
+                    next=WAY + ". To turn off an agent that is there already, use profile.enable with enabled false.")
 
 
 def told(c, project=None):
     """The agents that get no work for this reason. No alert, because alerts hold up the factory's updates."""
-    rows = [dict(agent=p["id"], provider=p["provider"], next=WAY + ". Or turn it off with enabled false") for p in c.all("profile")
+    rows = [dict(agent=p["id"], provider=p["provider"], next=f"{WAY}. Or turn it off: millwright profile enable --id {p['id']} --enabled false")
+            for p in c.all("profile")
             if p.get("enabled") and not enforced(p) and (not project or not p.get("projects") or project in p["projects"])]
     return dict(no_spend_cap=rows) if rows else {}

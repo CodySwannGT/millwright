@@ -782,6 +782,13 @@ def handle(c, op, a):
                 p["id"],
                 dict(revision=p["rev"], version=version[:100].strip(), available=signed, checked=now()),
             )
+    if op == "profile.enable":
+        p = c.need("profile", a["id"])
+        require(set(a) <= {"id", "enabled", "expected"} and type(a.get("enabled")) is bool, "invalid_profile")
+        require(p["id"] != "offline", "protected")
+        require(not a["enabled"] or p.get("authorized") is True and p["expires"] > now(), "unauthorized")
+        spend_cap.enroll(dict(p, enabled=a["enabled"]))
+        return p if p.get("enabled") is a["enabled"] else c.put("profile", p["id"], dict(p, enabled=a["enabled"]), a.get("expected"))
     if op == "profile.put":
         require(
             a["provider"] in ("codex", "claude", "external")

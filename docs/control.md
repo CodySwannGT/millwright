@@ -65,7 +65,13 @@ An agent with a key costs money for each run. It gets work only if something end
 
 `profile.put` refuses every other agent with `metered`. The reason is `unbounded_meter`, and the answer says what to do instead.
 
-**A factory that has such an agent from an earlier version** gives it no new work. Its tickets go to another agent that may do them. If there is none, or if a ticket names only this one, the ticket waits with `agent_uncapped`. That uses up no attempt, and the ticket goes on by itself once it has an agent. Work that had begun is finished. `health`, `start.show` and the preview of `start.set` name these agents under `no_spend_cap`, each with what to do. That is no alert, because the factory is well and keeps updating itself. Give the agent a subscription login, or turn it off with `enabled` false.
+**A factory that has such an agent from an earlier version** gives it no new work. Its tickets go to another agent that may do them. If there is none, or if a ticket names only this one, the ticket waits with `agent_uncapped`. The same goes for one that names this agent and others that are turned off. That uses up no attempt, and the ticket goes on by itself once it has an agent. Work that had begun is finished, and a finished change still moves onto what others landed meanwhile, because no agent starts for that. `health`, `start.show` and the preview of `start.set` name these agents under `no_spend_cap`, each with what to do. That is no alert, because the factory is well and keeps updating itself. Give the agent a subscription login, or turn it off:
+
+```sh
+millwright profile enable --id AGENT --enabled false
+```
+
+`profile.enable` changes only that. To change anything else, `profile.put` needs the whole profile again.
 
 A version before this one starts such an agent again, without a limit. If you go back to one, turn the agent off first. It stays off there.
 
