@@ -847,8 +847,13 @@ class Voice(Case):
 
     def test_when_an_agent_gives_up_the_ticket_says_so_once(self):
         self.turn_on(tell=TELL)
-        self.answers = ["broken"]
+        self.answers = ["broken", "broken"]
         self.new()
+        self.turn()
+        # The agent hears what was wrong and tries once more. That is no news for anybody.
+        self.speak()
+        self.speak(later=400)
+        self.assertEqual(self.notes, {})
         self.turn()
         self.speak()
         self.speak(later=4000)

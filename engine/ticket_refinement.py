@@ -40,7 +40,7 @@ def validate(t):
         op = next(k for k in binding if k != "path")
         v = binding[op]
         require((op == "exists" and v is True)
-                or (isinstance(v, str) and (op == "equals" or (op == "contains" and v.strip())
+                or (isinstance(v, str) and (op == "equals" or (op in ("contains", "lacks") and v.strip())
                     or (op == "sha256" and re.fullmatch("[0-9a-f]{64}", v)))), "invalid_verification")
 
 
@@ -166,7 +166,26 @@ def matches(files, spec):
     data = entry[1]
     return (spec.get("exists") is True or ("equals" in spec and data == spec["equals"].encode())
             or ("contains" in spec and spec["contains"].encode() in data)
+            or ("lacks" in spec and spec["lacks"].encode() not in data)
             or ("sha256" in spec and digest(data) == spec["sha256"]))
+
+
+def nothing_new(c, project, ticket):
+    """Whether no work could ever count as a change: every text that should show it is true of today's source, or one that must."""
+    import delivery
+    import delivery_inputs
+
+    rows = plan(c, project, ticket)["criteria"]
+    told = [(r, ticket["verification"][ticket["acceptance"][r["index"]]]) for r in rows if "path" in r]
+    if not told:
+        return False
+    try:
+        files = delivery_inputs.source(project, delivery.heads(project), delivery.git, include={spec["path"] for _, spec in told})
+    except (Error, OSError, TimeoutExpired, ValueError):
+        return False  # It is looked at again when the change is checked.
+    true = [r for r, spec in told if matches(files, spec)]
+    # A linked example can fail before and pass afterwards. That does not help a text that has to show a change of its own.
+    return any(r.get("must_change") for r in true) or len(true) == len(told) and not any("link" in r for r in rows)
 
 
 def change_blocker(c, project, ticket, rows):
