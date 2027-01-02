@@ -94,7 +94,9 @@ def texts(package):
     chosen = chosen + [n for n in names if NOTICE_FILE.match(n)] + BUNDLED.get(package["name"], ([], ""))[0]
     if not chosen:
         raise SystemExit(f"{package['name']} {package['version']} ships no license text ({package['license']})")
-    return [(name, (folder / name).read_text(encoding="utf-8", errors="replace").strip("\n")) for name in chosen]
+    # Without trailing spaces: a published program takes a release in with `git apply --whitespace=error`.
+    return [(name, "\n".join(line.rstrip() for line in (folder / name).read_text(encoding="utf-8", errors="replace")
+                             .strip("\n").splitlines())) for name in chosen]
 
 
 def fenced(text):
