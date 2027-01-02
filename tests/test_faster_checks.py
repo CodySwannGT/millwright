@@ -813,7 +813,7 @@ class Pipeline(Case):
             with self.subTest(scope=scope):
                 self.assertEqual(self.asks(dict(t, scope=scope), cand), why or dict(workflows="write"))
         row = self.c.need("second_look", t["id"])
-        for change in (dict(state="wrong"), dict(state="cannot_tell"), dict(state=second_look.NOT), dict(key="other"), dict(pipeline=None)):
+        for change in (dict(state="wrong"), dict(state="cannot_tell"), dict(state=second_look.NOT), dict(key="other"), dict(not_shown=["docs/big.yml"])):
             with self.subTest(look=change):
                 self.c.put("second_look", t["id"], dict(row, looks=[dict(row["looks"][-1], **change)]))
                 self.assertEqual(self.asks(dict(t, keeps_checks=None, authorized=True), cand), "not_looked", "The owner's yes to the ticket is no look.")
@@ -877,7 +877,7 @@ class Pipeline(Case):
         self.waits(self.run_it())
 
     def test_a_look_from_before_the_yes_is_made_again(self):
-        """Nobody had told that agent to look at credentials and at checks for security."""
+        """Without the yes, a change could be found fine although a part of it had not been shown."""
         rule = self.c.need("ticket_start", "docs")
         self.c.put("git_remote", "app", dict(self.remote, enabled=False))
         self.turn()
@@ -885,13 +885,13 @@ class Pipeline(Case):
         self.assertEqual(self.work()["cause"], "look_required")
         t = self.ticket()
         row = self.c.need("second_look", t["id"])
-        self.c.put("second_look", t["id"], dict(row, looks=[dict(row["looks"][-1], state="fine")]))
+        self.c.put("second_look", t["id"], dict(row, looks=[dict(row["looks"][-1], state="fine", not_shown=["docs/big.yml"])]))
         self.c.put("git_remote", "app", self.remote)
         self.assertEqual(self.c.need("ticket_start", "docs"), rule)
         self.offset += 400
         self.waits(self.run_it())
         looks = self.c.need("second_look", t["id"])["looks"]
-        self.assertEqual([(x["state"], x.get("pipeline")) for x in looks], [("fine", None), ("fine", True)])
+        self.assertEqual([(x["state"], x.get("not_shown")) for x in looks], [("fine", ["docs/big.yml"]), ("fine", None)])
 
     def guide(self):
         """What the agent that looks at it was told."""
@@ -906,11 +906,7 @@ class Pipeline(Case):
             self.done()
         return guides[-1]
 
-    def test_the_agent_is_told_what_to_look_for_in_such_a_change(self):
-        self.assertEqual(self.guide(), second_look.GUIDE + second_look.PIPELINE + second_look.ONLY)
-
-    def test_without_such_a_connection_it_is_told_only_to_keep_the_product_as_it_is(self):
-        self.c.put("git_remote", "app", dict(self.remote, enabled=False))
+    def test_the_agent_is_told_to_keep_the_product_as_it_is(self):
         self.assertEqual(self.guide(), second_look.GUIDE + second_look.ONLY)
 
     def test_it_needs_its_own_yes_and_an_agent_that_looks(self):

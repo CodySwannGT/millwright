@@ -68,20 +68,6 @@ Write `report.json` in this folder and change nothing else:
 Each `wrong` needs at least one finding. There can be five in all, each with at most 600 characters. Leave out names of
 people, credentials and private details. Without a `wrong`, `findings` is empty.
 """
-PIPELINE = """
-## This change is to how the project is built, checked or released
-
-Whoever changes that can change what is checked and what gets which credentials. So look at this too, and report it under
-`broken`:
-
-- Each check for security, payments and sign-in still runs as early and as often as before, for the same changes, and still
-  stops them.
-- Nothing gets a credential or a right that it did not have before. Nobody outside the project can start anything that has one.
-- What is fetched from elsewhere and run there is named at least as exactly as before.
-
-A change that does one of these things is `wrong`, also when the ticket asks for it. Say `cannot_tell` where the source does
-not show it.
-"""
 ONLY = """
 ## This change may touch nothing but the checks
 
@@ -131,7 +117,7 @@ def look(c, t, slot):
     found = {}
     with faults.apart(c, "look", t["id"]) as failed:
         key, old = _key(c, t, cand), last(c, t["id"])
-        if (old.get("key") == key and old["state"] != NOT and _covers(c, t, cand, old)
+        if (old.get("key") == key and old["state"] != NOT
                 and (old["attempt"] == slot["id"] or not c.need("attempt", slot["id"]).get("launched"))):
             # Nobody has worked on it since. It only moved to a new base, or this process took over from one that ended.
             return old if old["state"] == "wrong" else None
@@ -164,12 +150,8 @@ def missing(c, t):
     if (not kind or t.get("authorized") or kind == "chosen" and setting(c, t["project"])[1]) and not _pipeline(c, t, cand):
         return False
     old = last(c, t["id"])
-    return old.get("state") != "fine" or old["key"] != _key(c, t, cand) or not _covers(c, t, cand, old)
-
-
-def _covers(c, t, cand, old):
-    """Whoever looked before the owner allowed such changes was not told what matters there."""
-    return bool(old.get("pipeline")) or not _pipeline(c, t, cand)
+    # Before the owner allowed such changes, one could be found fine although a part of it had not been shown.
+    return old.get("state") != "fine" or old["key"] != _key(c, t, cand) or bool(old.get("not_shown"))
 
 
 def _pipeline(c, t, cand):
@@ -376,18 +358,17 @@ def judge(c, t, slot):
         require(not delivery_checks.SECRET.search(data), "ticket_holds_credential")
         intake._place(root, "ticket.json", data)
         intake._place(root, "change.diff", diff)
-        guards = _pipeline(c, target, cand)
-        intake._place(root, "README.md", (GUIDE + (PIPELINE if guards else "") + (ONLY if only else "")).encode())
+        intake._place(root, "README.md", (GUIDE + (ONLY if only else "")).encode())
         if any("all_names" in x for x in left_out.values()):
             intake._place(root, LEFT, _every_name(every))
         agents.launch(c, t, dict(paths={name: str(root)}, bases={}), slot)  # This asks for `approved` again when the agent is done.
         result = read(target, intake._load(str(root / "report.json"), REPORT, "invalid_report"), only)
         if unseen := _unseen(p, cand, diff, hidden, unread, root / "source"):
             result = dict(result, not_shown=unseen[:KEPT])
-            if (target.get("keeps_checks") or guards) and result["state"] != "wrong":
+            if (target.get("keeps_checks") or _pipeline(c, target, cand)) and result["state"] != "wrong":
                 result.update(state="cannot_tell", answers=dict(result["answers"], asked="cannot_tell"),
                               findings=[dict(question="asked", what=_not_shown(unseen)), *result["findings"]][:FINDINGS])
-    return work.finish(c, slot, "completed", "change looked at", judged=dict(result, **({"pipeline": True} if guards else {})))
+    return work.finish(c, slot, "completed", "change looked at", judged=result)
 
 
 def _packet(c, p, t, key):
