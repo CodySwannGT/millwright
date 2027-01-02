@@ -171,19 +171,21 @@ def matches(files, spec):
 
 
 def nothing_new(c, project, ticket):
-    """Whether every text that should show the work is true of today's source. Then no work could ever count as a change."""
+    """Whether no work could ever count as a change: every text that should show it is true of today's source, or one that must."""
     import delivery
     import delivery_inputs
 
     rows = plan(c, project, ticket)["criteria"]
-    specs = [ticket["verification"][ticket["acceptance"][r["index"]]] for r in rows if "path" in r]
-    if not specs or any("link" in r for r in rows):  # A linked example can fail before and pass afterwards.
+    told = [(r, ticket["verification"][ticket["acceptance"][r["index"]]]) for r in rows if "path" in r]
+    if not told:
         return False
     try:
-        files = delivery_inputs.source(project, delivery.heads(project), delivery.git, include={s["path"] for s in specs})
+        files = delivery_inputs.source(project, delivery.heads(project), delivery.git, include={spec["path"] for _, spec in told})
     except (Error, OSError, TimeoutExpired, ValueError):
         return False  # It is looked at again when the change is checked.
-    return all(matches(files, spec) for spec in specs)
+    true = [r for r, spec in told if matches(files, spec)]
+    # A linked example can fail before and pass afterwards. That does not help a text that has to show a change of its own.
+    return any(r.get("must_change") for r in true) or len(true) == len(told) and not any("link" in r for r in rows)
 
 
 def change_blocker(c, project, ticket, rows):

@@ -216,6 +216,11 @@ class Prepare(Case):
                 (dict(fill=dict(FILL, verification={DONE: dict(path="site/about.html", contains="Sunday")})), "still_incomplete", "(result number 1: assertion_outside_scope)"),
                 (dict(fill=dict(FILL, verification={DONE: dict(path="site/hours.html", contains="Friday")})), "nothing_would_change", "Name one that is not there yet"),
                 (dict(fill=dict(FILL, verification={DONE: dict(path="site/hours.html", lacks="Sunday")})), "nothing_would_change", "with lacks one that has to go"),
+                (dict(fill=dict(FILL, acceptance=["Friday shows", DONE], verification={**FILL["verification"], "Friday shows": dict(path="site/hours.html", contains="Friday", must_change=True)})),
+                 "nothing_would_change", "or one with must_change"),
+                (dict(fill=dict(FILL, verification={DONE: dict(path="site/hours.html", lacks="Friday 9-17")})), "only_what_is_gone", "has to stay, in site/hours.html"),
+                (dict(fill=dict(FILL, scope=["site/hours.html", "site/about.html"], acceptance=["About", DONE], verification={"About": dict(path="site/about.html", contains="About"),
+                                DONE: dict(path="site/hours.html", lacks="Friday 9-17")})), "only_what_is_gone", "has to stay, in site/hours.html"),
                 ("not json", "invalid_report", "")), 1):
             with self.subTest(why=why, detail=detail):
                 self.new(str(n), title=f"Saturday hours {n}")
@@ -315,11 +320,11 @@ class Prepare(Case):
 
     def test_one_text_that_shows_the_change_is_enough(self):
         kept = "Friday stays"
-        for n, how in enumerate((dict(path="site/hours.html", lacks="Friday 9-17"), dict(path="site/hours.html", contains="Saturday"),
-                                 dict(path="site/new.html", lacks="Anything")), 1):
+        for n, (how, file) in enumerate(((dict(path="site/hours.html", lacks="Friday 9-17"), "hours"), (dict(path="site/hours.html", contains="Saturday"), "hours"),
+                                         (dict(path="site/hours.html", contains="Saturday", must_change=True), "hours"), (dict(path="site/new.html", lacks="Anything"), "new")), 1):
             with self.subTest(how=how):
                 self.answers = [dict(fill=dict(FILL, scope=["site/hours.html", "site/new.html"], acceptance=[kept, DONE],
-                                               verification={kept: dict(path="site/hours.html", contains="Friday"), DONE: how}))]
+                                               verification={kept: dict(path=f"site/{file}.html", contains="Friday"), DONE: how}))]
                 self.new(str(n), title=f"Saturday hours {n}")
                 self.turn()
                 self.assertEqual((self.row(str(n))["state"], self.gaps(str(n))), ("filled", []))
@@ -336,8 +341,16 @@ class Prepare(Case):
         ticket_prepare._whole(self.c, t, dict(value="Customers see it"))
         with patch.object(ticket_refinement, "plan", return_value=dict(criteria=[dict(index=0, path="site/hours.html"), dict(index=0, link={})])):
             self.assertFalse(ticket_refinement.nothing_new(self.c, p, t))
+            # A text that has to show a change of its own gets no help from an example.
+            ticket_refinement.plan.return_value["criteria"][0]["must_change"] = True
+            self.assertTrue(ticket_refinement.nothing_new(self.c, p, t))
+            # Where only checks were named there is no text to compare.
+            ticket_refinement.plan.return_value["criteria"][:] = [dict(index=0, checks=["opening-hours"])]
+            self.assertFalse(ticket_refinement.nothing_new(self.c, p, t))
         with patch("delivery.heads", side_effect=core.Error("unavailable")):
             self.assertFalse(ticket_refinement.nothing_new(self.c, p, t))
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(verification={DONE: dict(path="site/hours.html", lacks="Friday")})))
+        ticket_prepare._whole(self.c, self.of("1"), dict(value="Customers see it"))
 
     def told(self):
         import knowledge
@@ -391,6 +404,22 @@ class Prepare(Case):
         # Its own words stay its own, also those that somebody has said yes to since.
         self.assertEqual(self.told()["texts"], [dict(index=0, path="site/hours.html", contains="Monday"), dict(index=1, path="site/hours.html", contains="Sunday")])
 
+    def test_what_a_person_wants_gone_stays_out_of_the_brief_as_well(self):
+        """The agent sees it under `known` and copies it, here for another result. What it found in the source itself is its own."""
+        self.new()
+        self.turn()
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(
+            acceptance=[self.MINE], verification={self.MINE: dict(path="site/hours.html", lacks="Friday 9-17")})))
+        self.assertIsNone(self.told())
+        self.new(body="Show Sunday instead of Friday.")
+        self.answers = [dict(fill=dict(acceptance=["Friday is gone", "No dash is left", "Sunday shows"], verification={
+            "Friday is gone": dict(path="site/hours.html", lacks="Friday 9-17"), "No dash is left": dict(path="site/hours.html", lacks="9-17"),
+            "Sunday shows": dict(path="site/hours.html", contains="Sunday")}))]
+        self.turn()
+        self.says("Yes")
+        self.assertEqual(self.told()["texts"], [dict(index=1, path="site/hours.html", lacks="9-17"), dict(index=2, path="site/hours.html", contains="Sunday")])
+
     def test_filling_in_something_else_does_not_make_the_check_the_agents(self):
         self.new()
         t = self.of("1")
@@ -412,7 +441,7 @@ class Prepare(Case):
         self.assertEqual((self.row()["state"], self.told()["texts"]), ("filled", [dict(index=0, **FILL["verification"][DONE])]))
 
     def test_the_guide_names_the_limits(self):
-        for words in ("short, on one line", "it is gone afterwards", "has to show the change", "at most 20 entries with at most 250 characters each", "`site/images/*`", "`refused` says why"):
+        for words in ("short, on one line", "it is gone afterwards", "each file with a `lacks` needs another entry with a `contains`", "has to show the change", "at most 20 entries with at most 250 characters each", "`site/images/*`", "`refused` says why"):
             self.assertIn(words, ticket_prepare.GUIDE)
         self.assertNotIn("@", ticket_prepare.GUIDE)
 
