@@ -13,7 +13,7 @@ brew install codyswanngt/millwright/millwright
 millwright factory agent
 ```
 
-The tap builds from the release tag. Alternatively use the signed package in [GitHub releases](https://github.com/CodySwannGT/millwright/releases) or the [source build](../README.md#build-and-exercise). For a signed package put the installation's current/bin on PATH. Install the skill for your chosen client with `millwright factory agent --install --client codex` or `--client claude`. Start a new session.
+The tap builds from a release tag. Usually it is one version behind: Homebrew gets a version when the next one is on its way, so it never asks for one that is not published. To have the newest version, use the signed package in [GitHub releases](https://github.com/CodySwannGT/millwright/releases) or the [source build](../README.md#build-and-exercise). For a signed package put the installation's current/bin on PATH. Install the skill for your chosen client with `millwright factory agent --install --client codex` or `--client claude`. Start a new session.
 
 > Use millwright-operator to plan a factory named forge for our AWS account. Use our existing private subnet, three worker slots, Claude and Codex. Include Rex and Tailscale. Show me the exact target, what will cost money and which authorizations I need to provide. Stop before provisioning.
 

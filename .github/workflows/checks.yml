@@ -48,6 +48,10 @@ jobs:
         run: python3 -IB .github/test_kept_tests.py -v
       - name: Require every test that an earlier version had
         run: python3 -IB .github/kept_tests.py
+      - name: Prove that Homebrew is kept off a version that is not published
+        run: python3 -IB .github/test_formula.py -v
+      - name: Require that Homebrew gets a published version
+        run: python3 -IB .github/formula.py
   source:
     name: Source check
     runs-on: ubuntu-24.04
