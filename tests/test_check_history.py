@@ -51,7 +51,7 @@ class World:
         self.branch, self.author = (lambda week, n: f"topic-{week}-{n}"), (lambda week, n: f"dev{n}")
         self.checks = lambda week, start: [ran("test", start, 10), ran("lint", start, 1)]
         self.main = lambda week, start: [ran("test", start, 10, event="push")]
-        self.nightly, self.queue, self.asked = [], 5, []
+        self.nightly, self.queue, self.asked, self.jobs, self.merged = [], 5, [], None, 7200
 
     def ask(self, query, variables):
         self.asked.append((query, variables))
@@ -63,17 +63,18 @@ class World:
                 dict(committedDate=iso(s), author=dict(user=dict(login="dev0")), **rollup(self.main(week, s)))
                 for s in starts])))),
             search=dict(issueCount=len(starts), nodes=[
-                dict(mergedAt=iso(s + 7200), headRefName=self.branch(week, n), author=dict(login=self.author(week, n)),
+                dict(mergedAt=iso(s + self.merged), headRefName=self.branch(week, n), author=dict(login=self.author(week, n)),
                      commits=dict(nodes=[dict(commit=rollup(self.checks(week, s)))])) for n, s in enumerate(starts)]))
 
     def rest(self, path):
         if "event=schedule" in path:
             return dict(workflow_runs=self.nightly)
         if "/jobs?" in path:
-            return dict(jobs=[dict(name="test", workflow_name="CI", conclusion="success", run_attempt=1,
+            return dict(jobs=self.jobs or [dict(name="test", workflow_name="CI", conclusion="success", run_attempt=1,
                                    created_at=iso(self.at - 900), started_at=iso(self.at - 900 + self.queue),
                                    completed_at=iso(self.at - 60))])
-        return dict(workflow_runs=[dict(id=n, run_attempt=1) for n in range(1, 13)])
+        return dict(workflow_runs=[dict(id=n, run_attempt=1, head_branch=self.branch(0, n), actor=dict(login=self.author(0, n)))
+                                   for n in range(1, 13)])
 
     def read(self, **extra):
         return history.read(SOURCE, self.ask, **{**dict(rest=self.rest, at=self.at), **extra})
@@ -148,6 +149,72 @@ class Summary(unittest.TestCase):
         self.assertEqual((found["enough"], found["noticed"]), (False, []))
         empty = World(weeks=0).read()
         self.assertEqual((empty["enough"], empty["wait_minutes"], empty["checks"]), (False, None, []))
+
+    def waiting(self, *checks, **world):
+        """What changes wait for when these checks run: name, start and length in minutes."""
+        place = World()
+        vars(place).update(world)
+        place.checks = lambda week, s: [ran(name, s + int(60 * start), minutes, created=s) for name, start, minutes in checks]
+        found = place.read()["waiting_for"]
+        return found, {row["check"].removeprefix("CI / "): row for row in found["checks"]}
+
+    def test_a_check_beside_a_longer_one_saves_nothing(self):
+        found, rows = self.waiting(("test", 0, 20), ("browser", 0, 19), ("lint", 0, 1))
+        self.assertEqual((found["commits"], found["wait_minutes"], found["nothing_ran_minutes"]), (10, 20, 0))
+        # Without the longest one, a change still waits 19 minutes. Only both together help.
+        self.assertEqual({k: (r["saves_minutes"], r["runs_past_half"], r["minutes"]) for k, r in rows.items()},
+                         {"test": (1, 1, 20), "browser": (0, 1, 19)})
+
+    def test_what_runs_one_after_another_saves_all_of_its_time(self):
+        found, rows = self.waiting(("build", 0, 5), ("test", 5, 10), ("quick", 17, 1))
+        self.assertEqual({k: (r["saves_minutes"], r["runs_past_half"]) for k, r in rows.items()},
+                         {"build": (5, 0), "test": (10, 1), "quick": (1, 1)})
+        self.assertEqual((list(rows), found["wait_minutes"], found["nothing_ran_minutes"]), (["test", "build", "quick"], 18, 2))
+
+    def test_parts_of_one_run_count_together(self):
+        found, rows = self.waiting(*((f"test ({n}/4)", 0, 20 - n) for n in range(1, 5)), ("lint", 0, 4), ("e2e", 0, 3))
+        row, = rows.values()
+        self.assertEqual((row["check"], row["parts"], row["saves_minutes"], row["minutes"]), ("CI / test (…)", 4, 15, 19))
+        for name, kind in (("Tests, part 2 of 6", "Tests, part …"), ("unit (node 22.1, 3/10)", "unit (node …, …)"), ("e2e", "e2e"),
+                           ("test (windows-latest, 20)", "test (windows-latest, …)"), ("Python 3.15t", "Python …t"), ("sha256", "sha256")):
+            self.assertEqual(history._kind(name), kind)
+        # One machine that is slower than the other is a check of its own.
+        _, rows = self.waiting(("test (windows, 20)", 0, 9), ("test (linux, 20)", 0, 3))
+        self.assertEqual([(r["check"], r["parts"], r["saves_minutes"]) for r in rows.values()], [("CI / test (windows, 20)", 1, 6)])
+
+    def test_nobody_waits_for_what_still_runs_after_the_merge(self):
+        found, rows = self.waiting(("test", 0, 10), ("long", 0, 60), ("after", 40, 10), merged=30 * 60)
+        self.assertEqual((found["wait_minutes"], found["after_checks_minutes"]), (30, 20))
+        self.assertEqual({k: (r["saves_minutes"], r["minutes"]) for k, r in rows.items()}, {"long": (20, 30)})
+        found, rows = self.waiting(("test", 0, 10), merged=10 * 3600)
+        self.assertEqual((found["wait_minutes"], found["after_checks_minutes"]), (10, 590))
+
+    def test_only_what_is_usual_now_counts(self):
+        world = World()
+        # It was slow once, and one change in five waits a day for somebody's yes.
+        world.checks = lambda week, s: [ran("test", s, 10 if week < 2 else 50),
+                                        *([ran("approval", s, 110)] if (s // DAY) % 5 == 0 else [])]
+        found = world.read()["waiting_for"]
+        self.assertEqual((found["commits"], found["wait_minutes"]), (8, 10))
+        self.assertEqual([r["check"] for r in found["checks"]], ["CI / test"])
+        self.assertIsNone(World(changes=0).read()["waiting_for"])
+
+    def test_steps_done_again_in_one_run_are_listed_without_names_of_people(self):
+        world = World()
+        def step(name, seconds, conclusion="success"):
+            return dict(name=name, conclusion=conclusion, started_at=iso(AT - 800), completed_at=iso(AT - 800 + seconds))
+        def job(name, *steps):
+            return dict(name=name, workflow_name="CI", conclusion="success", run_attempt=1, created_at=iso(AT - 900),
+                        started_at=iso(AT - 895), completed_at=iso(AT - 60), steps=list(steps))
+        common = [step("Set up job", 30), step("Install", 90), step("Post Install", 20), step("Check out", 2), step("Maybe", 60, "skipped")]
+        world.jobs = [job("unit", *common, step("Run", 300), step("Once", 100)), job("browser", *common, step("Run", 200)), job("lint", *common)]
+        self.assertEqual(world.read()["repeated_steps"], [dict(step="Run", jobs=2, minutes_each=4.2), dict(step="Install", jobs=3, minutes_each=1.5)])
+        # A step can be named after the branch or the person it ran for.
+        world.branch = lambda week, n: "topic-secret"
+        for job_ in world.jobs:
+            job_["steps"].append(step("Deploy topic-secret for a@example.com", 60))
+        self.assertIn(dict(step="Deploy … for …", jobs=3, minutes_each=1), world.read()["repeated_steps"])
+        self.assertNotIn("repeated_steps", world.read(rest=None))
 
     def test_a_check_started_again_later_is_not_a_wait(self):
         world = World()
@@ -268,6 +335,7 @@ class Report(watched.Watch):
         self.assertEqual((before["state"], before["why"]), ("unreadable", history.WHY["never_read"]))
         self.record(repositories=self.slow())
         found = self.view()["check_history"]["src"]
+        self.assertEqual(found["waiting_for"]["checks"][0]["check"], "CI / test")
         self.assertEqual(found["state"], "read")
         self.assertIn(("slower", "CI / test"), noticed(found))
 
