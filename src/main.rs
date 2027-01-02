@@ -413,9 +413,15 @@ fn run() -> Result<bool> {
         {
             cmd.env_remove("MW_HOME");
         }
-        if matches!(script, "enroll.py" | "ci_collect.py") {
-            // Their Rust ports exit 2 on a refusal or a usage error, as the scripts do: so does
-            // the script itself here, under MW_ENGINE=python or after a fallback.
+        let port = match script {
+            "enroll.py" => Some("enroll"),
+            "ci_collect.py" => Some("ci"),
+            _ => None,
+        };
+        if port.is_some_and(mw_engine::stage::entry) {
+            // From their stage on, their Rust ports exit 2 on a refusal or a usage error, as the
+            // scripts do: so does the script itself here, under MW_ENGINE=python or after a
+            // fallback. Before it, the command exits 1 on any failure, as the published one does.
             let status = cmd.status()?;
             match status.code() {
                 Some(code) if code > 1 => {

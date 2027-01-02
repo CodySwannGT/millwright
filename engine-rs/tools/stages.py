@@ -192,10 +192,12 @@ elif "ops_tunnel.py" in words:
     print(json.dumps(dict(url="http://127.0.0.1:1/", stub=True)))
 else:
     print("stub")
+sys.exit({code} if {program!r} == "python3" else 0)
 '''
 
 # Each invocation: the entry point that decides it, its arguments, and its standard input. `metrics page`, `review` and
-# `quality-gate` are new: before their stage they run the scripts they replace (tests/test_*_engines.py).
+# `quality-gate` are new: before their stage they run the scripts they replace (tests/test_*_engines.py). A fourth item
+# is the stub python3's exit status, so that a changed exit status shows too.
 INVOCATIONS = [
     ("controller", ["rpc"], {"schema": 1, "op": "status", "args": {}}),
     ("controller", ["rpc"], {"schema": 1, "op": "record", "args": {"kind": "ticket", "id": "x"}, "request": "r-1"}),
@@ -217,12 +219,20 @@ INVOCATIONS = [
     ("gateway", ["gateway", "identity", "--home", "client"], None),
     ("operator", ["factory", "agent", "--help"], None),
     ("operator", ["factory", "agent", "install"], None),
+    ("controller", ["status"], None, 2),
+    ("ci", ["ci", "collect", "--project", "garden", "--repository-id", "37"], None, 2),
+    ("ci", ["ci", "observe", "Sample/Garden", "--project", "garden", "--objective", "speed", "--record"], None, 1),
+    ("enroll", ["enroll", "--local", "Builder/Garden"], None, 2),
+    ("enroll", ["enroll", "--bogus"], None, 1),
+    ("session", ["session", "start", "--ticket", "T-1"], None, 2),
+    ("gateway", ["gateway", "identity", "--home", "client"], None, 2),
+    ("operator", ["factory", "agent", "install"], None, 2),
 ]
 
 
 def handed(binary, invocation, scratch):
     """What `binary` does for one invocation with stubs for python3 and ssh: its output, and what the stubs saw."""
-    entry, args, stdin = invocation
+    entry, args, stdin, code = (*invocation, 0)[:4]
     shutil.rmtree(scratch, ignore_errors=True)
     stubs, home, work = scratch / "stubs", scratch / "h/.millwright", scratch / "work"
     for d in (stubs, home, work):
@@ -232,7 +242,7 @@ def handed(binary, invocation, scratch):
     subprocess.run(["git", "init", "-q"], cwd=work, check=True)
     for program in ("python3", "ssh"):
         path = stubs / program
-        path.write_text(STUB.format(python=sys.executable, program=program))
+        path.write_text(STUB.format(python=sys.executable, program=program, code=code))
         path.chmod(0o755)
     env = dict(PATH=f"{stubs}:{os.environ['PATH']}", HOME=str(scratch / "h"), MW_HOME=str(home),
                STUB_LOG=str(scratch / "log"))
@@ -263,7 +273,7 @@ def published_check(stage, candidate, published):
             new = handed(candidate, invocation, Path(tmp) / f"{n}-candidate")
             records = [f for f, _ in new["files"] if "engine-fallbacks" in f]
             if old != new or records:
-                failed.append(" ".join(invocation[1]))
+                failed.append(" ".join(invocation[1]) + (f" (python3 exits {invocation[3]})" if invocation[3:] else ""))
                 print(f"Differs from the published binary: {invocation[1]}\n published {json.dumps(old)}\n "
                       f"candidate {json.dumps(new)}", flush=True)
     checked = sum(1 for i in INVOCATIONS if i[0] in off)
