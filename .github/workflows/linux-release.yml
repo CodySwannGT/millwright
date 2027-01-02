@@ -1,0 +1,115 @@
+# The Linux tests of a release, on a real Linux machine: the same image, the same archive, the same runner, no network.
+#
+# A release runs these tests on a Mac in an emulated container, which takes about 18 minutes. Nothing uses the result of
+# this workflow yet. It first has to show that both agree.
+#
+# What is the same as in a release, and why:
+# - The image and the folder of the build. So the archive is the released one, byte for byte. Only the signature is not:
+#   its key is thrown away.
+# - The tests run in that image too, as root, with its Python 3.11 and without network, Docker or Chrome. checks.yml runs
+#   most of these tests as well, but with a newer Python and with all of those at hand.
+# - linux_suite.py is the release's own runner. The release can compare it, and this file, with its own copies.
+#
+# What a change could do to its own result, and what stands against it:
+# - Everything that reads the change runs in containers. That includes npm and cargo while they fetch: their settings are
+#   files of the change, and can name programs to run. The build and the tests have no network.
+# - A container sees only the folder that it has to fill. What judges the change is taken from the commit before the first
+#   container starts, and lies where none of them can write.
+# - The containers work on a clone. The checkout itself stays out of their reach, because after all steps GitHub runs git in
+#   it, outside a container: a setting in its .git could start a program there and replace what this job has kept. For the
+#   same reason no git runs in the clone outside a container.
+# - The transcript is written outside the container and keeps every line of every test. A reader need not believe a summary.
+name: Linux release tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  # A new push to a pull request replaces the run before. On main every commit keeps its own run.
+  group: linux-release-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # rustc 1.93.1. early-build.yml and the release name the same image. Change all three together.
+  LINUX_IMAGE: rust@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31
+  NPM_IMAGE: node@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 # 24-bookworm-slim, only to fetch
+defaults:
+  run:
+    shell: bash # Also fails when only the first part of a pipe does.
+jobs:
+  linux:
+    name: Linux release tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Put aside what judges the change
+        run: |
+          mkdir -p "$RUNNER_TEMP/aside" "$RUNNER_TEMP/out"
+          for file in .github/linux_suite.py .github/linux_tests.txt scripts/release.py; do
+            git show "HEAD:$file" > "$RUNNER_TEMP/aside/${file##*/}"
+          done
+          git clone -q --no-hardlinks "$PWD" "$RUNNER_TEMP/source"
+          test "$(git -C "$RUNNER_TEMP/source" rev-parse HEAD)" = "$(git rev-parse HEAD)"
+      - name: Fetch what the build and the tests need
+        run: |
+          work="$RUNNER_TEMP/work"
+          mkdir -p "$work/age" "$work/vendor"
+          docker pull -q "$LINUX_IMAGE" & docker pull -q "$NPM_IMAGE"
+          wait $!
+          docker run --rm -v "$RUNNER_TEMP/source:/build/source" -w /build/source "$NPM_IMAGE" npm ci --ignore-scripts --no-audit --no-fund
+          printf '%s\n' '[source.crates-io]' 'replace-with = "vendored-sources"' '' \
+            '[source.vendored-sources]' 'directory = "/work/vendor"' > "$work/frozen.toml"
+          docker run --rm -v "$RUNNER_TEMP/source:/build/source:ro" -v "$work/vendor:/work/vendor" -w /build/source "$LINUX_IMAGE" \
+            sh -ec 'git config --global --add safe.directory /build/source; cargo vendor -q --locked /work/vendor >/dev/null'
+          curl --fail --silent --show-error --retry 2 --max-time 30 \
+            https://deb.debian.org/debian/pool/main/a/age/age_1.1.1-1+b3_amd64.deb -o "$work/age.deb"
+          echo "574664c44f1c69ec9cb8f6f25ae3eaba647c923f62b65cca5086c899c1c26e09  $work/age.deb" | sha256sum -c -
+          dpkg-deb --extract "$work/age.deb" "$work/age"
+      - name: Build the package as a release is built, without network
+        run: |
+          docker run --rm --network none -v "$RUNNER_TEMP/work:/work:ro" -v "$RUNNER_TEMP/source:/build/source" \
+            -w /build/source "$LINUX_IMAGE" sh -ec '
+              git config --global --add safe.directory /build/source
+              cargo --config /work/frozen.toml build --frozen --release
+              python3 -IB scripts/release.py build --out dist --key /tmp/throwaway.pem'
+          # Only plain files are kept. The upload also runs after a failure, and it follows links: one could publish a file of this
+          # machine. So the copy lies elsewhere until it has passed. One test a line: inside a chain with && a failure would pass.
+          copy="$RUNNER_TEMP/unchecked"
+          sudo cp -R "$RUNNER_TEMP/source/dist" "$copy" # The container wrote it as root.
+          sudo chown -hR "$(id -un)" "$copy"
+          test ! -L "$copy"
+          test -d "$copy"
+          find "$copy" -mindepth 1 ! -type f > "$RUNNER_TEMP/not-files"
+          test ! -s "$RUNNER_TEMP/not-files"
+          mv "$copy" "$RUNNER_TEMP/out/feed"
+          jq -er '"Package: " + .sha256' "$RUNNER_TEMP/out/feed/stable.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install it and run the tests, without network
+        run: |
+          log="$RUNNER_TEMP/out/linux.log"
+          docker run --rm --network none -e MW_LANES=4 -v "$RUNNER_TEMP/out/feed:/feed:ro" \
+            -v "$RUNNER_TEMP/work/age/usr/bin:/opt/age:ro" -v "$RUNNER_TEMP/aside/release.py:/source/scripts/release.py:ro" \
+            -v "$RUNNER_TEMP/aside/linux_suite.py:/source/linux_suite.py:ro" \
+            -v "$RUNNER_TEMP/aside/linux_tests.txt:/source/linux_tests.txt:ro" "$LINUX_IMAGE" sh -ec '
+              export PATH=/opt/age:$PATH
+              python3 -IB /source/scripts/release.py install --feed /feed --prefix /tmp/site --trust /feed/trust.pem
+              cd /tmp/site/current
+              export MW_HOME=/tmp/authority MW_BIN=$PWD/bin/millwright PYTHONPATH=$PWD/tests
+              git config --global user.name Test
+              git config --global user.email test@example.org
+              python3 -IB /source/linux_suite.py run $(cat /source/linux_tests.txt)
+              echo PASS' >"$log" 2>&1 && passed=yes || passed=no
+          grep -E '^(MW-SUITE|MW-TIMING|Ran )' "$log" || true
+          test "$passed" = yes || { grep -E -A30 '^(ERROR|FAIL):' "$log" || tail -60 "$log"; exit 1; }
+      - name: Keep the transcript and the package, under the number of this attempt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-release-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 30
