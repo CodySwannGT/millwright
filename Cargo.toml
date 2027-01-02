@@ -7,3 +7,5 @@ repository="https://github.com/CodySwannGT/millwright"
 publish=false
 [dependencies]
 serde_json={version="=1.0.151",features=["float_roundtrip"]}
+[workspace]
+members = [".", "crates/mw-core", "crates/mw-oracle"]

@@ -1,0 +1,17 @@
+[package]
+name = "mw-core"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Millwright's pure decisions and encodings. No I/O, clock, environment or randomness."
+
+[dependencies]
+serde_json = { version = "=1.0.151", features = ["float_roundtrip"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+disallowed_methods = "deny"
+disallowed_types = "deny"

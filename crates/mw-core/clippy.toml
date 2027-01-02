@@ -1,0 +1,31 @@
+# mw-core holds pure functions only. Effects belong to edge crates, which pass facts in.
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "pass the time in" },
+  { path = "std::time::Instant::now", reason = "pass the time in" },
+  { path = "std::thread::sleep", reason = "no waiting in the core" },
+  { path = "std::thread::spawn", reason = "no threads in the core" },
+  { path = "std::env::var", reason = "pass configuration in" },
+  { path = "std::env::var_os", reason = "pass configuration in" },
+  { path = "std::env::vars", reason = "pass configuration in" },
+  { path = "std::env::args", reason = "pass arguments in" },
+  { path = "std::env::current_dir", reason = "pass paths in" },
+  { path = "std::io::stdin", reason = "no I/O in the core" },
+  { path = "std::io::stdout", reason = "no I/O in the core" },
+  { path = "std::io::stderr", reason = "no I/O in the core" },
+  { path = "std::fs::read", reason = "no I/O in the core" },
+  { path = "std::fs::read_to_string", reason = "no I/O in the core" },
+  { path = "std::fs::write", reason = "no I/O in the core" },
+  { path = "std::process::exit", reason = "return an error instead" },
+]
+disallowed-types = [
+  { path = "std::fs::File", reason = "no I/O in the core" },
+  { path = "std::fs::OpenOptions", reason = "no I/O in the core" },
+  { path = "std::process::Command", reason = "no processes in the core" },
+  { path = "std::net::TcpStream", reason = "no network in the core" },
+  { path = "std::net::TcpListener", reason = "no network in the core" },
+  { path = "std::net::UdpSocket", reason = "no network in the core" },
+  { path = "std::cell::Cell", reason = "no interior mutability in the core" },
+  { path = "std::cell::RefCell", reason = "no interior mutability in the core" },
+  { path = "std::sync::Mutex", reason = "no shared mutable state in the core" },
+  { path = "std::sync::RwLock", reason = "no shared mutable state in the core" },
+]
