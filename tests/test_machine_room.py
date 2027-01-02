@@ -4,6 +4,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import test_faults as shared
@@ -385,6 +386,64 @@ class Room(shared.Case):
         for slots in (1, 3):
             self.c.put("system", "instance", dict(self.c.need("system", "instance"), slots=slots))
             self.assertEqual(any("fewer tickets" in x for x in machine_room.options(self.c, "processor")), slots > 1)
+
+
+    def service(self, kind, label="org.millwright.0123456789abcdef"):
+        """This factory runs as a service of a Mac. `kind` is what launchctl says about it, None that it says nothing."""
+        asked = []
+
+        def run(words, **_):
+            asked.append(words)
+            if kind is None:
+                raise FileNotFoundError("launchctl")
+            return SimpleNamespace(stdout="gui/501/x = {\n\tstate = running\n\n" + f"\tspawn type = {kind}\n\tjetsam priority = 40\n" + "}\n")
+
+        self.enterContext(patch.object(machine_room.sys, "platform", "darwin"))
+        self.enterContext(patch.dict(os.environ, XPC_SERVICE_NAME=label))
+        self.enterContext(patch.object(machine_room.subprocess, "run", run))
+        return asked
+
+    def test_a_service_that_macos_holds_back_is_named_at_once_with_the_remedy(self):
+        for kind in ("daemon (3)", "background (5)"):
+            with self.subTest(kind):
+                asked = self.service(kind)
+                machine_room.look(self.c, self.at)
+                self.assertEqual(asked, [["launchctl", "print", f"gui/{os.getuid()}/org.millwright.0123456789abcdef"]])
+                found = self.report()
+                row, = found["short"]
+                self.assertEqual((found["state"], row["what"]), ("short", "service"))
+                self.assertIn("less processor time", row["say"])
+                self.assertIn("millwright provision", row["options"][0])
+                with patch.object(machine_room, "now", lambda: self.at):
+                    self.assertEqual(machine_room.pointer(self.c)["machine"]["say"], [row["say"]])
+
+    def test_a_service_without_the_limit_or_without_an_answer_is_not_named(self):
+        for kind in ("interactive (4)", "adaptive (2)", "", None):
+            with self.subTest(kind):
+                self.service(kind)
+                machine_room.look(self.c, self.at)
+                self.assertNotIn("short", self.report())
+        for where in (dict(label="0"), dict(linux=True)):
+            with self.subTest(where):  # Started from a terminal, or not on a Mac: nobody is asked.
+                asked = self.service("daemon (3)", where.get("label", "org.millwright.x"))
+                with patch.object(machine_room.sys, "platform", "linux" if "linux" in where else "darwin"):
+                    machine_room.look(self.c, self.at)
+                self.assertEqual((asked, "short" in self.report()), ([], False))
+
+    def test_the_notice_ends_after_the_renewal_even_when_no_work_follows(self):
+        self.service("daemon (3)")
+        machine_room.look(self.c, self.at)
+        self.busy = False
+        self.at += STEP
+        machine_room.look(self.c, self.at)
+        self.assertIn("short", self.report())
+        kept = self.c.get("telemetry", "machine")
+        self.at += STEP
+        machine_room.look(self.c, self.at)
+        self.assertEqual(self.c.get("telemetry", "machine"), kept)  # Nothing new, so nothing is written.
+        self.service("interactive (4)")
+        machine_room.look(self.c, self.at)
+        self.assertNotIn("short", self.report())
 
 
 class Here(unittest.TestCase):

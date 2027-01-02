@@ -6,6 +6,8 @@ in which the factory worked here counts. What is kept is one small record with a
 
 import os
 import platform
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -45,6 +47,19 @@ def waits():
     return seen
 
 
+def held_back():
+    """Whether macOS limits the service this runs in, and with it everything the factory does here."""
+    label = os.environ.get("XPC_SERVICE_NAME", "0")
+    if sys.platform != "darwin" or label == "0":
+        return False
+    try:
+        seen = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{label}"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    kind = re.search(r"^\s*spawn type = (\w+)", seen, re.M)
+    return bool(kind) and kind[1] in ("daemon", "background")  # A service set to `Interactive` has no limit.
+
+
 def lost(then, seen, seconds):
     """Seconds lost between two looks. None when the counters began anew, because the system did."""
     found = {}
@@ -71,7 +86,8 @@ def look(c, at):
     on, kept = digest([platform.node(), os.cpu_count()]), c.get("telemetry", "machine", {})
     then = kept.get("last", {})
     working = work.busy_here(c, at)
-    if not working and not then.get("working"):
+    limited = (working or "held_back" in kept) and held_back()
+    if not working and not then.get("working") and limited == ("held_back" in kept):
         return
     # What was measured on another machine, or on this one before it got more processors, says nothing about this one.
     days = {k: v for k, v in kept.get("days", {}).items() if kept.get("on") == on and 0 <= at // DAY - int(k) < WEEK}
@@ -81,15 +97,22 @@ def look(c, at):
             day = days.get(str(at // DAY), dict(worked=0))
             days[str(at // DAY)] = dict(day, worked=day["worked"] + seconds,
                                         **{what: round(day.get(what, 0) + s, 1) for what, s in more.items()})
-    c.put("telemetry", "machine", dict(on=on, last=dict(at=at, working=working, seen=seen), days=days))
+    c.put("telemetry", "machine", dict(on=on, last=dict(at=at, working=working, seen=seen), days=days,
+                                       **({"held_back": True} if limited else {})))
 
 
 def report(c):
     """One answer for the whole factory. It blocks nothing, and it is no alert: those hold up updates."""
-    today = now() // DAY
-    days = [v for k, v in c.get("telemetry", "machine", {}).get("days", {}).items()
+    today, kept = now() // DAY, c.get("telemetry", "machine", {})
+    days = [v for k, v in kept.get("days", {}).items()
             if 0 <= today - int(k) < WEEK and v["worked"] >= WORKED]
     short, hidden, mixed = [], [], []
+    if kept.get("held_back"):
+        short.append(dict(
+            what="service", say="macOS gives this factory's service less processor time and disk than other programs. "
+                                "In a measurement the same tests took twice as long.",
+            options=["Run millwright provision again with this machine's configuration. It renews the service once nothing "
+                     "runs here, and goes back if the new one does not start."]))
     for what in WHAT:
         known = [v for v in days if what in v]
         bad = [v for v in known if v[what] >= LOST * v["worked"]]
