@@ -154,6 +154,10 @@ class Case(looked.Case):
         ticket_prepare.schedule(self.c)
         self.assertEqual(len(self.read("saw")), 1)
 
+    def level(self, tier):
+        ask = dict(project="docs", expected=self.c.call("assurance.plan", dict(project="docs"))["revision"], settings=dict(tier=tier))
+        self.c.call("assurance.configure", dict(ask, approve=self.c.call("assurance.configure", ask)["approve"]))
+
     def main(self):
         return delivery.git(self.c.need("project", "docs")["mirrors"]["site"], "show", "main:" + CI) + "\n"
 
@@ -292,10 +296,6 @@ class Picks(Case):
         # The next yes does, without naming it, and the preview has said so.
         self.assertIn("checks faster by itself", self.set(**plain)["effect"])
         self.assertEqual((self.shown()["on"], len(self.turn())), (True, 1))
-
-    def level(self, tier):
-        ask = dict(project="docs", expected=self.c.call("assurance.plan", dict(project="docs"))["revision"], settings=dict(tier=tier))
-        self.c.call("assurance.configure", dict(ask, approve=self.c.call("assurance.configure", ask)["approve"]))
 
     def test_a_level_that_wants_proof_leaves_the_pick_to_a_person(self):
         self.level("regulated")
@@ -824,6 +824,25 @@ class Pipeline(Case):
             self.app(*more, enabled=enabled)
             self.assertEqual(self.asks(t, cand), "no_right")
             self.assertEqual((self.state()["on"], self.state()["right_missing"], self.state()["closed"]), (True, ["site"], ["site/.github/workflows/*"]))
+
+    def test_a_stricter_level_closes_it_again_whatever_the_setting_says(self):
+        """That level wants a proof that no check was removed, and another agent's word is none."""
+        t, cand = self.done()
+        self.level("standard")
+        self.assertEqual((self.asks(t, cand), self.state()["on"]), (dict(workflows="write"), True))
+        self.level("regulated")
+        self.assertEqual(self.asks(t, cand), "regulated")
+        self.assertEqual((self.state()["on"], self.state()["why"], self.state()["closed"]), (False, publication.WHY["regulated"], ["site/.github/workflows/*"]))
+        self.level("standard")
+        self.assertTrue(self.state()["on"], "It was allowed for this level.")
+        # Nobody can allow it for the stricter one, and what is set there does not open it for a looser one later.
+        self.level("regulated")
+        with self.assertRaises(core.Error) as e:
+            self.set(**self.setting(), pipeline=True)
+        self.assertEqual(e.exception.code, "invalid_start")
+        self.set(**self.setting())
+        self.level("standard")
+        self.assertEqual((self.asks(t, cand), self.state()["why"]), ("off", publication.WHY["off"]))
 
     def test_without_the_setting_all_is_as_before(self):
         self.set(**self.setting(), pipeline=False)
