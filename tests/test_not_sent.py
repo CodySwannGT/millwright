@@ -8,6 +8,7 @@ import test_ticket_agent as shared
 from test_ticket_agent import agents, core, work
 import delivery
 import economy_routes
+import publication
 import ticket_voice
 import upstream
 
@@ -130,6 +131,111 @@ class NotSent(shared.Case):
         self.send("1")
         self.assertEqual(self.starts, ["1"])
 
+    def hold(self, key, on):
+        t = self.of(key)
+        self.c.call("ticket.hold", dict(ticket=t["id"], expected=t["rev"], hold=on))
+
+    def test_a_hold_while_somebody_sends_it_costs_no_second_agent(self):
+        self.connect("fetch", "publish")
+        self.work_on("1")
+        self.c.call("run", dict(ticket=self.of("1")["id"], until="verify"))
+        self.hold("1", True)
+        self.tick(2)
+        self.assertTrue(self.waits("1"), self.of("1"))
+        self.assertEqual(self.health(), [("docs", "site", "waiting", self.ids("1"))])
+        self.hold("1", False)
+        self.tick(4, later=60)
+        self.assertTrue(self.waits("1"), self.of("1"))
+        sent = self.send("1")
+        self.hold("1", True)  # It is there already, and nobody has gone on with it.
+        self.tick(2)
+        self.hold("1", False)
+        self.tick(4, later=60)
+        self.assertEqual((self.starts, self.of("1")["state"], git(self.mirror, "rev-parse", "main")), (["1"], "suspended", self.before), sent)
+
+    def test_work_that_was_finished_before_a_hold_is_not_paid_for_again(self):
+        """Where the project lives in the factory alone, a hold can come between the check and the landing."""
+        self.limited("1")
+        self.spent = False
+        found = self.c.call("run", dict(ticket=self.of("1")["id"], until="verify"))
+        self.assertEqual(found["state"], "integrating")
+        self.hold("1", True)
+        self.tick(2)
+        self.assertEqual((self.of("1")["state"], self.of("1")["cause"]), ("suspended", "ineligible"))
+        self.hold("1", False)
+        self.tick(3, later=60)
+        self.assertEqual((self.of("1")["state"], self.starts), ("completed", ["1"]))
+
+    def test_it_lands_here_once_the_owner_has_ended_the_connection(self):
+        self.connect("fetch", "publish")
+        self.work_on("1", "2")
+        self.hold("2", True)
+        self.connect()
+        self.tick(4, later=60)
+        self.assertEqual((self.of("1")["state"], self.starts), ("completed", ["1", "2"]))
+        self.assertEqual(git(self.mirror, "show", "main:room1.html"), "Room 1 is open")
+        self.assertTrue(self.waits("2"))
+        self.hold("2", False)
+        self.tick(4, later=60)
+        self.assertEqual((self.of("2")["state"], self.starts), ("completed", ["1", "2"]))
+
+    def test_an_app_that_may_do_less_than_before_does_not_end_the_connection(self):
+        self.connect("fetch", "publish")
+        self.c.put("git_remote", "origin", dict(self.c.need("git_remote", "origin"), github_app="origin", enabled=True, actions=[]))
+        self.work_on("1")
+        self.assertTrue(self.waits("1"), self.of("1"))
+        self.assertEqual((self.health(), git(self.mirror, "rev-parse", "main")), ([("docs", "site", "waiting", self.ids("1"))], self.before))
+
+    def test_a_push_that_was_cut_off_does_not_count_as_sent(self):
+        self.connect("fetch", "publish")
+        self.work_on("1")
+        found, real = self.c.call("run", dict(ticket=self.of("1")["id"], until="verify")), publication.invoke
+
+        def dies(c, r, *args):
+            if args[0] == "push":
+                raise KeyboardInterrupt
+            return real(c, r, *args)
+        with patch.object(publication, "invoke", dies), self.assertRaises(KeyboardInterrupt):
+            self.c.call("git.publish", dict(id="origin", candidate=found["candidate"], expected=self.c.need("git_remote", "origin")["rev"]))
+        self.c.db.rollback()
+        self.c.lock()
+        self.assertEqual([(e["state"], e["candidate"]) for e in self.c.all("git_effect")], [("pending", found["candidate"])])
+        self.assertEqual(upstream.missing(self.c, self.c.need("candidate", found["candidate"])), ["site"])
+        self.offset += 4000
+        self.tick()
+        self.assertTrue(self.waits("1"), self.of("1"))
+        self.send("1")
+        self.assertEqual(self.starts, ["1"])
+
+    def test_what_another_ticket_landed_earlier_lets_nothing_through(self):
+        self.work_on("1")
+        self.assertEqual(self.of("1")["state"], "completed")
+        self.connect("fetch", "publish")
+        self.complete("2", scope=["site/room2.html"], acceptance=["Open"], verification={"Open": dict(path="site/room2.html", contains="Room 2 is open")})
+        self.tick(2)
+        self.assertTrue(self.waits("2"), self.of("2"))
+
+    def test_a_rule_that_changed_since_is_kept_to(self):
+        self.connect("fetch", "publish")
+        self.work_on("1")
+        t = self.of("1")
+        last = self.c.need("attempt", t["last_attempt"])
+        self.c.put("attempt", last["id"], dict(last, intent={"opening": "another decision"}))
+        self.send("1")
+        self.assertEqual(self.starts, ["1", "1"])
+
+    def test_health_names_only_what_somebody_still_has_to_send_and_where(self):
+        self.connect("fetch", "publish")
+        root = self.c.home / "second"
+        shared.repo(root, {"price.txt": "Ask us\n"})
+        asked = dict(project="docs", expected=self.c.need("project", "docs")["rev"], name="shop", path=str(root))
+        self.c.call("project.extend", dict(asked, approve=self.c.call("project.extend", asked)["approve"]))
+        self.c.call("git.connect", dict(id="shop", project="docs", repo="shop", actions=["fetch", "publish"], url=str(self.away), zero_charge=True, expected=0))
+        self.work_on("1", "2")
+        self.assertEqual(self.health(), [("docs", "site", "waiting", self.ids("1", "2"))])  # Nothing changed in the shop.
+        self.c.put("ticket", self.of("2")["id"], dict(self.of("2"), external_closed=True))
+        self.assertEqual(self.health(), [("docs", "site", "waiting", self.ids("1"))])
+
     def test_a_ticket_that_changed_since_needs_an_agent_again(self):
         self.connect("fetch", "publish")
         self.work_on("1")
@@ -185,6 +291,7 @@ class NotSent(shared.Case):
         with self.assertRaises(core.Error) as caught:
             self.fetch()
         self.assertEqual(caught.exception.message, "merge-base")
+        self.assertIn("how to bring both together", caught.exception.next)
         # A release that changes no file has nothing to send.
         p = self.c.need("project", "docs")
         self.c.call("release.request", dict(id="SHIP", project="docs", expected=p["rev"], pins=delivery.heads(p), authorized=True))

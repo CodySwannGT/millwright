@@ -9,15 +9,17 @@ from core import Error, digest
 
 CAUSE = "not_sent"
 NEXT = ("somebody has to send it. The change is finished and checked, and the factory does not send it by itself. Use run with "
-        "until verify, which needs no agent again, and then git.publish")
+        "until verify, which starts no agent again, and then git.publish")
 APART = ("these changes are only in the factory's own copy. A fetch fails until they are in the project's repository as well. "
          "docs/factory-github.md says how to bring them there")
 
 
 def connected(c, project):
     """The project's repositories that live elsewhere. One that is switched off for now still does, and restoring a
-    backup switches all of them off. A connection that the owner left without any action has ended."""
-    return {r["repo"] for r in c.all("git_remote") if r["project"] == project and (r["actions"] or r.get("enabled") is False)}
+    backup switches all of them off. A GitHub App that may do less than before changes nothing about where the project
+    lives either. A connection that the owner left without any action with git.connect has ended."""
+    return {r["repo"] for r in c.all("git_remote") if r["project"] == project
+            and (r["actions"] or r.get("enabled") is False or r.get("github_app"))}
 
 
 def sent(c):
@@ -50,6 +52,19 @@ def take(c, t):
     # Ready-made edits are made for the base, not for a change that is there already.
     draft = {"drafted": t["checkpoint"]} if finished else {"checkpoint": None} if t.get("edits") else {}
     work.transition(c, t, "ready", "somebody sends it", **draft)
+
+
+def resume(c):
+    """A connection has ended, so the project lives here alone again. What waited for it lands as any other change does."""
+    import faults
+    import work
+
+    for t in c.all("ticket"):
+        if waiting(t) and not t.get("attempt"):
+            with faults.apart(c, "ticket", t["id"]):
+                cand = c.need("candidate", t["candidate"])
+                if not connected(c, t["project"]).intersection(cand["changed"]) and not work.blockers(c, t, False):
+                    take(c, t)
 
 
 def report(c):

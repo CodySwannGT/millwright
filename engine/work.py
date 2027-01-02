@@ -1341,6 +1341,9 @@ def set_aside(c, t, slot, code, **fields):
             except (Error, OSError):
                 pass
         return finish(c, slot, "ready", code, spared=spare(c, t, slot["id"]), **fields)
+    if code == "ineligible" and fields.get("checkpoint") and movable(c, t, dict(slot, automatic=True)):
+        # Somebody holds it back, and the work is finished. When it goes on, nobody pays for it again.
+        fields["drafted"] = fields["checkpoint"]
     return finish(c, slot, "suspended", code, **fields)
 
 
@@ -1360,8 +1363,9 @@ def interrupted(c, t, slot, code, checkpoint):
              and not c.get("pr", t["candidate"]) and not slot.get("launching")
              and slot["version"] == t.get("version", 0)
              and slot["intent"] != knowledge.pins(c, t))
-    if code == "stale_attempt" and checkpoint and t["state"] == "integrating" and upstream.missing(c, c.need("candidate", t["candidate"])):
-        # Nobody sent it in time. It is still finished, and the wait for that was no work.
+    if (code in ("stale_attempt", "ineligible") and checkpoint and t["state"] == "integrating"
+            and upstream.missing(c, c.need("candidate", t["candidate"]))):
+        # Nobody sent it in time, or somebody holds it back. It is still finished, and the wait for that was no work.
         c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=t["updated"]))
         return finish(c, slot, "suspended", upstream.CAUSE, checkpoint=checkpoint)
     # Something else landed first. The draft is still good and moves to the new base without another session.
@@ -1791,6 +1795,7 @@ def handle(c, op, a):
             import friction
 
             ticket_start.resume(c)
+            upstream.resume(c)
             agent_limit.resume(c)
             cut_off.resume(c)
             blind_checks.resume(c)

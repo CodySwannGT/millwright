@@ -255,7 +255,11 @@ def handle(c, op, a):
         require(observed, "missing_remote")
         invoke(c, r, "fetch", "--no-tags", "--no-recurse-submodules", r["url"], ref)
         require(invoke(c, r, "rev-parse", "FETCH_HEAD") == observed, "stale_remote")
-        invoke(c, r, "merge-base", "--is-ancestor", base, observed)
+        try:
+            invoke(c, r, "merge-base", "--is-ancestor", base, observed)
+        except Error as e:
+            raise Error(e.code, e.message, next="The factory's copy has commits that the project's repository lacks, for example because a "
+                        "change that landed here was squashed there. docs/factory-github.md says how to bring both together") from e
         if files := p.get("preserved_assets", {}).get(repo):
             import quality_assets
 
