@@ -73,10 +73,13 @@ millwright ci history --project portal --record
 | `noticed` | It means |
 | --- | --- |
 | `slower` | A check, or the whole wait, takes at least half as long again as it did in the first weeks. A check has to be a large part of the wait to be listed. |
+| `more_machine_time` | Machines work at least half as long again for a change as they did in the first weeks. Only in a private repository, where that can cost money. |
 | `waiting_for_machines` | A large part of the wait is for a free machine. |
 | `not_waiting_for_machines` | Something got slower and machines were free, so more of them would not help. |
 | `merged_while_failing` | Changes were merged while this check failed on them. |
 | `keeps_failing` | The check has failed for days, on the main branch or on a schedule, without passing once. |
+
+`machine_minutes` is how long machines work for a usual change: all jobs on one push, each rounded up to a full minute, and the jobs on the main branch after the merge. Jobs that run beside each other shorten the wait and not this number. `private` says whether the repository is private. There each of these minutes can cost money. It can still be free, for example on machines of your own or within what your plan includes. When no job says how long it took, `machine_minutes` is missing. That does not mean that it was nothing.
 
 An empty list is not a verdict. A check that always took two hours did not get slower. The examining agent gets the whole summary in `check_history.json` and judges it for this project. No number of minutes is too long everywhere. Only `shipping.keeps-up`, `shipping.acted-on` and a question of your own in the place of one of them can cite it. It does not say whether anything else works, such as undoing a release.
 

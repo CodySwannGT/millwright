@@ -29,7 +29,7 @@ FEWER = 8  # As many kinds of checks and steps are named as holding up a change 
 FEW = 3
 FAILED = {"failure", "timed_out", "startup_failure", "error"}
 RAN = FAILED | {"success", "neutral", "action_required"}
-NOTICED = ("slower", "waiting_for_machines", "not_waiting_for_machines", "merged_while_failing", "keeps_failing")
+NOTICED = ("slower", "more_machine_time", "waiting_for_machines", "not_waiting_for_machines", "merged_while_failing", "keeps_failing")
 WHY = {
     "never_read": "Nobody has read the run history yet.",
     "not_on_github": "This repository is not enrolled from GitHub, so its run history cannot be read here.",
@@ -41,7 +41,7 @@ WHY = {
 RESULT = ("... on CheckRun{name conclusion startedAt completedAt checkSuite{createdAt %s}} "
           "... on StatusContext{context state createdAt}")
 QUERY = """query($search:String!,$owner:String!,$name:String!,$branch:String!,$since:GitTimestamp!,$until:GitTimestamp!){
- repository(owner:$owner,name:$name){databaseId ref(qualifiedName:$branch){target{... on Commit{
+ repository(owner:$owner,name:$name){databaseId isPrivate ref(qualifiedName:$branch){target{... on Commit{
   history(first:10,since:$since,until:$until){nodes{committedDate author{user{login}} statusCheckRollup{
    contexts(first:100){totalCount nodes{__typename @RESULT@}}}}}}}}}
  search(query:$search,type:ISSUE,first:10){issueCount nodes{... on PullRequest{mergedAt headRefName author{login}
@@ -119,7 +119,7 @@ def _week(data, ident, start):
         whole = whole and done
         main.append(dict(at=_stamp(node["committedDate"]), results=rows,
                          hide={x for x in (_login(node.get("author")),) if x}))
-    return dict(start=start, merged=data["search"]["issueCount"], changes=changes, main=main, whole=whole)
+    return dict(start=start, merged=data["search"]["issueCount"], changes=changes, main=main, whole=whole, private=repository.get("isPrivate"))
 
 
 def read(source, ask, rest=None, at=None, spread=map):
@@ -324,6 +324,19 @@ def _slower(weeks):
     return (before, after) if after >= 1.5 * before and after - before >= 60 else None
 
 
+def _machine(rows):
+    """Seconds that machines worked on one commit, each job rounded up to a full minute, as they are usually billed. Nothing when
+    no job says how long it took: that is not the same as no time."""
+    times = [r["end"] - r["start"] for r in rows if not r["scheduled"] and r["start"] and r["end"] and r["end"] >= r["start"]]
+    return sum(-(-seconds // 60) * 60 for seconds in times) if times else None
+
+
+def _machines(commits, main):
+    """The machine time of a usual commit, and of the same change once more on the main branch. A check that only moves there
+    saves nothing."""
+    return median(commits) + (median(main) if main else 0) if commits else None
+
+
 def _red(rows, at):
     """How long a check has failed without passing once in between, if it still does."""
     rows = sorted((row for row in rows if row[0]), reverse=True)
@@ -353,6 +366,7 @@ def summarize(weeks, scheduled, waits, at):
                                       times=[[] for _ in weeks]))
     changes, main = [[] for _ in weeks], defaultdict(list)
     held, after, names = [[] for _ in weeks], [[] for _ in weeks], defaultdict(set)
+    worked, landed = [[] for _ in weeks], [[] for _ in weeks]
     for n, week in enumerate(weeks):
         for change in week["changes"]:
             for last, rows in enumerate(change["commits"], 1 - len(change["commits"])):
@@ -373,6 +387,8 @@ def summarize(weeks, scheduled, waits, at):
                                         if r["start"] and r["end"] and r["end"] >= r["start"]]
                 if waited := _wait(done):
                     changes[n].append(waited)
+                if (seconds := _machine(rows)) is not None:
+                    worked[n].append(seconds)
             for name, results in _by_check(change["commits"][-1] if change["commits"] else ()).items():
                 row, merged = checks[name], change["merged"]
                 before = [r for r in results if r["result"] is not None and r["end"] and r["end"] <= merged]
@@ -381,6 +397,8 @@ def summarize(weeks, scheduled, waits, at):
                 row["failing"] += failed is True
                 row["early"] += not before and any((r["start"] or merged) < merged for r in results)
         for commit in week["main"]:
+            if (seconds := _machine(commit["results"])) is not None:
+                landed[n].append(seconds)
             for name, results in _by_check(commit["results"]).items():
                 failed = _verdict(results)
                 if failed is not None:
@@ -392,6 +410,9 @@ def summarize(weeks, scheduled, waits, at):
     noticed = []
     if grown := _slower(changes):
         noticed.append(dict(what="slower", check=None, from_minutes=_minutes(grown[0]), to_minutes=_minutes(grown[1])))
+    private = weeks[-1]["private"] if weeks else None
+    if private and (grown := _slower([[_machines([x], landed[n]) for x in week] for n, week in enumerate(worked)])):
+        noticed.append(dict(what="more_machine_time", check=None, from_minutes=_minutes(grown[0]), to_minutes=_minutes(grown[1])))
     machine = defaultdict(list)
     for row in waits or ():
         machine[row["check"]].append(row["wait"])
@@ -437,18 +458,19 @@ def summarize(weeks, scheduled, waits, at):
             # Otherwise the first idea is to buy machines.
             noticed.append(dict(what="not_waiting_for_machines", check=None, minutes=machines["minutes"]))
     lately = [n for n, week in enumerate(held) if len(week) >= FEW][-2:] or range(len(weeks))
-    lately = [[x for n in lately for x in rows[n]] for rows in (held, after)]
+    lately = [[x for n in lately for x in rows[n]] for rows in (held, after, worked, landed)]
     holding = dict(_holding(lately[0], names), after_checks_minutes=_minutes(median(lately[1])) if lately[1] else None) if lately[0] else None
     named = {row["check"] for row in noticed}
     result.sort(key=lambda r: (r["check"] not in named, -r.get("minutes", 0) * r["ran"], r["check"]))
     noticed.sort(key=lambda r: (NOTICED.index(r["what"]), r["check"] or ""))
     return dict(
         state="read", at=at, noticed=noticed[:CHECKS], enough=sum(len(week) >= FEW for week in changes) >= 3,
-        wait_minutes=_minutes(usual), machine_wait=machines, waiting_for=holding, checks=result[:CHECKS],
+        wait_minutes=_minutes(usual), private=private, machine_minutes=_minutes(_machines(lately[2], lately[3])), machine_wait=machines, waiting_for=holding, checks=result[:CHECKS],
         checks_left_out=max(0, len(result) - CHECKS),
         weeks=[dict(start=_day(week["start"]), merged=week["merged"], read=len(week["changes"]),
-                    wait_minutes=_minutes(median(times)) if len(times) >= FEW else None)
-               for week, times in zip(weeks, changes)])
+                    wait_minutes=_minutes(median(times)) if len(times) >= FEW else None,
+                    machine_minutes=_minutes(_machines(work, main_)) if len(work) >= FEW else None)
+               for week, times, work, main_ in zip(weeks, changes, worked, landed)])
 
 
 def sources(p):
@@ -602,7 +624,7 @@ def current(c, p):
 
 def status(c, p):
     """For the report: what was read, when, and what stood out."""
-    shown = ("state", "at", "why", "enough", "wait_minutes", "machine_wait", "waiting_for", "noticed", "not_read")
+    shown = ("state", "at", "why", "enough", "wait_minutes", "private", "machine_minutes", "machine_wait", "waiting_for", "noticed", "not_read")
     return {name: {k: row[k] for k in shown if row.get(k) is not None} for name, row in current(c, p).items()}
 
 

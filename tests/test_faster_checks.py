@@ -91,12 +91,14 @@ class Case(looked.Case):
     def fill(contains, scope=CI):
         return dict(scope=["site/" + scope], acceptance=[DONE], verification={DONE: dict(path="site/" + scope, contains=contains)})
 
-    def history(self, *waits, merged=20, state="read"):
+    def history(self, *waits, merged=20, state="read", machine=(), private=True):
         """What a read today says: how long changes waited in each of the last weeks, the newest last."""
         at = core.now()
         waits = [*[waits[0]] * (8 - len(waits)), *waits]
         rows = [dict(start=check_history._day(at - (8 - n) * 7 * DAY), merged=merged, read=5, wait_minutes=w) for n, w in enumerate(waits)]
-        row = dict(weeks=rows, noticed=[], enough=True) if state == "read" else dict(reason="no_access")
+        for week, minutes in zip(rows[len(rows) - len(machine):], machine):
+            week["machine_minutes"] = minutes
+        row = dict(weeks=rows, noticed=[], enough=True, private=private) if state == "read" else dict(reason="no_access")
         self.c.put("check_history", "docs", dict(project="docs", tried=at, repositories=dict(site=dict(row, state=state, at=at))))
 
     def answer(self, *options, question="shipping.keeps-up", state="partial", **fields):
@@ -625,6 +627,31 @@ class Worth(Case):
         self.assertEqual(len(self.turn()), 2, "A little slower is no reason.")
         self.history(10, 16, 16)
         self.assertEqual(len(self.turn()), 3)
+
+    def test_more_machine_time_counts_against_it_only_where_it_can_cost_money(self):
+        p, now = self.c.need("project", "docs"), core.now()
+        x = dict(done=now - 10 * DAY, repositories=["site"], before=dict(site=10), machine_before=dict(site=20), seconds=60)
+        for private, before, after, dearer in ((True, 20, 24, True), (True, 20, 23.9, False), (False, 20, 90, False), (None, 20, 90, False),
+                                               (True, 1, 1.9, False), (True, 20, None, False), (True, None, 90, False)):
+            with self.subTest(private=private, before=before, after=after):
+                week = dict(start=check_history._day(now), merged=10, wait_minutes=6, **({} if after is None else dict(machine_minutes=after)))
+                old = dict(x, machine_before={} if before is None else dict(site=before))
+                with patch.object(check_history, "current", return_value=dict(site=dict(state="read", at=now, weeks=[week], private=private))), \
+                        patch.object(faster_checks.guardrail_look, "again") as again:
+                    found = faster_checks._measure(self.c, p, old)
+                self.assertEqual((found["costs_more"], found["worth_it"], found["saved_minutes_a_week"]), (["site"] if dearer else [], not dearer, 40))
+                self.assertEqual(again.call_count, int(dearer), "Somebody looks at once for what brings it down.")
+
+    def test_the_machine_time_is_kept_and_shown_beside_the_wait(self):
+        self.history(10, 10, machine=(20, 22))
+        pick = self.measured(4, 4, machine=(50, 50))
+        self.assertEqual((pick["machine_before"], pick["machine_after"], pick["saved_minutes_a_week"] > 0, pick["worth_it"]), (dict(site=21), dict(site=50), True, False))
+        self.assertEqual(self.shown()["picked"][-1]["machine_minutes"], dict(site=dict(before=21, after=50, costs_more=True)))
+
+    def test_machine_time_that_nobody_knows_is_called_that(self):
+        self.measured(4, 4)
+        self.assertEqual(self.shown()["picked"][-1]["machine_minutes"], dict(site=dict(before="not known", after="not known")))
+        self.assertTrue(self.shown()["picked"][-1]["worth_it"])
 
     def test_what_agents_took_is_counted_against_it(self):
         pick = self.measured(10, 10, 9.9, merged=1)
