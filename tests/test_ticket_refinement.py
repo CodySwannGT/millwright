@@ -233,6 +233,39 @@ class TicketRefinement(unittest.TestCase):
         self.assertIn("unverified_acceptance", f("explain", **req)["reasons"])
         self.assertEqual(f.fail("claim", **req), "ineligible")
 
+    def test_what_has_to_go_is_checked_in_the_finished_file(self):
+        self.adopt()
+        f = self.f
+        claim = "The old heading is gone"
+        gone = dict(path=self.path, lacks="old")
+        draft = dict(self.draft, authorized=True, scope=[self.path], acceptance=[claim])
+        for wrong in ("", " ", 5, True):
+            self.assertEqual(f.fail("ticket.submit", **draft, verification={claim: dict(gone, lacks=wrong)}), "invalid_verification")
+        t = f("ticket.submit", **draft, verification={claim: gone}, edits=[patch("guide.txt", "old\n", "old and new\n")])
+        req = dict(ticket=t["id"])
+        failed = f("run", **req)
+        self.assertEqual((failed["state"], failed["cause"]), ("repair", "acceptance_mismatch"))
+        row = f("check.show", candidate=failed["candidate"])[0]["review"]["criteria"][0]
+        self.assertEqual((row["operator"], row["matched"], row["matched_before"]), ("lacks", False, False))
+        # What was never there cannot show that anything was done.
+        t = f("ticket.revise", **req, expected=failed["rev"], changes=dict(
+            edits=[patch("guide.txt", "old\n", "new\n")], verification={claim: dict(gone, lacks="older")}))
+        failed = f("run", **req)
+        self.assertEqual((failed["state"], failed["cause"]), ("repair", "acceptance_unchanged"))
+        f("ticket.revise", **req, expected=failed["rev"], changes=dict(verification={claim: gone}))
+        self.assertEqual(f("run", **req)["state"], "completed")
+
+    def test_a_file_that_is_gone_does_not_lack_a_text(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+        try:
+            import ticket_refinement
+        finally:
+            sys.path.pop(0)
+        files = {self.path: ("100644", b"new\n")}
+        self.assertTrue(ticket_refinement.matches(files, dict(path=self.path, lacks="old")))
+        self.assertFalse(ticket_refinement.matches({}, dict(path=self.path, lacks="old")))
+
     def test_presence_alone_cannot_prove_weekend_hours(self):
         self.adopt()
         f = self.f
@@ -646,6 +679,8 @@ class TicketRefinement(unittest.TestCase):
         self.assertFalse(f("explain", **req)["eligible"])
         self.assertEqual(f.fail("claim", **req), "ineligible")
         self.assertFalse(f("list", kind="reservation"))
+        gone = dict(spec["verification"], **{"Saturday hours": dict(path=self.path, lacks="old")})
+        self.assertEqual(f("ticket.refine", **req, changes=dict(verification=gone))["implementation"]["missing_inputs"], [0])
         change = dict(instructions="Publish the confirmed schedule: " + text)
         self.assertTrue(f("ticket.refine", **req, changes=change)["implementation"]["ready"])
         self.assertEqual(f.fail("claim", **req), "ineligible")

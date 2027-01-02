@@ -158,6 +158,9 @@ class Local(Start):
         self.assertEqual((self.why(third), self.why(more)), ([], ["authorization", "start_day"]))
 
     def test_work_that_reaches_into_the_last_24_hours_counts_with_that_part(self):
+        # It counts single seconds. So only this test moves the clock, however slow the machine is.
+        start = core.now() - self.offset
+        self.enterContext(patch("time.time", side_effect=lambda: start + self.offset))
         self.set(limits=dict(ticket_seconds=60, day_seconds=60, day_tickets=2))
         first = self.c.call("claim", dict(ticket=self.ticket(budget=dict(cash=0, seconds=60))["id"]))
         self.offset += 60
