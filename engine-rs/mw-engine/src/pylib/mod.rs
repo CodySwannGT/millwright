@@ -94,8 +94,10 @@ pub fn fsum(items: impl IntoIterator<Item = f64>) -> Result<f64, &'static str> {
 }
 
 /// A file map from a recorded vector: values are text, other JSON, or
-/// `{"repeat", "times", "prefix", "suffix"}` for a large text; `"*count": n` adds n empty files.
+/// `{"repeat", "times", "prefix", "suffix"}` for a large text; `"*count": n` adds n empty files. Its
+/// users are tests that land with their groups (engine-rs/LANDING.md).
 #[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn vector_files(spec: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
     use serde_json::Value;
     let mut files = serde_json::Map::new();

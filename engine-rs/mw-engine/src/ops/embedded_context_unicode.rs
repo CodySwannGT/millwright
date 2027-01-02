@@ -1562,14 +1562,19 @@ pub const CASEFOLD: &[(char, &str)] = &[
     ('\u{1e921}', "\u{1e943}"),
 ];
 
-/// Digests of Python's casefold, isalnum, isprintable and isspace over every code point.
+/// Digests of Python's casefold, isalnum, isprintable and isspace over every code point. Their test is
+/// embedded_context's, which lands with its group (engine-rs/LANDING.md).
 #[cfg(test)]
+#[allow(dead_code)]
 pub const CASEFOLD_DIGEST: &str =
     "38155ba621c6ef1aa433fdf404121e0d7811797bc95888b4bbb05285edbb1c00";
 #[cfg(test)]
+#[allow(dead_code)]
 pub const ALNUM_DIGEST: &str = "fcfe20011d6ea3ddbcbf742585a595e70448a86e17afe4291c44f29206cd7541";
 #[cfg(test)]
+#[allow(dead_code)]
 pub const PRINTABLE_DIGEST: &str =
     "80ea579b5ad899e9c1d18c88611616452e274d88481e2bb814caf6d6d72f0338";
 #[cfg(test)]
+#[allow(dead_code)]
 pub const SPACE_DIGEST: &str = "88c564e99693061ab01f87b51191b3e33e015b2b616c57dd6194a24cc94e4132";

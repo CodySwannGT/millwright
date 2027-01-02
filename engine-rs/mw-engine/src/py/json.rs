@@ -138,40 +138,6 @@ fn wide_integer(text: &str) -> bool {
     false
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn python_json_edges() {
-        assert_eq!(loads(b"{\"a\": [1, 2.5]}").unwrap(), json!({"a": [1, 2.5]}));
-        assert_eq!(loads(b"\xef\xbb\xbf[]").unwrap(), json!([]));
-        assert_eq!(
-            loads_str("\u{feff}[]"),
-            Err(Loads::Invalid("JSONDecodeError"))
-        );
-        assert_eq!(loads(b"{"), Err(Loads::Invalid("JSONDecodeError")));
-        assert_eq!(loads(b"\xff"), Err(Loads::Invalid("UnicodeDecodeError")));
-        assert_eq!(loads(b"[1] x"), Err(Loads::Invalid("JSONDecodeError")));
-        for odd in [
-            "NaN",
-            "[Infinity]",
-            "18446744073709551616",
-            "-9223372036854775809",
-            "\"\\ud800\"",
-        ] {
-            assert_eq!(loads_str(odd), Err(Loads::Unrepresentable), "{odd}");
-        }
-        assert_eq!(
-            loads_str("[\"18446744073709551616\", -9223372036854775808]").unwrap(),
-            json!(["18446744073709551616", -9223372036854775808i64])
-        );
-        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
-        assert_eq!(loads_str(&deep), Err(Loads::Unrepresentable));
-    }
-}
-
 /// `str(e)` of the `json.JSONDecodeError` that `json.loads(text)` raises, as CPython's C scanner
 /// words it; `None` when the text parses.
 pub fn error_message(text: &str) -> Option<String> {
@@ -370,6 +336,40 @@ fn array(s: &[char], end: usize) -> Scan {
         if s.get(i) == Some(&']') {
             return Err(("Illegal trailing comma before end of array", comma));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn python_json_edges() {
+        assert_eq!(loads(b"{\"a\": [1, 2.5]}").unwrap(), json!({"a": [1, 2.5]}));
+        assert_eq!(loads(b"\xef\xbb\xbf[]").unwrap(), json!([]));
+        assert_eq!(
+            loads_str("\u{feff}[]"),
+            Err(Loads::Invalid("JSONDecodeError"))
+        );
+        assert_eq!(loads(b"{"), Err(Loads::Invalid("JSONDecodeError")));
+        assert_eq!(loads(b"\xff"), Err(Loads::Invalid("UnicodeDecodeError")));
+        assert_eq!(loads(b"[1] x"), Err(Loads::Invalid("JSONDecodeError")));
+        for odd in [
+            "NaN",
+            "[Infinity]",
+            "18446744073709551616",
+            "-9223372036854775809",
+            "\"\\ud800\"",
+        ] {
+            assert_eq!(loads_str(odd), Err(Loads::Unrepresentable), "{odd}");
+        }
+        assert_eq!(
+            loads_str("[\"18446744073709551616\", -9223372036854775808]").unwrap(),
+            json!(["18446744073709551616", -9223372036854775808i64])
+        );
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        assert_eq!(loads_str(&deep), Err(Loads::Unrepresentable));
     }
 }
 

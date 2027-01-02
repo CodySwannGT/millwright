@@ -756,8 +756,16 @@ pub fn prepare(c: &mut Store, t: &Value, slot: &Value) -> Result<Value, Error> {
 
 /// Tests that compare with Python stand in for the agent, as Python's tests patch `agents.launch`.
 #[cfg(test)]
+type Launch = Box<dyn FnMut(&Path) -> Result<(), Error>>;
+
+#[cfg(test)]
+thread_local! {
+    static LAUNCH: std::cell::RefCell<Option<Launch>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
 fn fake_launch(root: &Path) -> Option<Result<(), Error>> {
-    tests::LAUNCH.with(|l| l.borrow_mut().as_mut().map(|f| f(root)))
+    LAUNCH.with(|l| l.borrow_mut().as_mut().map(|f| f(root)))
 }
 
 #[cfg(not(test))]
@@ -1479,28 +1487,20 @@ fn ask_people(
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     //! One scenario runs in two homes seeded alike: Python's `ticket_prepare` in one, this port in
     //! the other, each step as one request. The agent and the tracker are stand-ins that answer
     //! both alike (engine-rs/mw-engine/vectors/ticket_prepare.json). The Rust side runs in a child
     //! process with the comparison clock and IDs (MW_SHADOW_CLOCK, MW_SHADOW_SEED), as Python's
     //! does, so that every record compares exactly.
     use super::*;
-    use crate::ops::twin::{Twin, root};
+    use crate::ops::twin::{Twin, first_difference, python, root, views};
     use mw_store::Open;
     use std::cell::RefCell;
     use std::process::Command;
     use std::rc::Rc;
 
-    type Launch = Box<dyn FnMut(&Path) -> Result<(), Error>>;
-
-    thread_local! {
-        pub(in super::super) static LAUNCH: RefCell<Option<Launch>> = const { RefCell::new(None) };
-    }
-
     const CLOCK: i64 = 4_000_000_010;
-
-    const PRELUDE: &str = "import sys\nsys.path.insert(0, sys.argv[1])\nfrom pathlib import Path\nfrom core import Context, Error, canonical\nhome = Path(sys.argv[2])\n";
 
     const SEED: &str = r##"import json, os, subprocess
 from unittest.mock import patch
@@ -1628,69 +1628,12 @@ for i, step in enumerate(spec["steps"]):
         include_str!("../../vectors/ticket_prepare.json").replace("@TOKEN@", &token)
     }
 
-    pub(crate) fn python(twin: &Twin, code: &str, clock: i64, seed: &str) -> Vec<u8> {
-        let out = twin
-            .command("python3")
-            .env("MW_SHADOW_CLOCK", clock.to_string())
-            .env("MW_SHADOW_SEED", seed)
-            .args(["-I", "-B"])
-            .arg(twin.root.join("engine-rs/shadow/python_entry.py"))
-            .arg(twin.root.join("engine"))
-            .args(["-c", &format!("{PRELUDE}{code}")])
-            .arg(twin.root.join("engine"))
-            .arg(&twin.home)
-            .output()
-            .expect("python3");
-        assert!(
-            out.status.success(),
-            "python failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        out.stdout
-    }
-
     /// A home with the project, the owner's agent and thirteen tickets from the tracker.
     fn seeded() -> Twin {
         let twin = Twin::new();
         std::fs::write(twin.home.join("scenario.json"), scenario()).expect("scenario");
         python(&twin, SEED, 4_000_000_000, "seed");
         twin
-    }
-
-    /// Each step's view, with this home's path in place of `<HOME>`.
-    pub(crate) fn views(out: &[u8], home: &Path) -> Vec<Value> {
-        let text = String::from_utf8(out.to_vec()).expect("utf-8");
-        let text = text.replace(&*home.to_string_lossy(), "<HOME>");
-        text.lines()
-            .map(|l| serde_json::from_str(l).expect("json line"))
-            .collect()
-    }
-
-    /// The first place where two values differ.
-    pub(crate) fn first_difference(a: &Value, b: &Value, at: &str) -> Option<String> {
-        match (a, b) {
-            (Value::Object(x), Value::Object(y)) => {
-                for k in x.keys().chain(y.keys()) {
-                    let here = format!("{at}.{k}");
-                    match (x.get(k), y.get(k)) {
-                        (Some(p), Some(q)) => {
-                            if let Some(d) = first_difference(p, q, &here) {
-                                return Some(d);
-                            }
-                        }
-                        (p, q) => return Some(format!("{here}: {p:?} != {q:?}")),
-                    }
-                }
-                None
-            }
-            (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x
-                .iter()
-                .zip(y)
-                .enumerate()
-                .find_map(|(i, (p, q))| first_difference(p, q, &format!("{at}[{i}]"))),
-            _ if a == b => None,
-            _ => Some(format!("{at}: {a} != {b}")),
-        }
     }
 
     #[test]

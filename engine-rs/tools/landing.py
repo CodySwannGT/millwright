@@ -19,6 +19,7 @@ LANDING.md's table of releases and its lists of the operations each release serv
 
 Writes nothing else but blobs, trees and commits to the object database, and a temporary index beside it.
 """
+from itertools import takewhile
 import json
 import os
 from pathlib import Path
@@ -29,7 +30,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 OPS = "engine-rs/mw-engine/src/ops/"
-TESTS = "#[cfg(test)]\nmod tests"
+TESTS = re.compile(r"#\[cfg\(test\)\]\n(?:pub(?:\([a-z: ]+\))? )?mod tests\b")
 STAGE = "engine-rs/stage"
 TARGET = 10 * 2**20
 # Requests `dispatch` hands to Python whatever the stage (mw-engine/src/lib.rs): the service poll's operation and
@@ -88,9 +89,22 @@ def group_of(name, groups, modules):
     return modules.get(stem)
 
 
-def without_tests(text):
-    at = text.find(TESTS)
-    return text if at < 0 else text[:at].rstrip("\n") + "\n"
+ITEM = re.compile(r"(?:pub(?:\([a-z]+\))? )?(?:fn|struct|enum|type|const|static|impl|trait|use|mod|macro_rules!)\b")
+
+
+def without_tests(text, name="file"):
+    """The file up to its tests. Code after them would be cut with them, so that fails here, before a build does."""
+    found = TESTS.search(text)
+    if not found:
+        return text
+    at = found.start()
+    lines = text[at:].split("\n")
+    for n, line in enumerate(lines[2:], 2):
+        if ITEM.match(line):
+            above = list(takewhile(lambda x: x.startswith(("#[", "///", "//!")), reversed(lines[:n])))
+            if not any("test" in x for x in above if x.startswith("#[")):
+                raise SystemExit(f"{name}: `{line}` comes after `mod tests`, which the cut leaves out. Move it above.")
+    return text[:at].rstrip("\n") + "\n"
 
 
 def owners(head):
@@ -263,7 +277,7 @@ def main(argv):
                 mode, blob = listed[0], listed[2]
                 if tested.get(name, group_of(name, groups, modules)) not in live:
                     text = git("cat-file", "blob", blob).decode()
-                    blob = git("hash-object", "-w", "--stdin", data=without_tests(text).encode()).decode().strip()
+                    blob = git("hash-object", "-w", "--stdin", data=without_tests(text, name).encode()).decode().strip()
                 entries.append(f"{mode} {blob}\t{name}")
             stage = git("hash-object", "-w", "--stdin", data=(group["name"] + "\n").encode()).decode().strip()
             entries.append(f"100644 {stage}\t{STAGE}")

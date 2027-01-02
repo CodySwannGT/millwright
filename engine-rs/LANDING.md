@@ -134,18 +134,18 @@ branches. The jobs go with the Python engine (#234 step 6).
 ## The releases
 
 <!-- landing.py: table -->
-Sizes are MiB of the request previous.py sends, measured at c3538a020db3 against 21e75e9f027d and main 21e75e9f027d.
+Sizes are MiB of the request previous.py sends, measured at 18cc86685790 against 21e75e9f027d and main 21e75e9f027d.
 
 | # | Stage | Over the release before | Over the one before that | Files | Entry points switched on | Operations served from here |
 |---|---|---|---|---|---|---|
-| 1 | foundation | 7.10 | 7.10 | 255 | – | 0 |
-| 2 | platform | 1.49 | 8.58 | 60 | controller, embed | 27 |
-| 3 | delivery | 5.45 | 6.94 | 106 | – | 51 |
-| 4 | economy | 2.64 | 8.09 | 77 | – | 73 |
-| 5 | quality | 6.10 | 8.73 | 130 | – | 77 |
-| 6 | commands | 0.00 | 6.10 | 1 | tunnel, metrics_page, review, quality_gate, ci, enroll, session, gateway, operator | 0 |
-| 7 | work | 1.10 | 1.10 | 53 | – | 43 |
-| 8 | operations | 7.31 | 8.41 | 73 | – | 24 |
+| 1 | foundation | 7.11 | 7.11 | 263 | – | 0 |
+| 2 | platform | 1.47 | 8.57 | 55 | controller, embed | 27 |
+| 3 | delivery | 5.45 | 6.92 | 106 | – | 51 |
+| 4 | economy | 2.63 | 8.08 | 75 | – | 73 |
+| 5 | quality | 6.09 | 8.71 | 128 | – | 77 |
+| 6 | commands | 0.02 | 6.11 | 2 | tunnel, metrics_page, review, quality_gate, ci, enroll, session, gateway, operator | 0 |
+| 7 | work | 1.11 | 1.13 | 54 | – | 43 |
+| 8 | operations | 7.31 | 8.42 | 73 | – | 24 |
 | 9 | guardrail_look | 0.00 | 7.31 | 1 | – | 0 |
 <!-- /landing.py -->
 
@@ -163,7 +163,7 @@ Operations that no release serves in Rust, with the reason (landing.json `unowne
 vectors; the twin kit and the shadow runner; `tools/` with pin-sources, landing and stages;
 `tests/sources.rs`, `ported.json` and `routed.json`; PORTING.md, LANDING.md, landing.json and the stage;
 all engine code, without its tests; all of `src/`; the engine setting and docs/engine.md; the
-differentials and `preview_tunnel`; the docs and README that name the new local commands; Checks with
+differentials; the docs and README that name the new local commands; Checks with
 the stage runs.
 
 **For operators:** nothing changes. Every request, `embed` and `--host ALIAS preview` run on Python
@@ -235,7 +235,8 @@ improvement, intake, intent, missions, the ontology, projects and quality.
 in the same process instead of starting Python. Each hands a command line it cannot reproduce to its
 script, before any effect. `ci history` stays a script until `scripts/ci_history.py` is ported.
 
-This release changes only the stage: the commands' code, tests and docs came with the foundation. In
+This release changes the stage and adds `tests/preview_tunnel.rs`, which runs only against a Rust tunnel: the
+commands' code, their other tests and docs came with the foundation. In
 every stage before it, the new commands' differentials compared the binary with their scripts, and
 each older command's hand-off to its script was compared with the published binary's. Its Checks runs
 every differential against the Rust.

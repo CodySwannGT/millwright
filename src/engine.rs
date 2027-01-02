@@ -146,7 +146,7 @@ pub fn command(home: &Path, args: &[String]) -> (Value, u8) {
     let stage = mw_engine::stage::name();
     let on: Vec<&str> = mw_engine::stage::ENTRIES
         .iter()
-        .filter(|(_, group)| *group <= mw_engine::stage::STAGE)
+        .filter(|(_, group)| mw_engine::stage::reached(*group))
         .map(|(name, _)| *name)
         .collect();
     let (serves, why) = if !mw_engine::stage::entry("controller") {

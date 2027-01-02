@@ -4523,6 +4523,194 @@ pub mod transport {
     }
 }
 
+/// `read_ticket(c, r, key)`: one issue as people wrote it, with every comment. For the moment
+/// only: nothing here is stored.
+///
+/// A comment is from the team only when the tracker says so. A name proves nothing, and what is
+/// unclear is outside.
+pub fn read_ticket(c: &mut Store, r: &Value, key: &str) -> Result<Value, Error> {
+    let call = |c: &mut Store, path: &str, body: Option<&Value>| {
+        http(c, r, path, body, None, None).map_err(|f| f.error)
+    };
+    let actions = at(r, "actions")?;
+    require(
+        py::within(actions, &json!("sync"))? && py::truthy(at(r, "enabled")?),
+        "denied",
+        "",
+    )?;
+    let provider = at(r, "provider")?;
+    // `sorted(rows, key=lambda n: n["at"])`: trackers give times as text.
+    let sort_by_at = |rows: &mut Vec<Value>| -> Result<(), Error> {
+        if rows.len() > 1 && !rows.iter().all(|n| n["at"].is_string()) {
+            return Err(Error::new(FALLBACK, "comment times that are not text"));
+        }
+        rows.sort_by(|a, b| py::cmp(&a["at"], &b["at"]).unwrap_or(Ordering::Equal));
+        Ok(())
+    };
+    if provider == "github" {
+        let digits = key.len() <= 12 && !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit());
+        require(digits, "invalid_ticket", "")?;
+        let base = format!("/repos/{}/issues/{key}", text(at(r, "target")?)?);
+        let x = call(c, &base, None)?;
+        let mut notes = Vec::new();
+        let mut done = false;
+        for page in 1..11 {
+            let more_page = if page > 1 {
+                format!("&page={page}")
+            } else {
+                String::new()
+            };
+            let more = call(c, &format!("{base}/comments?per_page=100{more_page}"), None)?;
+            let items = py::iterate(&more)?;
+            let n = match &more {
+                Value::Array(a) => a.len(),
+                Value::Object(m) => m.len(),
+                Value::String(s) => py::len(s),
+                _ => return Err(Error::raised("TypeError")),
+            };
+            notes.extend(items);
+            if n < 100 {
+                done = true;
+                break;
+            }
+        }
+        require(done, "page_budget", "")?;
+        let mut rows = Vec::new();
+        for n in &notes {
+            let who = get_or_default(n, "user", json!({}))?;
+            let kind = get(&who, "type")?.clone();
+            let association = get(n, "author_association")?;
+            let team = ["OWNER", "MEMBER", "COLLABORATOR"]
+                .iter()
+                .any(|a| association == *a);
+            rows.push(json!({
+                "id": py::str(get(n, "id")?), "at": at(n, "created_at")?,
+                "bot": kind == "Bot", "by": get(&who, "login")?,
+                "outside": kind != "User" || !team, "text": get_or_default(n, "body", json!(""))?,
+            }));
+        }
+        return Ok(
+            json!({"title": at(&x, "title")?, "text": get_or_default(&x, "body", json!(""))?,
+                         "comments": rows}),
+        );
+    }
+    if provider == "linear" {
+        let mut rows = Vec::new();
+        let mut after = Value::Null;
+        let mut x = Value::Null;
+        let mut done = false;
+        for _ in 0..10 {
+            let query = concat!(
+                "query($id:String!,$after:String){issue(id:$id){title description ",
+                "comments(first:100,after:$after){nodes{id body createdAt user{id app} externalUser{id} botActor{id}} ",
+                "pageInfo{hasNextPage endCursor}}}}"
+            );
+            let body = json!({"query": query, "variables": {"id": key, "after": after}});
+            let answer = call(c, "/graphql", Some(&body))?;
+            x = at(at(&answer, "data")?, "issue")?.clone();
+            let comments = at(&x, "comments")?;
+            for n in py::iterate(at(comments, "nodes")?)? {
+                let who = get_or_default(&n, "user", json!({}))?;
+                let app = get(&who, "app")?;
+                let bot = py::truthy(get(&n, "botActor")?) || py::truthy(app);
+                let outside = *app != Value::Bool(false)
+                    || py::truthy(get(&n, "externalUser")?)
+                    || py::truthy(get(&n, "botActor")?);
+                rows.push(json!({
+                    "id": py::str(get(&n, "id")?), "at": at(&n, "createdAt")?, "by": get(&who, "id")?,
+                    "bot": bot, "outside": outside, "text": at(&n, "body")?,
+                }));
+            }
+            let info = at(comments, "pageInfo")?;
+            after = at(info, "endCursor")?.clone();
+            if !py::truthy(at(info, "hasNextPage")?) {
+                done = true;
+                break;
+            }
+        }
+        require(done, "page_budget", "")?;
+        sort_by_at(&mut rows)?;
+        return Ok(
+            json!({"title": at(&x, "title")?, "text": get_or_default(&x, "description", json!(""))?,
+                         "comments": rows}),
+        );
+    }
+    let jira_key = crate::pylib::re::Regex::new("[A-Za-z][A-Za-z0-9_]*-[0-9]+")
+        .fullmatch(key)
+        .is_some();
+    require(provider == "jira" && jira_key, "invalid_ticket", "")?;
+    let answer = call(
+        c,
+        &format!("/rest/api/3/issue/{key}?fields=summary,description,comment"),
+        None,
+    )?;
+    let f = at(&answer, "fields")?;
+    let notes = get_or_default(f, "comment", json!({}))?;
+    let mut rows = py::iterate(&py::get(&notes, "comments", &json!([]))?.clone())?;
+    let total = py::get(&notes, "total", &json!(rows.len()))?.clone();
+    if py::lt(&json!(rows.len()), &total)? {
+        rows = Vec::new();
+        let mut done = false;
+        for _ in 0..10 {
+            let more = call(
+                c,
+                &format!(
+                    "/rest/api/3/issue/{key}/comment?maxResults=100&startAt={}",
+                    rows.len()
+                ),
+                None,
+            )?;
+            let page = at(&more, "comments")?;
+            rows.extend(py::iterate(page)?);
+            if py::le(at(&more, "total")?, &json!(rows.len()))? || !py::truthy(page) {
+                done = true;
+                break;
+            }
+        }
+        require(done, "page_budget", "")?;
+    }
+    let mut out = Vec::new();
+    for n in &rows {
+        let who = get_or_default(n, "author", json!({}))?;
+        let kind = get(&who, "accountType")?.clone();
+        out.push(json!({
+            "id": py::str(get(n, "id")?), "at": at(n, "created")?,
+            "outside": kind != "atlassian" || *get(&who, "active")? == Value::Bool(false),
+            "bot": kind == "app", "by": get(&who, "accountId")?,
+            "text": py::strip(&plain(at(n, "body")?)?).to_string(),
+        }));
+    }
+    sort_by_at(&mut out)?;
+    let description = get(f, "description")?.clone();
+    Ok(
+        json!({"title": at(f, "summary")?, "text": py::strip(&plain(&description)?).to_string(),
+              "comments": out, "body_hash": dig(&json!(canon(&description)?))?}),
+    )
+}
+
+/// A stand-in for the tracker in tests that compare with Python, which patches `signals.http`.
+#[cfg(test)]
+pub(crate) mod fake {
+    use mw_store::Error;
+    use serde_json::Value;
+    use std::cell::RefCell;
+
+    /// The path, the body and the method of a request, and what the tracker says to it.
+    type Reply = Box<dyn Fn(&str, Option<&Value>, Option<&str>) -> Result<Value, Error>>;
+
+    thread_local! {
+        pub(crate) static HTTP: RefCell<Option<Reply>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn reply(
+        path: &str,
+        body: Option<&Value>,
+        method: Option<&str>,
+    ) -> Option<Result<Value, Error>> {
+        HTTP.with(|h| h.borrow().as_ref().map(|f| f(path, body, method)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5183,194 +5371,6 @@ mod tests {
             Some("9999-12-31T23:59:59.999999+00:00")
         );
         assert_eq!(utc_isoformat(253_402_300_800_000_000), None);
-    }
-}
-
-/// `read_ticket(c, r, key)`: one issue as people wrote it, with every comment. For the moment
-/// only: nothing here is stored.
-///
-/// A comment is from the team only when the tracker says so. A name proves nothing, and what is
-/// unclear is outside.
-pub fn read_ticket(c: &mut Store, r: &Value, key: &str) -> Result<Value, Error> {
-    let call = |c: &mut Store, path: &str, body: Option<&Value>| {
-        http(c, r, path, body, None, None).map_err(|f| f.error)
-    };
-    let actions = at(r, "actions")?;
-    require(
-        py::within(actions, &json!("sync"))? && py::truthy(at(r, "enabled")?),
-        "denied",
-        "",
-    )?;
-    let provider = at(r, "provider")?;
-    // `sorted(rows, key=lambda n: n["at"])`: trackers give times as text.
-    let sort_by_at = |rows: &mut Vec<Value>| -> Result<(), Error> {
-        if rows.len() > 1 && !rows.iter().all(|n| n["at"].is_string()) {
-            return Err(Error::new(FALLBACK, "comment times that are not text"));
-        }
-        rows.sort_by(|a, b| py::cmp(&a["at"], &b["at"]).unwrap_or(Ordering::Equal));
-        Ok(())
-    };
-    if provider == "github" {
-        let digits = key.len() <= 12 && !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit());
-        require(digits, "invalid_ticket", "")?;
-        let base = format!("/repos/{}/issues/{key}", text(at(r, "target")?)?);
-        let x = call(c, &base, None)?;
-        let mut notes = Vec::new();
-        let mut done = false;
-        for page in 1..11 {
-            let more_page = if page > 1 {
-                format!("&page={page}")
-            } else {
-                String::new()
-            };
-            let more = call(c, &format!("{base}/comments?per_page=100{more_page}"), None)?;
-            let items = py::iterate(&more)?;
-            let n = match &more {
-                Value::Array(a) => a.len(),
-                Value::Object(m) => m.len(),
-                Value::String(s) => py::len(s),
-                _ => return Err(Error::raised("TypeError")),
-            };
-            notes.extend(items);
-            if n < 100 {
-                done = true;
-                break;
-            }
-        }
-        require(done, "page_budget", "")?;
-        let mut rows = Vec::new();
-        for n in &notes {
-            let who = get_or_default(n, "user", json!({}))?;
-            let kind = get(&who, "type")?.clone();
-            let association = get(n, "author_association")?;
-            let team = ["OWNER", "MEMBER", "COLLABORATOR"]
-                .iter()
-                .any(|a| association == *a);
-            rows.push(json!({
-                "id": py::str(get(n, "id")?), "at": at(n, "created_at")?,
-                "bot": kind == "Bot", "by": get(&who, "login")?,
-                "outside": kind != "User" || !team, "text": get_or_default(n, "body", json!(""))?,
-            }));
-        }
-        return Ok(
-            json!({"title": at(&x, "title")?, "text": get_or_default(&x, "body", json!(""))?,
-                         "comments": rows}),
-        );
-    }
-    if provider == "linear" {
-        let mut rows = Vec::new();
-        let mut after = Value::Null;
-        let mut x = Value::Null;
-        let mut done = false;
-        for _ in 0..10 {
-            let query = concat!(
-                "query($id:String!,$after:String){issue(id:$id){title description ",
-                "comments(first:100,after:$after){nodes{id body createdAt user{id app} externalUser{id} botActor{id}} ",
-                "pageInfo{hasNextPage endCursor}}}}"
-            );
-            let body = json!({"query": query, "variables": {"id": key, "after": after}});
-            let answer = call(c, "/graphql", Some(&body))?;
-            x = at(at(&answer, "data")?, "issue")?.clone();
-            let comments = at(&x, "comments")?;
-            for n in py::iterate(at(comments, "nodes")?)? {
-                let who = get_or_default(&n, "user", json!({}))?;
-                let app = get(&who, "app")?;
-                let bot = py::truthy(get(&n, "botActor")?) || py::truthy(app);
-                let outside = *app != Value::Bool(false)
-                    || py::truthy(get(&n, "externalUser")?)
-                    || py::truthy(get(&n, "botActor")?);
-                rows.push(json!({
-                    "id": py::str(get(&n, "id")?), "at": at(&n, "createdAt")?, "by": get(&who, "id")?,
-                    "bot": bot, "outside": outside, "text": at(&n, "body")?,
-                }));
-            }
-            let info = at(comments, "pageInfo")?;
-            after = at(info, "endCursor")?.clone();
-            if !py::truthy(at(info, "hasNextPage")?) {
-                done = true;
-                break;
-            }
-        }
-        require(done, "page_budget", "")?;
-        sort_by_at(&mut rows)?;
-        return Ok(
-            json!({"title": at(&x, "title")?, "text": get_or_default(&x, "description", json!(""))?,
-                         "comments": rows}),
-        );
-    }
-    let jira_key = crate::pylib::re::Regex::new("[A-Za-z][A-Za-z0-9_]*-[0-9]+")
-        .fullmatch(key)
-        .is_some();
-    require(provider == "jira" && jira_key, "invalid_ticket", "")?;
-    let answer = call(
-        c,
-        &format!("/rest/api/3/issue/{key}?fields=summary,description,comment"),
-        None,
-    )?;
-    let f = at(&answer, "fields")?;
-    let notes = get_or_default(f, "comment", json!({}))?;
-    let mut rows = py::iterate(&py::get(&notes, "comments", &json!([]))?.clone())?;
-    let total = py::get(&notes, "total", &json!(rows.len()))?.clone();
-    if py::lt(&json!(rows.len()), &total)? {
-        rows = Vec::new();
-        let mut done = false;
-        for _ in 0..10 {
-            let more = call(
-                c,
-                &format!(
-                    "/rest/api/3/issue/{key}/comment?maxResults=100&startAt={}",
-                    rows.len()
-                ),
-                None,
-            )?;
-            let page = at(&more, "comments")?;
-            rows.extend(py::iterate(page)?);
-            if py::le(at(&more, "total")?, &json!(rows.len()))? || !py::truthy(page) {
-                done = true;
-                break;
-            }
-        }
-        require(done, "page_budget", "")?;
-    }
-    let mut out = Vec::new();
-    for n in &rows {
-        let who = get_or_default(n, "author", json!({}))?;
-        let kind = get(&who, "accountType")?.clone();
-        out.push(json!({
-            "id": py::str(get(n, "id")?), "at": at(n, "created")?,
-            "outside": kind != "atlassian" || *get(&who, "active")? == Value::Bool(false),
-            "bot": kind == "app", "by": get(&who, "accountId")?,
-            "text": py::strip(&plain(at(n, "body")?)?).to_string(),
-        }));
-    }
-    sort_by_at(&mut out)?;
-    let description = get(f, "description")?.clone();
-    Ok(
-        json!({"title": at(f, "summary")?, "text": py::strip(&plain(&description)?).to_string(),
-              "comments": out, "body_hash": dig(&json!(canon(&description)?))?}),
-    )
-}
-
-/// A stand-in for the tracker in tests that compare with Python, which patches `signals.http`.
-#[cfg(test)]
-pub(crate) mod fake {
-    use mw_store::Error;
-    use serde_json::Value;
-    use std::cell::RefCell;
-
-    /// The path, the body and the method of a request, and what the tracker says to it.
-    type Reply = Box<dyn Fn(&str, Option<&Value>, Option<&str>) -> Result<Value, Error>>;
-
-    thread_local! {
-        pub(crate) static HTTP: RefCell<Option<Reply>> = const { RefCell::new(None) };
-    }
-
-    pub(super) fn reply(
-        path: &str,
-        body: Option<&Value>,
-        method: Option<&str>,
-    ) -> Option<Result<Value, Error>> {
-        HTTP.with(|h| h.borrow().as_ref().map(|f| f(path, body, method)))
     }
 }
 

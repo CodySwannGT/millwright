@@ -10,6 +10,7 @@
    "files": [
     "crates/.*|engine-rs/mw-store/.*|engine-rs/mw-shadow/.*|engine-rs/tools/.*",
     "engine-rs/shadow/(run\\.sh|python_entry\\.py|record\\.py|opaque\\.py|negative\\.sh)",
+    "engine-rs/shadow/core/basics\\.jsonl|engine-rs/shadow/(capabilities|guardrails|metrics|access)/(seed\\.py|inventory\\.jsonl|report\\.jsonl|queries\\.jsonl|grants\\.jsonl)",
     "engine-rs/mw-engine/(Cargo\\.toml|src/(lib|py)\\.rs|src/py/.*|src/pylib/.*|tests/common/.*)",
     "engine-rs/mw-engine/vectors/(casefold|corpus|gen|generate|pylib|printable|tables)\\.py",
     "engine-rs/mw-engine/vectors/text\\.json",
@@ -19,7 +20,7 @@
     "docs/changelog\\.json",
     "engine-rs/mw-engine/tests/sources\\.rs",
     "engine-rs/(LANDING\\.md|landing\\.json|stage)|engine-rs/mw-engine/build\\.rs|docs/engine\\.md",
-    "tests/(test_[a-z_]+_engines|checkout_ci_collect_engines)\\.py|tests/preview_tunnel\\.rs|tests/test_code_review\\.py|docs/(code-review|feedback|guidance-facts|quality)\\.md|README\\.md"
+    "tests/(test_[a-z_]+_engines|checkout_ci_collect_engines)\\.py|tests/test_code_review\\.py|docs/(code-review|feedback|guidance-facts|quality)\\.md|README\\.md"
    ]
   },
   {
@@ -187,7 +188,9 @@
   {
    "name": "commands",
    "modules": [],
-   "files": [],
+   "files": [
+    "tests/preview_tunnel\\.rs"
+   ],
    "entries": [
     "tunnel",
     "metrics_page",

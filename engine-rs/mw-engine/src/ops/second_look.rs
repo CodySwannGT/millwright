@@ -1037,8 +1037,8 @@ mod tests {
     //! does, so that every record compares exactly. A look's `dedup` holds random bytes, so it is
     //! left out on both sides.
     use super::*;
-    use crate::ops::ticket_prepare::tests::{first_difference, python, views};
     use crate::ops::twin::{Twin, root};
+    use crate::ops::twin::{first_difference, python, views};
     use mw_store::Open;
     use std::cell::RefCell;
     use std::process::Command;
