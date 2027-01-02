@@ -3,8 +3,16 @@
 Usage:
   python3 -I -B engine-rs/tools/stages.py list
       The stages this tree carries, as JSON: every group of engine-rs/landing.json up to engine-rs/stage.
+  python3 -I -B engine-rs/tools/stages.py matrix BRANCH
+      The stage jobs for a branch or pull request, as JSON. On a landing branch the tree is a release, so each
+      stage runs on it. Elsewhere each stage runs on its release's tree as landing.py cuts it, which is what
+      ships, and the last stage runs on the branch's own tree as well.
   python3 -I -B engine-rs/tools/stages.py published FOLDER
-      Install the published release into FOLDER, as .github/previous.py does, and print its binary.
+      Install the published release into FOLDER, as .github/previous.py does, and print its binary. FOLDER/revision
+      is the commit it was built from.
+  python3 -I -B engine-rs/tools/stages.py cut STAGE PUBLISHED FOLDER
+      Check out into FOLDER the tree of STAGE's release over the commit PUBLISHED, as landing.py cuts it, with main
+      as HEAD last merged it (origin/main), and print FOLDER.
   python3 -I -B engine-rs/tools/stages.py run STAGE [--published BINARY]
       Build STAGE (MW_LANDING_STAGE) and run, against that build: every shadow fixture (engine-rs/shadow), the
       binary's engine_switch and preview_tunnel tests, and the Python differentials of the commands it has. With
@@ -26,12 +34,38 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 PLAN = json.loads((ROOT / "engine-rs/landing.json").read_text())
+STAGE_FILE = "engine-rs/stage"
 GROUPS = [g["name"] for g in PLAN["groups"]]
 
 
 def stages():
-    last = (ROOT / "engine-rs/stage").read_text().strip()
+    last = (ROOT / STAGE_FILE).read_text().strip()
     return GROUPS[:GROUPS.index(last) + 1]
+
+
+def matrix(branch):
+    found = stages()
+    if branch.startswith("landing/"):
+        return [dict(stage=s, tree="release") for s in found]
+    return [dict(stage=s, tree="cut") for s in found] + [dict(stage=found[-1], tree="branch")]
+
+
+def cut(stage, published, folder):
+    def git(*args):
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+    # A checkout of one branch has no origin/main, even with its full history: fetch it then.
+    if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "-q", "--verify", "origin/main^{commit}"],
+                      capture_output=True).returncode:
+        git("fetch", "-q", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    merged = git("merge-base", "HEAD", "origin/main")
+    with tempfile.TemporaryDirectory() as tmp:
+        table = Path(tmp) / "releases.json"
+        step("Cut the releases", [sys.executable, "-I", "-B", str(ROOT / "engine-rs/tools/landing.py"), published,
+                                  merged, "HEAD", "--json", str(table)], check=True)
+        commit = next(row["commit"] for row in json.loads(table.read_text()) if row["group"] == stage)
+    git("worktree", "add", "--detach", str(folder), commit)
+    print(folder)
 
 
 def entries(stage):
@@ -123,6 +157,11 @@ def differentials(stage, env, binary):
     if unknown:
         raise SystemExit(f"Differentials with no entry point in stages.py DIFFERENTIALS: {unknown}")
     names = [n for n in found if DIFFERENTIALS[n] in entries(stage) | NEW]
+    # A release's own tree carries only the differentials of what it switches on: the others assert what the Rust does,
+    # and would fail in the installed suite. An earlier stage's build of a later release's tree leaves some out.
+    early = [n for n in found if n not in names]
+    if early and (ROOT / STAGE_FILE).read_text().strip() == stage:
+        raise SystemExit(f"Differentials in the tree of stage {stage} before their entry point: {early}")
     print(f"Differentials of stage {stage}: {' '.join(names)}", flush=True)
     # Scripts that call the controller look for bin/millwright in their checkout (scripts/ci_outcomes.py), as in an
     # installed copy. Give them this stage's binary for the run, unless the checkout has its own.
@@ -157,10 +196,12 @@ elif "ops_tunnel.py" in words:
     print(json.dumps(dict(url="http://127.0.0.1:1/", stub=True)))
 else:
     print("stub")
+sys.exit({code} if {program!r} == "python3" else 0)
 '''
 
 # Each invocation: the entry point that decides it, its arguments, and its standard input. `metrics page`, `review` and
-# `quality-gate` are new: before their stage they run the scripts they replace (tests/test_*_engines.py).
+# `quality-gate` are new: before their stage they run the scripts they replace (tests/test_*_engines.py). A fourth item
+# is the stub python3's exit status, so that a changed exit status shows too.
 INVOCATIONS = [
     ("controller", ["rpc"], {"schema": 1, "op": "status", "args": {}}),
     ("controller", ["rpc"], {"schema": 1, "op": "record", "args": {"kind": "ticket", "id": "x"}, "request": "r-1"}),
@@ -182,12 +223,20 @@ INVOCATIONS = [
     ("gateway", ["gateway", "identity", "--home", "client"], None),
     ("operator", ["factory", "agent", "--help"], None),
     ("operator", ["factory", "agent", "install"], None),
+    ("controller", ["status"], None, 2),
+    ("ci", ["ci", "collect", "--project", "garden", "--repository-id", "37"], None, 2),
+    ("ci", ["ci", "observe", "Sample/Garden", "--project", "garden", "--objective", "speed", "--record"], None, 1),
+    ("enroll", ["enroll", "--local", "Builder/Garden"], None, 2),
+    ("enroll", ["enroll", "--bogus"], None, 1),
+    ("session", ["session", "start", "--ticket", "T-1"], None, 2),
+    ("gateway", ["gateway", "identity", "--home", "client"], None, 2),
+    ("operator", ["factory", "agent", "install"], None, 2),
 ]
 
 
 def handed(binary, invocation, scratch):
     """What `binary` does for one invocation with stubs for python3 and ssh: its output, and what the stubs saw."""
-    entry, args, stdin = invocation
+    entry, args, stdin, code = (*invocation, 0)[:4]
     shutil.rmtree(scratch, ignore_errors=True)
     stubs, home, work = scratch / "stubs", scratch / "h/.millwright", scratch / "work"
     for d in (stubs, home, work):
@@ -197,7 +246,7 @@ def handed(binary, invocation, scratch):
     subprocess.run(["git", "init", "-q"], cwd=work, check=True)
     for program in ("python3", "ssh"):
         path = stubs / program
-        path.write_text(STUB.format(python=sys.executable, program=program))
+        path.write_text(STUB.format(python=sys.executable, program=program, code=code))
         path.chmod(0o755)
     env = dict(PATH=f"{stubs}:{os.environ['PATH']}", HOME=str(scratch / "h"), MW_HOME=str(home),
                STUB_LOG=str(scratch / "log"))
@@ -228,7 +277,7 @@ def published_check(stage, candidate, published):
             new = handed(candidate, invocation, Path(tmp) / f"{n}-candidate")
             records = [f for f, _ in new["files"] if "engine-fallbacks" in f]
             if old != new or records:
-                failed.append(" ".join(invocation[1]))
+                failed.append(" ".join(invocation[1]) + (f" (python3 exits {invocation[3]})" if invocation[3:] else ""))
                 print(f"Differs from the published binary: {invocation[1]}\n published {json.dumps(old)}\n "
                       f"candidate {json.dumps(new)}", flush=True)
     checked = sum(1 for i in INVOCATIONS if i[0] in off)
@@ -334,12 +383,19 @@ def install_published(folder):
         sys.path.pop(0)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    print(previous.previous(folder, previous.selected()))
+    selection = previous.selected()
+    binary = previous.previous(folder, selection)
+    (folder / "revision").write_text(selection[1]["revision"] + "\n")
+    print(binary)
 
 
 def main(args):
     if args == ["list"]:
         print(json.dumps(stages()))
+    elif len(args) == 2 and args[0] == "matrix":
+        print(json.dumps(matrix(args[1])))
+    elif len(args) == 4 and args[0] == "cut" and args[1] in GROUPS:
+        cut(args[1], args[2], Path(args[3]))
     elif len(args) == 2 and args[0] == "published":
         install_published(args[1])
     elif len(args) in (2, 4) and args[0] == "run" and args[1] in GROUPS:

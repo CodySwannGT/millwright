@@ -15,12 +15,12 @@
     "engine-rs/mw-engine/vectors/(casefold|corpus|gen|generate|pylib|printable|tables)\\.py",
     "engine-rs/mw-engine/vectors/text\\.json",
     "engine-rs/mw-engine/tests/vectors/(common|unicode|unicode_tables)\\.py",
-    "engine-rs/(PORTING\\.md|ported\\.json|routed\\.json)|Cargo\\.toml|Cargo\\.lock|\\.gitignore|src/.*|tests/engine_switch\\.rs|tests/helper\\.py",
+    "engine-rs/(PORTING\\.md|ported\\.json|routed\\.json)|Cargo\\.toml|Cargo\\.lock|THIRD_PARTY\\.md|\\.gitignore|src/.*|tests/engine_switch\\.rs|tests/helper\\.py",
     "\\.github/.*",
     "docs/changelog\\.json",
     "engine-rs/mw-engine/tests/sources\\.rs",
     "engine-rs/(LANDING\\.md|landing\\.json|stage)|engine-rs/mw-engine/build\\.rs|docs/engine\\.md",
-    "tests/(test_[a-z_]+_engines|checkout_ci_collect_engines)\\.py|tests/test_code_review\\.py|docs/(code-review|feedback|guidance-facts|quality)\\.md|README\\.md"
+    "tests/test_(evidence|review|quality_gate)_engines\\.py|tests/test_code_review\\.py|docs/(code-review|feedback|guidance-facts|quality)\\.md|README\\.md"
    ]
   },
   {
@@ -189,7 +189,8 @@
    "name": "commands",
    "modules": [],
    "files": [
-    "tests/preview_tunnel\\.rs"
+    "tests/preview_tunnel\\.rs",
+    "tests/test_(ci|enroll|session|gateway|gateway_remote|operator)_engines\\.py|tests/checkout_ci_collect_engines\\.py"
    ],
    "entries": [
     "tunnel",
