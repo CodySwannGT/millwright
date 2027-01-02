@@ -917,9 +917,20 @@ def platform_action(c, op, a):
         cmd.extend(["--feed", a["feed"], "--channel", a.get("channel", "stable")])
         if a.get("stage_only"):
             cmd.append("--stage-only")
-    p = subprocess.run(cmd, capture_output=True, timeout=180)
-    require(p.returncode == 0, "UPDATE_HELD", "inspect independent recovery.py status and verify signed feed")
-    return json.loads(p.stdout)
+    try:
+        # Longer than release.py can take for its repeated full checks.
+        p = subprocess.run(cmd, capture_output=True, timeout=360)
+    except subprocess.TimeoutExpired as e:
+        raise Error("UPDATE_HELD", "installer_cut_off: no answer in 360 seconds",
+                    "Run recovery.py recover, then read platform status.") from e
+    if p.returncode == 0:
+        return json.loads(p.stdout)
+    try:
+        why = json.loads(p.stdout)["held"]
+        raise Error("UPDATE_HELD", why["cause"] + ": " + why["detail"], why["next"])
+    except (KeyError, TypeError, ValueError) as e:
+        raise Error("UPDATE_HELD", "unexpected: the installer ended without a reason",
+                    "Read platform status, then run recovery.py install to see its own message.") from e
 
 
 def handle(c, op, a):

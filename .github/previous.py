@@ -1,4 +1,5 @@
-"""Open durable work across a real upgrade and rollback, using only the two installed CLIs."""
+"""Open durable work across a real upgrade and rollback, using only the two installed CLIs. Then have the published one
+take in the candidate's source, as a release does when it has the published program build the next one."""
 
 import hashlib
 import http.client
@@ -13,6 +14,7 @@ import tempfile
 import time
 
 ROOT = Path.cwd().resolve()
+SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 try:
     from factory_common import SIGNER
@@ -107,8 +109,9 @@ def client(binary, home):
         try:
             reply = json.loads(result.stdout)
         except ValueError:
-            raise AssertionError((home.name, op, "invalid reply", result.returncode)) from None
-        require(result.returncode == 0 and reply["ok"] is True, (home.name, op, reply.get("reason"), result.returncode))
+            raise AssertionError((home.name, op, "invalid reply", result.returncode, None)) from None
+        require(result.returncode == 0 and reply["ok"] is True,
+                (home.name, op, reply.get("reason"), result.returncode, reply.get("message")))
         return reply["result"]
 
     return call
@@ -367,6 +370,61 @@ def exercise(root, old, new):
     print("Rejected a candidate that read verifying as ready", flush=True)
 
 
+def source(root, old, published):
+    """The published program commits everything that changed since its own version, or names the file that it refuses."""
+    repo = root / "source.git"
+    run("git", "init", "-q", "--bare", "-b", "main", repo)
+
+    def get():
+        try:
+            run("git", "-C", repo, "fetch", "-q", "--depth", "1", update_host.RELEASES.removesuffix("/releases/"),
+                published + ":refs/heads/main")
+            return True
+        except subprocess.SubprocessError as error:
+            raise OSError(f"git fetch: {error}") from None
+
+    download("its source", get)
+    run("git", "-C", repo, "fetch", "-q", "--depth", "1", SOURCE.as_uri(), "HEAD:refs/heads/candidate")
+    diff = ("git", "-C", repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames")
+    paths = run(*diff, "--name-only", "-z", "main", "candidate", "--").split("\0")[:-1]
+    if not paths:
+        print("Nothing changed since the published version, so there is nothing to take in", flush=True)
+        return
+    patch = subprocess.run([*diff, "--binary", "main", "candidate", "--"], stdout=subprocess.PIPE, check=True, timeout=120)
+    try:
+        patch = patch.stdout.decode()
+    except UnicodeDecodeError as error:
+        before = patch.stdout[:error.start].rpartition(b"\ndiff --git ")[2].partition(b"\n")[0].decode(errors="replace")
+        raise AssertionError("not UTF-8, so a release could not hand it over: " + before) from None
+    take = client(old, root / "source")
+    take("setup")
+    take("project.adopt", id="source", repos={"app": str(repo)}, policy={"static_only": True})
+
+    def commit(title, paths, patch):
+        ticket = take("ticket.submit", project="source", title=title, scope=["app/" + path for path in paths], authorized=True,
+                      acceptance=[title], verification={title: dict(path="app/" + paths[0], equals="")}, edits=[{"app": patch}])
+        return take("run", ticket=ticket["id"], until="commit")
+
+    # Built here, so that this file does not hold what the published program refuses.
+    planted = "ghp" + "_" + digest(b"planted")[:36]
+    try:
+        commit("Plant a credential", ["planted.txt"], "diff --git a/planted.txt b/planted.txt\nnew file mode 100644\n"
+               "--- /dev/null\n+++ b/planted.txt\n@@ -0,0 +1 @@\n+" + planted + "\n")
+    except AssertionError as error:
+        require(error.args[0][1:] == ("run", "private_file", 1, "planted.txt"), error.args)
+    else:
+        raise AssertionError("the published program took in a planted credential")
+    print("The published program refused a planted credential", flush=True)
+    try:
+        commit("Take in this source", paths, patch)
+    except AssertionError as error:
+        _, _, reason, _, message = error.args[0]
+        print(f"::error::The published program refuses this source ({reason}): {message}. A release would stop here. Change what "
+              "it refuses. A new rule in this source does not help, because the published program does not have it yet.", flush=True)
+        raise
+    print("The published program took in the", len(paths), "files that changed since its version", flush=True)
+
+
 def main():
     started = time.monotonic()
     candidate, current = installed(ROOT)
@@ -374,7 +432,10 @@ def main():
         require(current["revision"] == os.environ["GITHUB_SHA"], "wrong candidate commit")
     selection = selected()
     prior = selection[1]
-    require(prior["revision"] != current["revision"] and prior["sha256"] != current["sha256"], "same build twice")
+    if prior["revision"] == current["revision"]:
+        print("This is the source of the published release", prior["version"], "itself. There is no change to check.", flush=True)
+        return
+    require(prior["sha256"] != current["sha256"], "same build twice")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         old = previous(root, selection)
@@ -382,6 +443,7 @@ def main():
         print("Candidate", current["version"], current["revision"], current["sha256"], flush=True)
         prepared = time.monotonic()
         exercise(root, old, candidate)
+        source(root, old, prior["revision"])
         finished = time.monotonic()
         require(installed(old.parents[1]) == (old, prior), "previous installation changed")
         require(installed(ROOT) == (candidate, current), "candidate installation changed")

@@ -25,8 +25,9 @@ HELD = {
                            "normally. Inspect the controller log before then.",
     "pinned_by_rollback": "Someone rolled this factory back by hand. To follow releases again, preview factory "
                           "updates {name} --on.",
-    "release_refused": "The newest release did not pass its checks beside the running one. It is tried again daily. "
-                       "Read journalctl --user -u 'millwright-updates*' on the host.",
+    "release_refused": "The newest release did not pass its checks beside the running one. It is tried again daily, "
+                       "and once sooner if a check was only cut off. Read why in factory updates {name}, or "
+                       "journalctl --user -u 'millwright-updates*' on the host.",
     "release_withdrawn": "The newest published release is older than one this factory refused. The next one installs "
                          "normally.",
     "backup_overdue": "Fix the application backup. Updates wait for one from the last day.",
@@ -79,7 +80,7 @@ def readiness(name, row):
     if row["state"] == "missing":
         return (False, "unsupported_release", "Upgrade this factory once. Later releases then install themselves.",
                 "agent", "partial", {})
-    extra = {k: row[k] for k in ("installed", "latest", "checked", "updated", "deferred") if k in row}
+    extra = {k: row[k] for k in ("installed", "latest", "checked", "updated", "deferred", "why") if k in row}
     eligibility = row.get("eligibility", {})
     if eligibility:
         extra["eligibility"] = {k: eligibility[k] for k in ("state", "waiting", "declined") if k in eligibility}
