@@ -12,6 +12,7 @@ from core import canonical, digest, now, require, safe
 import blind_checks
 import faults
 import machine_room
+import spend_cap
 import upstream
 from ops import pending_publications, write
 
@@ -443,6 +444,7 @@ def investigate(c, policy, deep):
         report["never_pass"] = blind
     if waits := upstream.report(c):
         report["not_sent"] = waits
+    report.update(spend_cap.told(c))
     report["machine"] = machine_room.report(c)
     return report
 
