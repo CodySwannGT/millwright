@@ -227,6 +227,11 @@ class Agents(Case):
             self.agent("two")
             self.assertEqual(start(), ("two", "another agent could not finish this ticket"))
         self.assertEqual(work.explain(self.c, self.of("1"), preview=True)["route"]["because"], turns)
+        # Whoever lists the agents on the ticket has given an order, and that stays.
+        self.agent("one")
+        for order in (["two", "one"], ["one", "two"]):
+            self.c.put("ticket", self.of("1")["id"], dict(self.of("1"), profiles=order))
+            self.assertEqual([start() for _ in range(2)], [(order[0], "nothing else sets them apart, and the ticket lists it first")] * 2)
 
     def limited(self, *keys, **fields):
         """A factory that runs by itself, with one agent and a ticket for each key."""

@@ -221,7 +221,8 @@ def check_storage(c, attempt_id, paths):
 # What an agent can be ahead of the next best with, in this order.
 AHEAD = ("it could also work on the change if that is needed", "the chosen routing puts it first",
          "another agent could not finish this ticket", "it did better in a comparison",
-         "the numbers entered for the agents favor it", "nothing else sets them apart, and its last start was longest ago")
+         "the numbers entered for the agents favor it", "nothing else sets them apart, and its last start was longest ago",
+         "nothing else sets them apart, and the ticket lists it first")
 
 
 def _starts(c, t, ledger):
@@ -332,7 +333,8 @@ def reserve(c, ticket, attempt_id, moves=False):
             c, t["project"], ledger, stratum, priors, None if mode == "adaptive" else learned,
             eligible if mode == "adaptive" and independent and weights[1] else None)
     rank = []
-    ended, starts = cut_off.runs(c, t), _starts(c, t, ledger)
+    listed = bool(c.get("ticket", t["id"], t).get("profiles"))  # Whoever lists the agents on the ticket has given an order.
+    ended, starts = cut_off.runs(c, t), {} if listed else _starts(c, t, ledger)
     for name, p in eligible.items():
         option = options[name]
         cost = priors[name]
@@ -355,7 +357,8 @@ def reserve(c, ticket, attempt_id, moves=False):
         if name in ended:
             option["not_finished"] = ended[name]
         # Should the change need an agent after all, one that may start then is at hand.
-        rank.append((bool(unpaid[name]), option["preference"], ended.get(name, 0), not preferred, score, starts.get(name, 0), len(rank), name))
+        rank.append((bool(unpaid[name]), option["preference"], ended.get(name, 0), not preferred, score, starts.get(name, 0),
+                     len(rank) if listed else 0, len(rank), name))
     name = min(rank)[-1]
     p = c.need("profile", name)
     bound = int(min(left["seconds"], left["compute"], p.get("timeout", 900)))

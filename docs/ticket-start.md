@@ -36,7 +36,7 @@ At each start the factory picks the one that is ahead in the first of these in w
 2. An agent that has not failed on this ticket comes before one that has.
 3. One that did better in a [comparison](economy.md).
 4. The numbers that you entered for the agents, such as `expected_cost`, and what is left of their `quota`. Nobody has to enter any.
-5. Otherwise they take turns. The one whose last start was longest ago is next, in any project. A new agent gets its share at once, and no more than that.
+5. Otherwise they take turns. The one whose last start was longest ago is next, in any project. A new agent gets its share at once, and no more than that. Only if the ticket itself lists its agents under `profiles`, the first one in that list is next.
 
 `explain` with `preview:true` says in `route.because` which of them decided, and `cost.list` has it for earlier starts.
 
