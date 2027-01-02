@@ -527,7 +527,8 @@ fn run() -> Result<bool> {
                     .args(["-I", "-B"])
                     .arg(root()?.join("engine/ops_tunnel.py"))
                     .args([&h, "start"]);
-                command(tunnel, &response["result"])?
+                // With sorted keys, as the binary handed it before it linked the engine's ordered maps.
+                command(tunnel, &engine::sorted(&response["result"]))?
             };
         }
         response

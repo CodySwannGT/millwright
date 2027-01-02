@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helper import BIN, ROOT, reproduced_python
+from helper import BIN, ROOT, entries_on, reproduced_python
 
 PROG = "millwright review"
 # exec, not runpy: argparse names the program after argv[0] only when __main__ has no module spec.
@@ -76,7 +76,8 @@ class ReviewEngines(unittest.TestCase):
 
     def case(self, *args, code=None, refused=False):
         ref, rs = self.both(*args)
-        if refused:
+        # Before its landing stage `millwright review` runs the script, which takes these values.
+        if refused and "review" in entries_on():
             # Values serde cannot hold exactly: both refuse, the binary as invalid_review_input.
             self.assertEqual((ref.returncode, ref.stdout, rs.returncode, rs.stdout, rs.stderr),
                              (1, b"", 1, b"", b"invalid_review_input\n"), args)
@@ -292,7 +293,10 @@ class ReviewEngines(unittest.TestCase):
             self.case(*args)
         # Abbreviations are not taken (the script's argparse took them).
         ref, rs = self.both("history", "r", "b", "h", "--prov", "p", "--effort", "high")
-        self.assertEqual(rs.returncode, 2)
+        if "review" in entries_on():
+            self.assertEqual(rs.returncode, 2)
+        else:
+            self.assertEqual((rs.returncode, rs.stdout), (ref.returncode, ref.stdout))
 
     def test_shim(self):
         """The old script now runs the binary, and keeps its own top-level usage."""

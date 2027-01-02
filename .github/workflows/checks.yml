@@ -143,6 +143,9 @@ jobs:
         with:
           python-version: "3.14.3"
           update-environment: false
+      # The quality gate parses JavaScript with the locked Babel parser, which an installed copy has (make build).
+      - name: Install the locked parser the quality gate uses
+        run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
       - name: Install the published release, as the upgrade check does
         id: published
         run: echo "binary=$(python3 -IB engine-rs/tools/stages.py published "$RUNNER_TEMP/published" | tail -n 1)" >> "$GITHUB_OUTPUT"

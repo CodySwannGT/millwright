@@ -10,7 +10,7 @@ stay readable JSON.
 `engine-rs/landing.json` lists the groups in order. `engine-rs/tools/landing.py` builds and measures
 each release:
 
-    python3 -I -B engine-rs/tools/landing.py PUBLISHED MAIN [HEAD] [--take-in BINARY] [--json FILE]
+    python3 -I -B engine-rs/tools/landing.py PUBLISHED MAIN [HEAD] [--take-in BINARY] [--json FILE] [--plan]
 
 PUBLISHED is the version the first release is compared with, MAIN the commit of main the branch last
 merged. The tool builds each release's tree from PUBLISHED plus the files of its group and the groups
@@ -21,6 +21,10 @@ engine/operations.py has no Rust owner and no reason in `unowned`, when an owned
 served, or when a release is over 10 MiB. With `--take-in`, the published program (an installed
 `bin/millwright`) takes in each release over the one before it, as previous.py has it take in a
 candidate, and must refuse nothing.
+
+The table of releases and each release's list of operations below are generated: landing.py writes
+them with `--plan`, between `<!-- landing.py: ... -->` markers, and fails when the lists at HEAD
+differ from what it derives. Sizes change with every commit, so they are rewritten, not checked.
 
 ## The stage
 
@@ -96,39 +100,41 @@ release N it is stages 1 to N. For each stage:
   the stage serves but Rust handed to Python, and one served before its stage. It prints what Rust
   served and each decline by code, so the served lists below are checked against a run, not only
   derived;
-- the binary's `engine_switch` and `preview_tunnel` tests, whose expectations follow the stage;
-- every Python differential (`tests/test_*_engines.py`, `checkout_ci_collect_engines`);
+- the binary's `engine_switch` tests, whose expectations follow the stage, and from the commands
+  stage on `preview_tunnel`, which compares the tunnel's Rust with Python;
+- the Python differentials (`tests/test_*_engines.py`, `checkout_ci_collect_engines`) of each entry
+  point the stage switches on, and in every stage those of `metrics page`, `review` and `quality-gate`:
+  before their stage these new commands run the scripts they replace, which is what their
+  differentials compare the binary with (`entries_on` in tests/helper.py asks the binary what is on);
 - each entry point the stage leaves off, against the published binary with stub `python3` and `ssh`:
-  the same output, the same arguments, input and umask handed to Python, the same files, and no record;
+  the same output, the same arguments, input and umask handed to Python, the same files, and no record.
+  An older command that is off has no Rust to compare, so this is its check, with real arguments as
+  well as `--help`;
 - in the operations stage, an archive made by that stage restored by the stage before, and the reverse.
 
 "Cut from a green commit" therefore covers the configuration each release actually ships.
 
-**What it costs.** One stage takes about an hour on t3os-1 (2 build jobs, fixtures one module at a time),
-nearly all of it the 156 shadow fixtures. Checks runs the stages as parallel jobs, two modules at once,
-so on `rust/scripts` a run takes about as long as one stage longer than before, about one stage's time (measured below), and
-uses about nine stages' worth of runner time. The jobs run only for branches named `rust/...`,
-`landing/...` or `all-tests/rust-...` and for pull requests from `rust/` and `landing/` branches
-(`stage-list`'s condition). Main's other pull requests skip them, and `Build and smoke test` accepts
-the skip only when the list itself was skipped. So landing PRs are opened from `landing/N-GROUP`
-branches. The jobs go with the Python engine (#234 step 6).
+**What it costs.** Checks runs the stages as parallel jobs on hosted runners, two shadow modules at
+once (`MW_STAGE_JOBS`). In run 53261655256 the rest of Checks was done after 7 minutes; the nine stage
+jobs took 20 to 49 minutes each, nearly all of it the 156 shadow fixtures, and the earlier stages
+longest, because more requests go to Python there. So the stages add about **45 minutes** to a Checks
+run on `rust/scripts` (`Build and smoke test` waits for the slowest stage) and about **5 runner-hours**
+(298 minutes). On t3os-1, one module at a time with 2 build jobs, one stage takes about 90 minutes.
+A landing PR carries stages 1 to N, so release N adds the time of its slowest stage, the first.
+
+The jobs run only for branches named `rust/...`, `landing/...` or `all-tests/rust-...` and for pull
+requests from `rust/` and `landing/` branches (`stage-list`'s condition). Main's other pull requests
+skip them, and `Build and smoke test`, one of main's two required checks, accepts the skip only when
+the list itself was skipped. So they never slow an ordinary pull request, and landing PRs are opened
+from `landing/N-GROUP` branches. The jobs go with the Python engine (#234 step 6).
 
 ## The releases
 
-Sizes are MiB of the request previous.py sends. Measured at the branch's tree (35d0e3e5 before this text), against 1.40.66 (e77bc47a) and
-main 02bd02d0. guardrail_look is measured again when its port is done.
+<!-- landing.py: table -->
+(generated)
+<!-- /landing.py -->
 
-| # | Stage | Over the release before | Over the one before that | Files | Entry points switched on | Operations served from here |
-|---|---|---|---|---|---|---|
-| 1 | foundation | 7.04 | 7.04 | 253 | – | 0 |
-| 2 | platform | 1.49 | 8.52 | 60 | controller, embed | 27 |
-| 3 | delivery | 5.45 | 6.94 | 106 | – | 51 |
-| 4 | economy | 2.64 | 8.09 | 77 | – | 73 |
-| 5 | quality | 6.10 | 8.74 | 130 | – | 77 |
-| 6 | commands | 0.00 | 6.10 | 1 | tunnel, metrics_page, review, quality_gate, ci, enroll, session, gateway, operator | 0 |
-| 7 | work | 1.08 | 1.08 | 51 | – | 43 |
-| 8 | operations | 7.31 | 8.39 | 73 | – | 24 |
-| 9 | guardrail_look | 0.00 | 7.31 | 1 | – | 0 |
+guardrail_look is measured again when its port is done.
 
 Operations that no release serves in Rust, with the reason (landing.json `unowned`):
 - `lanes.*` (10 operations): delivery lanes (engine/lanes.py, lane_policy.py, lane_inventory.py). A
@@ -150,7 +156,9 @@ exactly as in 1.40.66, with nothing recorded. The new commands `metrics page`, `
 `quality-gate` run the scripts they will replace. `millwright engine` exists and says that this release
 runs everything on Python.
 
-**Operations served (generated by landing.py):** none.
+<!-- landing.py: ops foundation -->
+(generated)
+<!-- /landing.py -->
 
 ### 2. Platform
 
@@ -158,9 +166,9 @@ runs everything on Python.
 answers and stored bytes, and hands the others to Python before any effect, with a line in the private
 fallback record. `millwright engine --set python` sends everything back to Python at once.
 
-**Operations served (generated by landing.py):** `access.grant`, `access.revoke`, `audit.verify`, `capability.bind`, `capability.inventory`, `capability.observe`, `evidence`, `help`, `list`, `logs`, `outside.allow`, `outside.ask`, `outside.list`, `outside.open`, `outside.projects`, `outside.revoke`, `outside.tickets`, `platform.notes`, `preview`, `profile.inspect`, `profile.probe`, `profile.put`, `record`, `shell.clone`, `workspace.list`, `workspace.recover`, `workspace.storage`.
-Owned here, but always Python's (`Decline::PythonOnly`): `worker.capacity`, `worker.chunk`.
-Owned here, but only restricted workers send them, so Python serves them: `worker.checkout`, `worker.heartbeat`, `worker.pull`, `worker.return`.
+<!-- landing.py: ops platform -->
+(generated)
+<!-- /landing.py -->
 
 **Depends on:** the foundation.
 
@@ -170,7 +178,9 @@ Owned here, but only restricted workers send them, so Python serves them: `worke
 operations whose owner records metrics wait for release 4, and `git.connect`, `git.fetch` and
 `git.publish` for release 7.
 
-**Operations served (generated by landing.py):** `check.baseline`, `check.edit`, `check.exception`, `check.plan`, `check.post_deploy`, `check.run`, `check.show`, `environment.attest`, `environment.native`, `environment.plan`, `environment.prepare`, `environment.reset`, `environment.stop`, `execution.compare`, `execution.configure`, `execution.plan`, `execution.sandbox`, `git.commit`, `git.land`, `git.pr`, `git.prepare`, `git.prune`, `github.disable`, `github.inventory`, `github.setup`, `github.status`, `notes.compensate`, `notes.draft`, `notes.feed`, `notes.publish`, `operation.plan`, `project.extend`, `release.cancel_unsent`, `release.correct`, `release.entitle`, `release.gateway`, `release.history`, `release.list`, `release.observe`, `release.preview`, `release.readback`, `release.reconcile`, `release.request`, `release.revoke`, `release.rollback`, `release.run`, `release.stop`, `review.record`, `review.request`, `review.status`, `schema.evolve`.
+<!-- landing.py: ops delivery -->
+(generated)
+<!-- /landing.py -->
 
 **Depends on:** the foundation. `github_actions` calls metrics (release 4); `publication` calls
 quality and work (release 7).
@@ -183,7 +193,9 @@ call `handoff.note`. Some requests here reach an operation of a later release pa
 with a due lesson reaches `ticket.submit` (release 7) through `maintain` and `discover_reviews`. Such a
 request goes to Python before any effect (`held`), or fails closed after one; the stage run shows which.
 
-**Operations served (generated by landing.py):** `capacity.import`, `capacity.measure`, `capacity.sample`, `capacity.set`, `cost.list`, `cost.policy`, `cost.results`, `cost.routes`, `cost.usage`, `diagnostic.capture`, `diagnostic.export`, `diagnostic.followup`, `diagnostic.replay`, `experiment.evaluate`, `experiment.expose`, `experiment.reverse`, `experiment.start`, `github.attempt`, `github.checks`, `github.comment`, `github.delivery`, `github.issue`, `github.merge`, `github.observe`, `github.report`, `github.reports`, `learning.add`, `learning.approve`, `learning.compare`, `learning.drift`, `learning.export`, `learning.identity`, `learning.pin`, `learning.propose`, `learning.publisher`, `learning.qualify`, `learning.receive`, `learning.register`, `learning.report`, `learning.run`, `learning.scan`, `learning.sharing`, `learning.status`, `learning.trust`, `metrics.allocate`, `metrics.catalog`, `metrics.compare`, `metrics.deployment`, `metrics.explain`, `metrics.export`, `metrics.history`, `metrics.identity`, `metrics.import`, `metrics.intervals`, `metrics.otlp`, `metrics.query`, `metrics.reconcile`, `metrics.record`, `metrics.scan`, `metrics.score`, `metrics.share`, `metrics.status`, `metrics.stops`, `metrics.timeline`, `metrics.trust`, `objective.record`, `objective.result`, `objective.set`, `quote`, `reproduce`, `routing.fit`, `routing.score`, `routing.study`.
+<!-- landing.py: ops economy -->
+(generated)
+<!-- /landing.py -->
 
 **Depends on:** delivery.
 
@@ -192,7 +204,9 @@ request goes to Python before any effect (`held`), or fails closed after one; th
 **For operators:** assurance, checks, decisions, feedback, guardrails (not the look), guidance,
 improvement, intake, intent, missions, the ontology, projects and quality.
 
-**Operations served (generated by landing.py):** `assurance.configure`, `assurance.plan`, `check.calibration`, `check.debt`, `check.periodic`, `check.predict`, `claim.record`, `context`, `decision.answer`, `decision.ask`, `decision.revise`, `discover`, `effort.abandon`, `effort.advance`, `effort.report`, `effort.resume`, `effort.start`, `feedback.plan`, `feedback.report`, `feedback.usage`, `friction.review`, `guardrail.assess`, `guardrail.choose`, `guardrail.correct`, `guidance.audit`, `guidance.selection`, `handoff.note`, `handoff.packet`, `improvement.next`, `improvement.plan`, `improvement.run`, `improvement.withdraw`, `intake.answer`, `intake.attempt`, `intake.begin`, `intake.compare`, `intake.finish`, `intake.grade`, `intake.note`, `intake.past`, `intake.propose`, `intake.repair`, `intake.settle`, `intake.sheet`, `intake.status`, `intake.tasks`, `intent.inspect`, `intent.reconcile`, `mission.portfolio`, `mission.retire`, `mission.scan`, `mission.set`, `mission.status`, `ontology.ask`, `ontology.impact`, `ontology.index`, `ontology.put`, `ontology.rebuild`, `ontology.search`, `ontology.validate`, `prd.coverage`, `prd.put`, `product.discover`, `project.adopt`, `project.create`, `project.inventory`, `project.policy`, `project.refresh`, `quality.evaluate`, `quality.guardrails`, `quality.inventory`, `quality.packs`, `quality.prove`, `quality.restore`, `quality.retire`, `quality.review`, `quality.scan`.
+<!-- landing.py: ops quality -->
+(generated)
+<!-- /landing.py -->
 
 **Depends on:** platform (`knowledge` calls `audit.verify`) and economy (`effort.*`, owned by
 `prospective`).
@@ -204,10 +218,14 @@ improvement, intake, intent, missions, the ontology, projects and quality.
 in the same process instead of starting Python. Each hands a command line it cannot reproduce to its
 script, before any effect. `ci history` stays a script until `scripts/ci_history.py` is ported.
 
-This release changes only the stage: the commands' code, tests and docs came with the foundation, and
-their differentials have compared them with their scripts in every stage since.
+This release changes only the stage: the commands' code, tests and docs came with the foundation. In
+every stage before it, the new commands' differentials compared the binary with their scripts, and
+each older command's hand-off to its script was compared with the published binary's. Its Checks runs
+every differential against the Rust.
 
-**Operations served (generated by landing.py):** none.
+<!-- landing.py: ops commands -->
+(generated)
+<!-- /landing.py -->
 
 **Depends on:** library code from platform, delivery, economy, quality and operations, which the
 differentials cover.
@@ -219,8 +237,9 @@ and `integrations.*`. `git.connect`, `git.fetch` and `git.publish` go live here.
 guardrails are looked at stays on Python until release 9. The service poll (`tick`) stays Python's in
 every release (`Decline::Timer`).
 
-**Operations served (generated by landing.py):** `callback`, `chat.notify`, `chat.receive`, `claim`, `commission`, `configure`, `dispatch`, `doctor`, `effects.reconcile`, `explain`, `export`, `foreman`, `git.connect`, `git.fetch`, `git.publish`, `history`, `integrations.configure`, `integrations.discover`, `integrations.handoff`, `integrations.plan`, `integrations.remove`, `integrations.send`, `integrations.status`, `integrations.sync`, `integrations.test`, `pause`, `recover`, `resume`, `run`, `signals.accept`, `signals.batch`, `signals.local`, `start.set`, `start.show`, `status`, `suspend`, `ticket.cancel`, `ticket.hold`, `ticket.refine`, `ticket.reject`, `ticket.revise`, `ticket.submit`, `ticket.timeline`.
-Owned here, but always Python's (`Decline::PythonOnly`): `tick`.
+<!-- landing.py: ops work -->
+(generated)
+<!-- /landing.py -->
 
 **Depends on:** delivery (`publication`) and quality (`ontology.index`).
 
@@ -233,8 +252,9 @@ release. The first risk in Rust here is `backup` and `restore`, so this stage's 
 archive with release 7 and release 7's with it. `doctor` (release 7) reaches `preflight` and `health`,
 and falls back until here.
 
-**Operations served (generated by landing.py):** `archive`, `backup`, `backup.receipt`, `backup.staged`, `credential.grant`, `credential.revoke`, `credential.use`, `health.configure`, `health.refresh`, `invite`, `join`, `migration.callback`, `offboard`, `platform.rollback`, `platform.status`, `preflight`, `project.migrate`, `provision`, `restore`, `restore.checked`, `schedule.record`, `update`, `worker.reach`, `worker.revoke`.
-Owned here, but always Python's (`Decline::PythonOnly`): `health`.
+<!-- landing.py: ops operations -->
+(generated)
+<!-- /landing.py -->
 
 **Depends on:** platform (`audit.verify`).
 
@@ -245,7 +265,9 @@ engine/guardrail_look.py, engine/check_history.py and the lanes (engine/lanes.py
 lane_inventory.py), with their vectors, shadows and differentials. Its size is measured when the ports
 are done; with release 8 it must stay under 10 MiB, which leaves about 2.6 MiB.
 
-**Operations served (generated by landing.py):** none.
+<!-- landing.py: ops guardrail_look -->
+(generated)
+<!-- /landing.py -->
 
 **Depends on:** all before.
 

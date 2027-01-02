@@ -1,6 +1,6 @@
 """Build the tree of each release in the Rust engine's landing series and measure it (engine-rs/LANDING.md).
 
-Usage: python3 -I -B engine-rs/tools/landing.py PUBLISHED MAIN [HEAD] [--take-in BINARY] [--json FILE]
+Usage: python3 -I -B engine-rs/tools/landing.py PUBLISHED MAIN [HEAD] [--take-in BINARY] [--json FILE] [--plan]
 
 PUBLISHED is the published version the first release is compared with, MAIN the commit of main the branch was last
 merged with, and HEAD the branch (default HEAD). Each release's tree is PUBLISHED with every file of its group and the
@@ -13,7 +13,11 @@ JSON with ASCII escapes. Every release must stay under TARGET over the release b
 so that a release can be skipped. With --take-in, the published program at BINARY (an installed `bin/millwright`) takes
 in each release as previous.py has it take in a candidate, and must refuse nothing. --json writes the table.
 
-Writes nothing but blobs, trees and commits to the object database, and a temporary index beside it.
+LANDING.md's table of releases and its lists of the operations each release serves are generated: the text between
+`<!-- landing.py: NAME -->` and `<!-- /landing.py -->`. The tool fails when HEAD's lists differ from what it derives.
+--plan rewrites those blocks of engine-rs/LANDING.md in the working tree, the table with the sizes just measured.
+
+Writes nothing else but blobs, trees and commits to the object database, and a temporary index beside it.
 """
 import json
 import os
@@ -33,6 +37,8 @@ TARGET = 10 * 2**20
 PYTHON_ONLY = {"health", "tick", "worker.capacity", "worker.chunk", "setup"}
 RESTRICTED = {"worker.pull", "worker.checkout", "worker.heartbeat", "worker.return"}
 TAKE_IN = "Take in this source"
+PLAN = "engine-rs/LANDING.md"
+BLOCK = re.compile(r"(<!-- landing\.py: ([a-z_ ]+) -->\n)(.*?)(<!-- /landing\.py -->)", re.S)
 
 
 def git(*args, data=None, env=None):
@@ -149,6 +155,47 @@ def served_by_release(groups, head, unowned):
     return added
 
 
+def mib(n):
+    return f"{n / 2**20:.2f}"
+
+
+def generated(rows, head, published, merged):
+    """LANDING.md's generated blocks: the table of releases, and for each release the operations it serves."""
+    table = [f"Sizes are MiB of the request previous.py sends, measured at {head[:12]} against {published[:12]} and "
+             f"main {merged[:12]}.", "",
+             "| # | Stage | Over the release before | Over the one before that | Files | Entry points switched on "
+             "| Operations served from here |", "|---|---|---|---|---|---|---|"]
+    for n, row in enumerate(rows, 1):
+        table.append(f"| {n} | {row['group']} | {mib(row['over_previous'])} | {mib(row['over_two_back'])} | "
+                     f"{row['files']} | {', '.join(row['entries']) or '–'} | {len(row['ops']['served'])} |")
+    blocks = {"table": "\n".join(table)}
+    for row in rows:
+        ops = row["ops"]
+        text = ["**Operations served:** " + (", ".join(f"`{o}`" for o in ops["served"]) or "none") + "."]
+        if ops["python"]:
+            text.append("Owned here, but always Python's (`Decline::PythonOnly`): "
+                        + ", ".join(f"`{o}`" for o in ops["python"]) + ".")
+        if ops["restricted"]:
+            text.append("Owned here, but only restricted workers send them, so Python serves them: "
+                        + ", ".join(f"`{o}`" for o in ops["restricted"]) + ".")
+        blocks["ops " + row["group"]] = "\n".join(text)
+    return blocks
+
+
+def plan_text(text, blocks, table=True):
+    """`text` with its generated blocks replaced; the table only if `table`."""
+    found = [m.group(2) for m in BLOCK.finditer(text)]
+    if sorted(found) != sorted(blocks):
+        raise SystemExit(f"Landing: LANDING.md's generated blocks are {sorted(found)}, not {sorted(blocks)}")
+
+    def one(m):
+        if m.group(2) == "table" and not table:
+            return m.group(0)
+        return m.group(1) + blocks[m.group(2)] + "\n" + m.group(4)
+
+    return BLOCK.sub(one, text)
+
+
 def take_in(binary, published, commit, folder):
     """previous.py's `source`: the published program commits the change from `published` (the release before) to
     `commit` in a project of its own, or names what it refuses."""
@@ -175,6 +222,9 @@ def take_in(binary, published, commit, folder):
 
 def main(argv):
     options = {}
+    if "--plan" in argv:
+        argv.remove("--plan")
+        options["--plan"] = True
     for flag in ("--take-in", "--json"):
         if flag in argv:
             at = argv.index(flag)
@@ -252,6 +302,16 @@ def main(argv):
         print(f"What the last release leaves out of {head[:12]}: {len(rest)} files, main's own changes since {published[:12]}")
     if "--json" in options:
         Path(options["--json"]).write_text(json.dumps(rows, indent=1) + "\n")
+    blocks = generated(rows, head, published, merged)
+    if "--plan" in options:
+        path = ROOT / PLAN
+        path.write_text(plan_text(path.read_text(), blocks))
+        print(f"Wrote the table and the operation lists of {PLAN}")
+    else:
+        text = git("cat-file", "blob", f"{head}:{PLAN}").decode()
+        if plan_text(text, blocks, table=False) != text:
+            raise SystemExit(f"Landing: the operation lists of {PLAN} at {head[:12]} are not what it serves: "
+                             "run with --plan")
     if "--take-in" in options:
         for base, row in zip([published] + [r["commit"] for r in rows], rows):
             with tempfile.TemporaryDirectory() as folder:
