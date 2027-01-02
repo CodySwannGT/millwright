@@ -61,10 +61,8 @@ def marker(path, deadline):
 
 def settle(mtime, now=time.time, sleep=time.sleep):
     """Wait until the marker is SETTLE_S old by the wall clock. A marker dated in the future waits SETTLE_S at most."""
-    while True:
-        left = min(SETTLE_S, mtime + SETTLE_S - now())
-        if left <= 0:
-            return
+    deadline = min(mtime, now()) + SETTLE_S
+    while (left := deadline - now()) > 0:
         sleep(left)
 
 
