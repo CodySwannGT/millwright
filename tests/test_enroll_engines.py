@@ -306,6 +306,8 @@ class Enroll(unittest.TestCase):
             ["--factory", "fab", web, "--preserve-assets", str(self.template.parent / "p/factory.json")],
             ["--factory", "fab", web, "--preserve-assets", str(self.template.parent / "p/none.json")],
             ["--factory", "fab", web, "--issue-ownership", "shared", "--approve", "0" * 64],
+            ["--factory", "fab", web, "--policy", str(self.template.parent / "p/none.json")],
+            ["--factory", "fab", web, "--policy", ""],
         ]
         for argv in cases:
             with self.subTest(argv=argv):
@@ -362,6 +364,34 @@ class Enroll(unittest.TestCase):
         self.assertEqual(results[2]["result"]["state"], "enrolled", results[2])
         self.assertTrue(results[3]["result"]["replayed"])
         self.assertEqual(results[6]["reason"], "ownership_mismatch")
+
+    def test_adding_a_repository_to_a_project(self):
+        self.build()
+        web = self.p / "repos/web"
+        self.enroll_in_template("--factory", "fab", str(web), "--project", "shop")
+        (self.p / "policy.json").write_text('{"static_only": true}')
+        (self.p / "list.json").write_text("[1]")
+        self.keep()
+        p = self.template.parent / "p"
+        add = ["--add", "--factory", "fab", "--project", "shop", f"Tools={p / 'repos/tools'}"]
+        results = self.same(
+            add, [*add, "--check"], [*add, "--approve", "f" * 64],
+            lambda out: [*add, "--approve", digest(out[0])],
+            lambda out: [*add, "--approve", digest(out[0])], [*add, "--check"])
+        self.assertEqual(results[0]["result"]["observed"]["state"], "new", results[0])
+        self.assertEqual(results[2]["reason"], "approval_mismatch")
+        self.assertTrue(results[4]["result"]["replayed"], results[4])
+        with_policy = [*add, "--policy", p / "policy.json"]
+        self.same(with_policy, lambda out: [*with_policy, "--approve", digest(out[0])])
+        for argv in ([*add, "--policy", p / "list.json"], [*add, "--policy", p / "none.json"],
+                     ["--add", "--factory", "fab", f"Tools={p / 'repos/tools'}"],
+                     ["--add", "--factory", "fab", "--project", "shop"],
+                     [*add, f"Web={p / 'repos/web'}"], [*add, "--issue-ownership", "shared"],
+                     [*add, "--workspace", p / "repos"], [*add, "--preserve-assets", p / "policy.json"],
+                     ["--add", "--factory", "fab", "--project", "-x", f"Tools={p / 'repos/tools'}"],
+                     ["--add", "--factory", "nope", "--project", "shop", f"Tools={p / 'repos/tools'}"]):
+            with self.subTest(argv=argv):
+                self.same(argv)
 
     def test_local_bootstrap_and_workspace(self):
         self.build(factory=False)
@@ -642,11 +672,13 @@ def digest(result):
 def normalize(out):
     """What may differ between two runs of the same steps: the controller a bootstrap creates (a
     random UUID, named here in order of appearance), its intelligence commit, and the name of the
-    temporary folders the packet is built and read in."""
+    temporary folders the packet is built and read in, and where a repository is staged."""
     text = out.decode() if isinstance(out, bytes) else out
     for key in VOLATILE:
         text = re.sub(rf'"{key}": "[0-9a-f]+"', f'"{key}": "*"', text)
     text = re.sub(r"/tmp[a-z0-9_]{8}(?![a-z0-9_])", "/tmp*", text)
+    # The controller stages a repository it adds to a project in one as well.
+    text = re.sub(r"/\.join-[a-z0-9_]{8}(?![a-z0-9_])", "/.join-*", text)
     names = {}
     text = re.sub(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", lambda m: names.setdefault(m[0], f"uuid{len(names)}"), text)
     return text.encode() if isinstance(out, bytes) else text

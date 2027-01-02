@@ -204,7 +204,11 @@ add("readback_scope", "readback_scope", [project, dict(active="x"), dict(id="r",
 
 # delivery (up to the first call into an unported module) and assess
 for name, p in {
+    # A project's gaps are a mapping from repository to why it could not be read. A list is
+    # malformed: Python fails on it with AttributeError, and Rust does the same.
     "gaps": dict(project, gaps=["x"]),
+    "gaps unread": dict(project, gaps={"x": "source_unavailable"}),
+    "gaps newer": dict(project, gaps={"x": "needs_a_newer_version"}),
     "remote not list": dict(project, policy=dict(remote_checks={})),
     "check id": dict(project, policy=dict(checks=[dict(id=1)])),
     "required": dict(project, policy=dict(required=[1])),
@@ -221,6 +225,7 @@ for name, (p, need, extra) in {
     "worker": (project, dict(kind="worker", id="local"), [system, ["worker", "local", w]]),
     "automation": (project, dict(kind="automation"), [["system", "instance", dict(system[2], paused=True)]]),
     "delivery": (dict(project, gaps=[1]), dict(kind="delivery"), [system]),
+    "delivery unread": (dict(project, gaps={"x": "source_unavailable"}), dict(kind="delivery"), [system]),
     "unsupported": (project, dict(kind="other"), []),
     "no kind": (project, {}, []),
 }.items():

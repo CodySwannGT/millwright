@@ -9,6 +9,9 @@ import stat
 from pathlib import Path
 
 from core import canonical, digest, now, require, safe
+import blind_checks
+import faults
+import machine_room
 from ops import pending_publications, write
 
 HOST_INTERVAL = 300
@@ -186,6 +189,8 @@ def sample(c, policy, job):
         sampled = (previous or {}).get("sampled", 0)
         capture = stamp - sampled >= HOST_INTERVAL or sampled > stamp
         c.wake_by((stamp if capture else sampled) + HOST_INTERVAL)
+        if capture:
+            machine_room.look(c, stamp)
         c.put("telemetry", "scheduler", dict(sha256=digest(data), bytes=len(data), time=stamp, last=digest(job),
                                              sampled=stamp if capture else sampled, idle=seen,
                                              host=host_sample(c.home) if capture else None))
@@ -386,6 +391,13 @@ def investigate(c, policy, deep):
             sync = c.get("sync", route["id"])
             if sync and not sync.get("complete"):
                 alerts.append(["sync_incomplete", route["id"]])
+    for r in c.all("objective_reading"):
+        if c.get("objective", r["id"], {}).get("rev") != r["revision"]:
+            continue
+        if r["state"] != "complete":
+            alerts.append(["observation_" + r["state"], r["id"], *([r["reason"]] if "reason" in r else [])])
+        if "newest_could_not_start" in r:
+            alerts.append(["newest_could_not_start", r["id"], r["newest_could_not_start"]])
     for r in c.all("attempt"):
         if r.get("state") == "active":
             worker = c.get("worker", r["worker"], {})
@@ -405,6 +417,8 @@ def investigate(c, policy, deep):
     for effect in c.all("effect"):
         if effect.get("state") == "uncertain":
             alerts.append(["effect_reconciliation", effect["id"]])
+    for row in faults.fresh(c, stamp):
+        alerts.append(["unexpected_error", row["kind"], row["of"], row["reason"], row["at"]])
     for r in c.all("reservation"):
         if r["status"] == "reserved" and c.get("attempt", r["id"], {}).get("state") != "active":
             alerts.append(["orphan_reservation", r["id"]])
@@ -423,6 +437,10 @@ def investigate(c, policy, deep):
     report = dict(alerts=alerts, last_scheduler_cycle=latest, runs=runs, terminal=terminals)
     if history:
         report["historical"] = history
+    # Not an alert: the factory is well, and alerts hold up its updates.
+    if blind := [dict(row, project=p["id"]) for p in c.all("project") for row in blind_checks.of(p.get("policy", {}))]:
+        report["never_pass"] = blind
+    report["machine"] = machine_room.report(c)
     return report
 
 

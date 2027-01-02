@@ -15,8 +15,8 @@
 
 use super::Owner;
 use super::{
-    economy, economy_trials, execution, friction, intent, knowledge, ops_lisa, reach, scopes,
-    standing, ticket_investigation, ticket_start, worker_policy,
+    economy, economy_trials, execution, faults, friction, intent, knowledge, ops_lisa, reach,
+    scopes, standing, ticket_investigation, ticket_start, worker_policy,
 };
 use crate::py;
 use mw_core::{canonical, digest};
@@ -546,7 +546,7 @@ pub fn submit(c: &mut Store, a: &Value, o: &Submit) -> Result<Value, Error> {
         identity = json!(dig(&json!(["release.request", identity, o.release]))?);
     }
     let episode = if truthy(&o.incident) {
-        identity.clone()
+        get_or(&o.incident, "episode", identity.clone())?
     } else {
         Value::Null
     };
@@ -684,7 +684,7 @@ pub fn submit(c: &mut Store, a: &Value, o: &Submit) -> Result<Value, Error> {
     t = py::merge(&t, stamp);
     t["forecast"] = economy::forecast(c, &t, None)?;
     if truthy(&o.incident) {
-        t["episode"] = identity.clone();
+        t["episode"] = episode.clone();
     }
     if truthy(&o.noticed_in) {
         t["noticed_in"] = at(&o.noticed_in, "id")?.clone();
@@ -852,13 +852,48 @@ fn room(c: &Store, started: &[Value]) -> Result<bool, Error> {
     })
 }
 
+/// `busy_here(c, at)`: whether a session or a check of this factory runs on this machine by
+/// itself.
+pub fn busy_here(c: &Store, when: i64) -> Result<bool, Error> {
+    for x in c.all("attempt")? {
+        if !eq(&get(&x, "state")?, &s("active")) {
+            continue;
+        }
+        if eq(&get(&x, "worker")?, &s("local")) && !truthy(&get(&x, "place")?) && working(&x)? {
+            return Ok(true);
+        }
+        // Its checks can run here also when the session itself does not. Reading every result
+        // there is would take long.
+        let t = record_or(c, "ticket", at(&x, "ticket")?, json!({}))?;
+        let mut keys: Vec<Value> = vec![get(&t, "candidate")?];
+        if let Value::Object(direct) = get_or(&x, "direct_checks", json!({}))? {
+            keys.extend(direct.keys().map(|k| json!(k)));
+        }
+        let mut seen: Vec<Value> = Vec::new();
+        for key in keys {
+            if key.is_null() || seen.contains(&key) {
+                continue;
+            }
+            seen.push(key.clone());
+            let proof = record_or(c, "proof", &key, json!({}))?;
+            if truthy(&proof) && checks(&proof, &json!(when))? && !truthy(&get(&proof, "place")?) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn checks(x: &Value, when: &Value) -> Result<bool, Error> {
+    Ok(eq(at(x, "state")?, &s("running"))
+        && py::lt(&py::sub(when, at(x, "updated")?)?, &json!(600))?)
+}
+
 /// `checking(c, at)`: the checks that run now. One that said nothing for ten minutes is over.
 pub fn checking(c: &Store, when: &Value) -> Result<Vec<Value>, Error> {
     let mut out = Vec::new();
     for x in c.all("proof")? {
-        if eq(at(&x, "state")?, &s("running"))
-            && py::lt(&py::sub(when, at(&x, "updated")?)?, &json!(600))?
-        {
+        if checks(&x, when)? {
             out.push(x);
         }
     }
@@ -960,22 +995,26 @@ pub fn check_where(
     reach::checker(c, &need(c, "project", project)?, t, &running)
 }
 
-/// `placement(c, p, t, worker, reads, moves)`: what keeps this machine from one more session, and
-/// the other machine that takes it instead.
-pub fn placement(
-    c: &mut Store,
-    p: &Value,
+/// `goes_out(t, worker, moves)`: whether this may run on another machine at all. A finished draft
+/// needs no session, and only `run` starts one by itself.
+pub fn goes_out(t: &Value, worker: &Value, moves: Option<bool>) -> Result<bool, Error> {
+    Ok(eq(worker, &s("local")) && moves != Some(false) && !drafted(t)?)
+}
+
+/// `occupied(c, t, worker, reads)`: which limits of this machine leave no place. Work that has
+/// begun and needs no agent any more asks only for these.
+pub fn occupied(
+    c: &Store,
     t: &Value,
     worker: &Value,
     reads: &mut QueueReads,
-    moves: Option<bool>,
-) -> Result<(Vec<String>, Option<Value>), Error> {
+) -> Result<Vec<String>, Error> {
     let sys = c.need("system", "instance")?;
     let w = need(c, "worker", worker)?;
     let active = reads.active(c)?;
     let mut here = Vec::new();
     for a in &active {
-        if !reach::out(a)? {
+        if !reach::out(a)? && !super::faults::rests(a)? {
             here.push(a);
         }
     }
@@ -1004,26 +1043,90 @@ pub fn placement(
             full.push(name.to_string());
         }
     }
-    // A finished draft needs no session, and only `run` starts one by itself.
-    if full.is_empty() || !local || moves == Some(false) || drafted(t)? {
-        return Ok((full, None));
-    }
-    let profiles = match ticket_start::workers(c, p, t)? {
+    Ok(full)
+}
+
+/// `placement(c, p, t, worker, reads, moves)`: what keeps this machine from one more session, and
+/// the other machine that takes it instead.
+pub fn placement(
+    c: &mut Store,
+    p: &Value,
+    t: &Value,
+    worker: &Value,
+    reads: &mut QueueReads,
+    moves: Option<bool>,
+) -> Result<(Vec<String>, Option<Value>), Error> {
+    let names = match ticket_start::workers(c, p, t)? {
         Some(agents) => Value::Array(agents),
         None => economy::options(t)?,
     };
-    let place = reach::free(c, p, t, &profiles, &active)?;
+    let active = reads.active(c)?;
+    // The limit belongs to the login of this machine. Another one has its own.
+    let rest = if eq(worker, &s("local")) {
+        super::agent_limit::waiting(c, &names, Some(&active))?
+    } else {
+        Value::Null
+    };
+    let mut full = Vec::new();
+    if truthy(&rest) {
+        full.push(reason_text(at(&rest, "reason")?)?);
+    }
+    full.extend(occupied(c, t, worker, reads)?);
+    let place = if !full.is_empty() && goes_out(t, worker, moves)? {
+        reach::free(c, p, t, &names, &active)?
+    } else {
+        None
+    };
     Ok((full, place))
 }
 
-/// `agents_resting(c, t, attempts)`: why no agent of this ticket may start now, and when one may.
-pub fn agents_resting(c: &Store, t: &Value, attempts: Option<&[Value]>) -> Result<Value, Error> {
-    let crew = ticket_start::workers(c, &need(c, "project", at(t, "project")?)?, t)?;
-    match crew {
-        Some(crew) if crew.is_empty() => Ok(Value::Null),
-        Some(crew) => super::agent_limit::waiting(c, &Value::Array(crew), attempts),
-        None => super::agent_limit::waiting(c, &economy::options(t)?, attempts),
+/// `staffed(c, t, place)`: the ticket as the router gets it: only the agents that can work where
+/// it goes.
+pub fn staffed(c: &mut Store, t: &Value, place: Option<&Value>) -> Result<Value, Error> {
+    let crew = ticket_start::staffed(c, t)?;
+    let Some(place) = place.filter(|p| truthy(p)) else {
+        return Ok(crew);
+    };
+    let mut able = Vec::new();
+    for x in py::iterate(&economy::options(&crew)?)? {
+        if reach::takes(c, place, &x)? {
+            able.push(x);
+        }
     }
+    // Without a list the router would take the agent that the ticket names.
+    require(!able.is_empty(), "no_agent", "")?;
+    Ok(py::merge(
+        &crew,
+        json!({"place": at(place, "id")?, "profiles": able}),
+    ))
+}
+
+/// `rested(c, t)`: when an agent of this ticket is tried again, here or on a machine that has its
+/// pause.
+pub fn rested(c: &Store, t: &Value) -> Result<Value, Error> {
+    let p = need(c, "project", at(t, "project")?)?;
+    let names = match ticket_start::workers(c, &p, t)? {
+        Some(crew) => Value::Array(crew),
+        None => economy::options(t)?,
+    };
+    let rest = super::agent_limit::waiting(c, &names, None)?;
+    let here = if truthy(&rest) {
+        get(&rest, "until")?
+    } else {
+        Value::Null
+    };
+    let there = if goes_out(t, &s("local"), None)? {
+        reach::again(c, &p, t, &names)?.unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
+    let mut best = Value::Null;
+    for x in [here, there] {
+        if truthy(&x) && (best.is_null() || py::lt(&x, &best)?) {
+            best = x;
+        }
+    }
+    Ok(best)
 }
 
 /// `os.cpu_count() or 1`: CPython asks `sysconf(_SC_NPROCESSORS_ONLN)`.
@@ -1154,7 +1257,7 @@ pub fn blockers_moving(
             }
         }
     }
-    if truthy(at(&p, "gaps")?) {
+    if !super::project_extend::unread(&p)?.is_empty() {
         reasons.push("incomplete_inventory".into());
     }
     // An examination changes nothing in the project. What limits or judges a change does not apply
@@ -1401,21 +1504,6 @@ pub fn blockers_moving(
             reasons.push("profile_denied".into());
         }
     }
-    if !crew.as_ref().is_some_and(|w| w.is_empty()) && eq(worker, &local) {
-        let names = match &crew {
-            Some(crew) => Value::Array(crew.clone()),
-            None => economy::options(t)?,
-        };
-        let names = if truthy(&names) {
-            names
-        } else {
-            economy::options(t)?
-        };
-        let rest = super::agent_limit::waiting(c, &names, Some(&active))?;
-        if truthy(&rest) {
-            reasons.push(reason_text(at(&rest, "reason")?)?);
-        }
-    }
     let (crowded, place) = placement(c, &p, t, worker, reads, moves)?;
     if place.is_none() {
         reasons.extend(crowded);
@@ -1643,12 +1731,24 @@ pub fn explain(
     preview: bool,
     reads: Option<&mut QueueReads>,
 ) -> Result<Value, Error> {
-    let mut reasons = blockers(c, t, true, &s("local"), false, reads)?;
+    let mut reads = reads;
+    let mut reasons = blockers(c, t, true, &s("local"), false, reads.as_deref_mut())?;
     let mut route = Value::Null;
+    let place = if reasons.is_empty() {
+        let p = c.need_value("project", at(t, "project")?)?;
+        let mut own = QueueReads::default();
+        let reads = match reads {
+            Some(r) => r,
+            None => &mut own,
+        };
+        placement(c, &p, t, &s("local"), reads, None)?.1
+    } else {
+        None
+    };
     if reasons.is_empty() && preview {
         // Evaluate the same admission transaction without retaining a reservation or learning updates.
         exec(c, "SAVEPOINT explain_route")?;
-        let booked = match ticket_start::staffed(c, t) {
+        let booked = match staffed(c, t, place.as_ref()) {
             Ok(staffed) => economy::reserve(c, &staffed, &uid()),
             Err(e) => Err(e),
         };
@@ -1745,6 +1845,11 @@ pub fn explain(
                 super::cut_off::meaning(cut)
             ));
             continue;
+        } else if r == "suspended" && eq(&get(t, "cause")?, &s(super::blind_checks::CAUSE)) {
+            wake.push(super::blind_checks::wake(c, t)?);
+            continue;
+        } else if r == "suspended" && super::cut_off::ending(c, t)? {
+            "its earlier run has to end first"
         } else {
             "ticket or policy change"
         };
@@ -1759,30 +1864,37 @@ pub fn explain(
     let draft = drafted(t)?;
     let next = if !reasons.is_empty() {
         distinct.join(", ")
-    } else if draft {
+    } else if draft || place.is_some() {
         "run".to_string()
     } else {
         "claim".to_string()
     };
     // Finished work only moves to the new base. `run` does that without a session, and a claim
-    // would pay for one.
-    let next_reason = if draft && reasons.is_empty() {
+    // would pay for one. Only `run` sends a session to another machine. A claim keeps it here and
+    // would be refused.
+    let next_reason = if !reasons.is_empty() {
+        Value::Null
+    } else if draft {
         s("finished_draft")
+    } else if place.is_some() {
+        s("another_machine")
     } else {
         Value::Null
+    };
+    let shown_place = match &place {
+        Some(place) if reasons.is_empty() => at(place, "id")?.clone(),
+        _ => Value::Null,
     };
     let waits_until = if reasons
         .iter()
         .any(|r| r == "agent_limit" || r == "agent_stuck")
     {
-        let rest = agents_resting(c, t, None)?;
-        if truthy(&rest) {
-            get(&rest, "until")?
-        } else {
-            Value::Null
-        }
+        rested(c, t)?
     } else {
-        Value::Null
+        let key = get(t, "attempt")?;
+        let key = if truthy(&key) { key } else { s("") };
+        let x = record_or(c, "attempt", &key, json!({}))?;
+        super::faults::until(&x)?.unwrap_or(Value::Null)
     };
     let mut out = json!({
         "ticket": at(t, "id")?, "revision": at(t, "rev")?, "state": at(t, "state")?,
@@ -1794,7 +1906,7 @@ pub fn explain(
     }
     let rest = json!({
         "eligible": reasons.is_empty(), "reasons": reasons, "at": now(), "route": route,
-        "next": next, "next_reason": next_reason, "waits_until": waits_until,
+        "next": next, "next_reason": next_reason, "place": shown_place, "waits_until": waits_until,
         "worker_reserved": truthy(&get(t, "attempt")?), "authority": get(t, "actor")?,
     });
     if let (Value::Object(m), Value::Object(rest)) = (&mut out, rest) {
@@ -1865,20 +1977,11 @@ pub fn claim(c: &mut Store, a: &Value, comparison: bool, moves: bool) -> Result<
     )?
     .1;
     // The route of a worker on another machine is the offline one: it was checked above.
-    let mut crew = if local {
-        ticket_start::staffed(c, &t)?
+    let crew = if local {
+        staffed(c, &t, place.as_ref())?
     } else {
         t.clone()
     };
-    if let Some(place) = &place {
-        let mut profiles = Vec::new();
-        for x in py::iterate(&economy::options(&crew)?)? {
-            if reach::takes(c, place, &x)? {
-                profiles.push(x);
-            }
-        }
-        crew = py::merge(&crew, json!({"profiles": profiles}));
-    }
     let route = economy::reserve(c, &crew, &id)?;
     // Anchor to the reservation, not a fresh allowance after checkout. An expiring
     // client authorization can shorten the lease but never extends its ceiling.
@@ -2287,6 +2390,23 @@ pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
             "stale_attempt",
             "",
         )?;
+        let slot = if super::faults::rests(&slot)? {
+            require(
+                returns(c, &slot, true)?,
+                "capacity",
+                "Others have all the places now. It goes on when one is free.",
+            )?;
+            let faults = py::merge(at(&slot, "faults")?, json!({"again": null}));
+            put(
+                c,
+                "attempt",
+                at(&slot, "id")?,
+                &py::merge(&slot, json!({ "faults": faults })),
+                None,
+            )?
+        } else {
+            slot
+        };
         waited(c, at(&slot, "id")?, None)?
     } else {
         claim(c, a, false, true)?
@@ -2519,6 +2639,17 @@ fn run_stages(
         if !truthy(at(&proof, "passed")?) {
             // A failure on top of another ticket counts only once that one has landed.
             settled(c, &t, slot)?;
+            let policy = c.need_value("project", at(&t, "project")?)?["policy"].clone();
+            if !truthy(&get(&t, "experiment")?) && super::blind_checks::only(&proof, &policy)? {
+                let checkpoint = left(c, &t, slot)?;
+                return finish(
+                    c,
+                    slot,
+                    "suspended",
+                    &s(super::blind_checks::CAUSE),
+                    json!({"evidence": at(&proof, "evidence")?, "checkpoint": checkpoint}),
+                );
+            }
             let state = if is(at(&proof, "state")?, "unavailable") {
                 "suspended"
             } else {
@@ -2960,6 +3091,14 @@ fn follow(c: &Store, t: &Value) -> Result<(), Error> {
     let Value::Object(bases) = at(&candidate, "bases")? else {
         return Err(Error::raised("AttributeError"));
     };
+    let Value::Object(now_heads) = &heads else {
+        return Err(Error::raised("AttributeError"));
+    };
+    require(
+        now_heads.len() == bases.len() && now_heads.keys().all(|k| bases.contains_key(k)),
+        "stale_base",
+        "the project has another repository since",
+    )?;
     for (name, base) in bases {
         let head = py::value::getitem(&heads, name)?;
         let pin = py::value::getitem(at(&candidate, "pins")?, name)?;
@@ -2968,10 +3107,24 @@ fn follow(c: &Store, t: &Value) -> Result<(), Error> {
     Ok(())
 }
 
+/// `returns(c, x, early)`: whether an attempt that rests takes a place again. After its pause it
+/// waits for a free one like any other ticket.
+fn returns(c: &Store, x: &Value, early: bool) -> Result<bool, Error> {
+    if super::faults::until(x)?.is_some() && !early {
+        return Ok(false);
+    }
+    let t = need(c, "ticket", at(x, "ticket")?)?;
+    Ok(occupied(c, &t, &s("local"), &mut QueueReads::default())?.is_empty())
+}
+
 /// `_lost(c)`: whether a ticket's process ended in the middle of its work.
 fn lost(c: &mut Store) -> Result<bool, Error> {
     for x in c.all("attempt")? {
-        if eq(at(&x, "state")?, &s("active")) && truthy(&get(&x, "automatic")?) && !working(&x)? {
+        if eq(at(&x, "state")?, &s("active"))
+            && truthy(&get(&x, "automatic")?)
+            && !working(&x)?
+            && (!super::faults::rests(&x)? || returns(c, &x, false)?)
+        {
             let t = need(c, "ticket", at(&x, "ticket")?)?;
             // There the process has done its part. Only the owner's publication goes on from it.
             if !(eq(at(&t, "state")?, &s("integrating")) && truthy(&get(&t, "review_target")?)) {
@@ -2980,6 +3133,16 @@ fn lost(c: &mut Store) -> Result<bool, Error> {
         }
     }
     Ok(false)
+}
+
+/// `waits(c, t, reads)`: what stops this ticket. If even that cannot be told, this ticket waits
+/// and the queue goes on.
+fn waits(c: &mut Store, t: &Value, reads: &mut QueueReads) -> Result<Vec<String>, Error> {
+    let key = py::str(at(t, "id")?);
+    let found = faults::apart(c, "ticket", &key, |c| {
+        blockers(c, t, true, &s("local"), false, Some(reads))
+    })?;
+    Ok(found.unwrap_or_else(|_| vec!["unexpected_error".to_string()]))
 }
 
 /// `dispatch(c)`: work on one ticket. The service starts this in a process of its own whenever
@@ -2992,7 +3155,7 @@ fn dispatch(c: &mut Store) -> Result<Value, Error> {
     if lost(c)? {
         // Also while paused. This work was admitted before.
         let mut tickets = Vec::new();
-        for t in recover(c, true)? {
+        for t in recover(c, true, false)? {
             tickets.push(at(&t, "id")?.clone());
         }
         return Ok(json!({"state": "recovered", "tickets": tickets}));
@@ -3009,7 +3172,7 @@ fn dispatch(c: &mut Store) -> Result<Value, Error> {
             if py::value::member(&tried, at(&t, "id")?)? || one_of(at(&t, "state")?, CLOSED) {
                 continue;
             }
-            if blockers(c, &t, true, &s("local"), false, Some(&mut reads))?.is_empty() {
+            if waits(c, &t, &mut reads)?.is_empty() {
                 found = Some(t);
                 break;
             }
@@ -3045,7 +3208,7 @@ fn dispatch(c: &mut Store) -> Result<Value, Error> {
 /// `afterwards(c, t)`: a busy queue still advances one deferred check and the review of what was
 /// learned.
 fn afterwards(c: &mut Store, t: &Value) -> Result<(), Error> {
-    super::assurance::schedule(c)?;
+    faults::step(c, "assurance.schedule", super::assurance::schedule)?;
     if !eq(&get(t, "kind")?, &s("incident")) && !c.all("lesson")?.is_empty() {
         // Preserve the dispatch before optional work releases the database lock.
         c.checkpoint()?;
@@ -3235,11 +3398,14 @@ pub fn recover_checks(c: &mut Store) -> Result<(), Error> {
     Ok(())
 }
 
-/// `recover(c, drive=True)`: settle what was interrupted. Without `drive`, leave the work that can
-/// go on to `dispatch`.
-pub fn recover(c: &mut Store, drive: bool) -> Result<Vec<Value>, Error> {
+/// `recover(c, drive=True, early=False)`: settle what was interrupted. Without `drive`, leave the
+/// work that can go on to `dispatch`. A ticket that failed in a way nobody expected gets its next
+/// try after a pause, or now with `early`, as soon as a place is free.
+pub fn recover(c: &mut Store, drive: bool, early: bool) -> Result<Vec<Value>, Error> {
     // Reconcile lost comparisons even when paused or dispatch has first use of the slot.
-    economy_trials::reconcile_parents(c)?;
+    faults::step(c, "economy_trials.reconcile_parents", |c| {
+        economy_trials::reconcile_parents(c)
+    })?;
     let mut recovered = Vec::new();
     let mut gone: Vec<(Value, Value)> = Vec::new();
     if drive {
@@ -3267,50 +3433,144 @@ pub fn recover(c: &mut Store, drive: bool) -> Result<Vec<Value>, Error> {
             let attempt = get(&t, "attempt")?;
             py::hashable(&attempt)?;
             if let Some((_, x)) = gone.iter().find(|(k, _)| eq(k, &attempt)) {
-                interrupt_check(c, &t, x, &s("driver_lost"))?;
+                let key = py::str(at(&t, "id")?);
+                faults::aside(c, "ticket", &key, |c| {
+                    interrupt_check(c, &t, x, &s("driver_lost"))
+                })?;
             }
         }
     }
     for x in c.all("attempt")? {
-        let x = need(c, "attempt", at(&x, "id")?)?; // Going on with one ticket lets other processes write.
         if !eq(at(&x, "state")?, &s("active")) {
             continue;
         }
-        c.wake_by(0); // Driver loss can happen without a new journal entry.
-        let t = need(c, "ticket", at(&x, "ticket")?)?;
-        match recover_one(c, &t, &x, drive, &mut recovered) {
-            Ok(()) => {}
-            Err(e) if py::is_error(&e) => {
-                let mut cp = Value::Null;
-                if record(c, "workspace", at(&x, "id")?)?.is_some_and(|w| truthy(&w)) {
-                    match agents_snapshot(c, &t, &x) {
-                        Ok(v) => cp = v,
-                        Err(y) if py::is_error(&y) || py::raised(&y, "OSError") => {}
-                        Err(y) => return Err(y),
-                    }
-                }
-                recovered.push(interrupted(c, &t, &x, &e.code, &cp)?);
+        let key = py::str(at(&x, "ticket")?);
+        let mut x = x;
+        let first = faults::apart(c, "ticket", &key, |c| {
+            // Going on with one ticket lets other processes write.
+            x = need(c, "attempt", at(&x, "id")?)?;
+            if drive && faults::rests(&x)? && returns(c, &x, early)? {
+                let faults = py::merge(at(&x, "faults")?, json!({"again": null}));
+                x = put(
+                    c,
+                    "attempt",
+                    at(&x, "id")?,
+                    &py::merge(&x, json!({ "faults": faults })),
+                    None,
+                )?;
             }
-            Err(e) => return Err(e),
+            Ok(())
+        })?;
+        // While it rests it does not go on, but a hold or a changed rule still ends it at once.
+        let rests = first.is_err() || faults::rests(&x)?;
+        let ended = get(&x, "driver")?;
+        let id = at(&x, "id")?.clone();
+        let failed = faults::apart(c, "ticket", &key, |c| settle(c, &id, drive && !rests))?;
+        let now_failed = failed_now(&failed);
+        if let Ok(more) = failed {
+            recovered.extend(more);
+        }
+        let x = need(c, "attempt", &id)?;
+        // What failed here is over, although this process is still there. So the one that had
+        // ended before counts again.
+        if now_failed
+            && !rests
+            && eq(at(&x, "state")?, &s("active"))
+            && truthy(&get(&x, "automatic")?)
+            && (eq(at(&x, "driver")?, &json!(mw_store::driver_pid())) || !alive(at(&x, "driver")?)?)
+        {
+            let t = need(c, "ticket", at(&x, "ticket")?)?;
+            // The pause uses up neither its budget nor its lease.
+            let waiting = get(&x, "waiting")?;
+            let waiting = if truthy(&waiting) {
+                waiting
+            } else {
+                json!(now())
+            };
+            let x = put(
+                c,
+                "attempt",
+                &id,
+                &py::merge(
+                    &x,
+                    json!({"faults": faults::pause(&x, at(&t, "state")?)?, "waiting": waiting,
+                           "driver": ended}),
+                ),
+                None,
+            )?;
+            if py::lt(
+                &json!(faults::PAUSES.len()),
+                at(at(&x, "faults")?, "times")?,
+            )? {
+                let tid = py::str(at(&t, "id")?);
+                let done = faults::apart(c, "ticket", &tid, |c| {
+                    let cp = left(c, &t, &x)?;
+                    interrupted(c, &t, &x, "unexpected_error", &cp)
+                })?;
+                if let Ok(v) = done {
+                    recovered.push(v);
+                }
+            }
         }
     }
     for t in c.all("ticket")? {
         if !eq(at(&t, "state")?, &s("waiting")) {
             continue;
         }
-        let key = dig(at(&t, "wait")?)?;
-        let Some(r) = c.get("callback", &key)?.filter(truthy) else {
-            continue;
-        };
-        let state = if eq(at(&r, "result")?, &s("success")) {
-            "ready"
-        } else {
-            "suspended"
-        };
-        let why = json!(concat("callback ", at(&r, "result")?)?);
-        recovered.push(transition(c, &t, state, &why, json!({}))?);
+        let key = py::str(at(&t, "id")?);
+        let done = faults::apart(c, "ticket", &key, |c| {
+            let wait = dig(at(&t, "wait")?)?;
+            let Some(r) = c.get("callback", &wait)?.filter(truthy) else {
+                return Ok(None);
+            };
+            let state = if eq(at(&r, "result")?, &s("success")) {
+                "ready"
+            } else {
+                "suspended"
+            };
+            let why = json!(concat("callback ", at(&r, "result")?)?);
+            transition(c, &t, state, &why, json!({})).map(Some)
+        })?;
+        if let Ok(Some(v)) = done {
+            recovered.push(v);
+        }
     }
     Ok(recovered)
+}
+
+fn failed_now<T>(outcome: &Result<T, String>) -> bool {
+    outcome.is_err()
+}
+
+/// `left(c, t, slot)`: what the cut-off run left in its folder, if that can still be read.
+fn left(c: &mut Store, t: &Value, slot: &Value) -> Result<Value, Error> {
+    if record(c, "workspace", at(slot, "id")?)?.is_some_and(|w| truthy(&w)) {
+        match agents_snapshot(c, t, slot) {
+            Ok(v) => return Ok(v),
+            Err(e) if faults::alone(c, &e) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Value::Null)
+}
+
+/// `settle(c, key, drive)`: settle one attempt that may have lost its process.
+fn settle(c: &mut Store, key: &Value, drive: bool) -> Result<Vec<Value>, Error> {
+    let x = need(c, "attempt", key)?; // Going on with one ticket lets other processes write.
+    if !eq(at(&x, "state")?, &s("active")) {
+        return Ok(Vec::new());
+    }
+    c.wake_by(0); // Driver loss can happen without a new journal entry.
+    let t = need(c, "ticket", at(&x, "ticket")?)?;
+    let mut recovered = Vec::new();
+    match recover_one(c, &t, &x, drive, &mut recovered) {
+        Ok(()) => Ok(recovered),
+        Err(e) if py::is_error(&e) && faults::alone(c, &e) => {
+            let cp = left(c, &t, &x)?;
+            Ok(vec![interrupted(c, &t, &x, &e.code, &cp)?])
+        }
+        Err(e) => Err(e),
+    }
 }
 
 fn recover_one(
@@ -3341,7 +3601,7 @@ fn recover_one(
             &json!({"ticket": at(t, "id")?, "continue": at(x, "fence")?}),
         ) {
             Ok(v) => recovered.push(v),
-            Err(error) if py::is_error(&error) => {
+            Err(error) if py::is_error(&error) && faults::alone(c, &error) => {
                 event(
                     c,
                     "recovery.error",
@@ -3446,7 +3706,8 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         "callback" => return callback(c, a),
         "recover" => {
             recover_checks(c)?;
-            return Ok(Value::Array(recover(c, true)?));
+            // Somebody asks for it, so it waits for no pause.
+            return Ok(Value::Array(recover(c, true, true)?));
         }
         _ => {}
     }
@@ -3890,7 +4151,7 @@ fn suspend(c: &mut Store, a: &Value) -> Result<Value, Error> {
         &s("external check pending"),
         json!({"checkpoint": cp, "wait": wait}),
     )?;
-    for x in recover(c, true)? {
+    for x in recover(c, true, false)? {
         if eq(at(&x, "id")?, at(&t, "id")?) {
             return Ok(x);
         }
@@ -3938,7 +4199,7 @@ fn callback(c: &mut Store, a: &Value) -> Result<Value, Error> {
         &py::merge(&wait, json!({"result": result})),
         None,
     )?;
-    recover(c, true)?;
+    recover(c, true, false)?;
     Ok(r)
 }
 
@@ -3970,7 +4231,7 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
         start = max_seq(c)?;
     }
     c.checkpoint()?;
-    recover(c, !service)?;
+    recover(c, !service, false)?;
     let lost = service && lost(c)?;
     // Scheduled withdrawals can become effective without another write.
     for decision in c.all("decision")? {
@@ -3988,7 +4249,10 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
             let key = at(&decision, "id")?.clone();
             let specs = get_or(at(&p, "policy")?, "intent", json!({}))?;
             if py::within(&specs, &key)? && intent::pending(c, at(&p, "id")?, &key)?.is_empty() {
-                intent::reconcile(c, &p, Some(&[key]))?;
+                let pid = py::str(at(&p, "id")?);
+                faults::aside(c, "project", &pid, |c| {
+                    intent::reconcile(c, &p, Some(&[key]))
+                })?;
             }
         }
     }
@@ -3996,9 +4260,9 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
         super::signals::poll(c)?;
     }
     if !truthy(at(&c.need("system", "instance")?, "paused")?) {
-        readiness_schedule(c)?;
+        faults::step(c, "readiness.schedule", readiness_schedule)?;
         // `guardrail_look.schedule` is Python's; `tick_routes` sends a tick that would run it.
-        super::host_settings::schedule(c)?;
+        faults::step(c, "host_settings.schedule", super::host_settings::schedule)?;
         // Recovery of exposure must not wait for a qualified dispatch worker.
         let autonomous = truthy(at(&c.need("system", "instance")?, "autonomous")?);
         delivery_expire_flags(c, !autonomous)?;
@@ -4013,21 +4277,27 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
             // Keep what this tick did, such as recovered attempts and delivery receipts, and finish the job. An
             // unfinished one stays an alert after the worker qualifies. Health names the reason until then.
             record(c, json!({"stage": "empty", "blocked": e.code}))?;
-            super::assurance::schedule(c)?; // Independent checks can still run without a dispatch worker.
+            // Independent checks can still run without a dispatch worker.
+            faults::step(c, "assurance.schedule", super::assurance::schedule)?;
             c.checkpoint()?;
             return Err(e);
         }
         ticket_start::resume(c)?;
         super::agent_limit::resume(c)?;
         super::cut_off::resume(c)?;
+        super::blind_checks::resume(c)?;
         ticket_start::fill(c)?;
-        super::ticket_prepare::schedule(c)?;
-        super::ticket_voice::schedule(c)?;
+        faults::step(
+            c,
+            "ticket_prepare.schedule",
+            super::ticket_prepare::schedule,
+        )?;
+        faults::step(c, "ticket_voice.schedule", super::ticket_voice::schedule)?;
         let mut eligible = Vec::new();
         let mut reads = QueueReads::default();
         let mut here = Vec::new();
         for a in reads.active(c)? {
-            if eq(at(&a, "worker")?, &s("local")) {
+            if eq(at(&a, "worker")?, &s("local")) && !faults::rests(&a)? {
                 here.push(a);
             }
         }
@@ -4057,7 +4327,7 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
             let reasons = if closed {
                 Vec::new()
             } else {
-                blockers(c, &t, true, &s("local"), false, Some(&mut reads))?
+                waits(c, &t, &mut reads)?
             };
             if !busy {
                 // Waiting behind other work is no friction.
@@ -4088,15 +4358,18 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
             return Ok(result);
         }
     }
-    super::assurance::schedule(c)?;
+    faults::step(c, "assurance.schedule", super::assurance::schedule)?;
     let sys = c.need("system", "instance")?;
     if !truthy(at(&sys, "paused")?) {
-        knowledge::renew(c)?;
+        faults::step(c, "knowledge.renew", knowledge::renew)?;
     }
     // Project observations only after dispatch has first use of the slot.
     let progress = super::metrics::advance(c)?;
-    if truthy(at(&sys, "autonomous")?) && !truthy(at(&sys, "paused")?) && !improvement_due(c)? {
-        economy::maintain(c)?;
+    if truthy(at(&sys, "autonomous")?)
+        && !truthy(at(&sys, "paused")?)
+        && !faults::step(c, "improvement.due", improvement_due)?.unwrap_or(false)
+    {
+        faults::step(c, "economy.maintain", economy::maintain)?;
     }
     // A concurrent write or any action during the cycle requires a fresh check next time.
     let quiet = timer

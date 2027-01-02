@@ -15,7 +15,9 @@ pub mod backup_reader;
 pub mod backup_snapshot;
 pub mod backup_storage;
 pub mod bitwarden;
+pub mod blind_checks;
 pub mod capabilities;
+pub mod check_history;
 pub mod check_placement;
 pub mod checkpoint_context;
 pub mod ci_timing;
@@ -53,6 +55,7 @@ pub mod execution;
 pub mod execution_docker;
 pub mod execution_firecracker;
 pub mod execution_study;
+pub mod faults;
 pub mod feedback;
 pub mod feedback_readiness;
 pub mod friction;
@@ -65,6 +68,7 @@ pub mod guardrail_corrections;
 pub mod guardrail_history;
 pub mod guardrail_inventory;
 pub mod guardrail_look;
+pub mod guardrail_outcome;
 pub mod guardrail_questions;
 pub mod guardrails;
 pub mod guidance;
@@ -81,6 +85,7 @@ pub mod intent;
 pub mod intent_sources;
 pub mod knowledge;
 pub mod known;
+pub mod machine_room;
 pub mod metric_ci;
 pub mod metric_events;
 pub mod metric_exchange;
@@ -102,6 +107,7 @@ pub mod outcome_evidence;
 pub mod outcome_samples;
 pub mod outside;
 pub mod preview;
+pub mod project_extend;
 pub mod prose;
 pub mod prospective;
 pub mod publication;
@@ -118,6 +124,7 @@ pub mod readiness;
 pub mod readiness_inventory;
 pub mod readiness_operations;
 pub mod readiness_outcomes;
+pub mod recommended_level;
 pub mod replay_bundle;
 pub mod report_writer;
 pub mod response_edits;
@@ -180,6 +187,7 @@ pub const OWNERS: &[Owner] = &[
     quality::OWNER,
     metric_outcomes::OWNER,
     knowledge::OWNER,
+    project_extend::OWNER,
     prospective::OWNER,
     publication::OWNER,
     work::OWNER,

@@ -85,6 +85,14 @@ millwright release history --project site --baseline "$baseline" > review.json
 jq -e 'select(.ok) | .result' review.json
 ```
 
+The preview compares these commits with the serving release. Nobody checked them, so it stops with `broken_source` if they brought in a leftover merge mark or a file nobody can read, and names the file and line. Correct that outside, or name the files that are meant to be that way, such as a broken example for a test:
+
+```sh
+millwright release history "$(jq -nc --arg b "$baseline" '{project:"site",baseline:$b,accept:["src/tests/broken.py"]}')" > review.json
+```
+
+What you accept is listed under `accepted` and is part of what you approve. What was already in the serving release does not stop it.
+
 Compare the previous release or initial inventory, repository bindings, complete commit lists, intended tips, file exclusions and verification evidence. Inspect the actual diffs before authorizing. If approved, pass the returned `history` object unchanged. A primary queue requires a fresh sync throughout delivery.
 
 ```sh
@@ -121,6 +129,31 @@ Register project-specific checks at adoption. An example non-product policy foll
 Required unittest cases must detect a fault in the exercised behavior. See [test effectiveness](test-effectiveness.md) for the control, limits and reproduction steps. A green exit without verified cases is inconclusive. Local case credit uses the Python unittest result driver or a registered Python inline assertion or import probe. Other command output is diagnostic only. Register a signed external verifier for other frameworks. An explicitly ordered landing checks intermediate pins with registered compatibility commands. Use `compatibility:false` for checks meaningful only on the final combination. When an interaction fails, the verifier probes each component against its original peers for bounded batches. Candidate-controlled output is supplementary evidence. Keep decisive scenarios outside candidate control. Supply a pinned `image` containing /bin/sh and tar for other stacks. `static_only:true` deliberately selects static checks on non-product inputs. This cannot establish runtime correctness. Checks include Python syntax, some type and import constraints, formatting, private material, size, and configured dependency controls. Lockfile inventories cover npm v2+, Cargo.lock and simple Python requirements pins. Configure dependency_pins by package with version and optional checksum, license_inventory by name@version for Cargo or Python, and advisories as a list of denied name@version values. An allowed_licenses list rejects unknown licenses. exact_dependencies rejects unpinned requirements.txt entries. Checksum policy compares lock metadata. It does not download packages. These focused static checks cannot replace a complete type checker or vulnerability feed. Run additional pinned tools by registered argv. Refuse deployment when a required executor is absent.
 
 An attempt suspended during a check records an interrupted, non-passing run. A late verifier cannot overwrite it. Refresh the stale input or resolve the hold before retrying through normal admission. For older unfinished checks, explicit `recover` can reconcile a suspended local attempt when the driver has exited and the ticket still identifies the same candidate and attempt. A live driver or ambiguous ownership leaves the check untouched.
+
+### A check that can never pass
+
+Some checks cannot pass, whatever a change does, because no case is ever seen:
+
+- The check names no `cases` and no `minimum`.
+- Its command is neither `python3 -m unittest` nor a program given to `python3 -c`. `npm test`, `sh check.sh` and `python3 check.py` are examples. Such a check can run elsewhere and [report its verdict](#independent-service-contracts).
+
+`project.adopt` and `project.policy` name these checks in their answer under `never_pass`, each with what to do. The readiness report (`mission.status`) and `health` name them too. That is no alert, because the factory itself is well. Nothing is refused, and a check that is not named can still fail for other reasons.
+
+A ticket spends one try on such a check at most. Then it waits with `check_never_passes` and keeps its finished change. `explain` and the comment on the issue name the check. Once the policy is corrected, the ticket goes on by itself. It needs no agent again, unless the ticket or a rule has changed since. If anything else is wrong with the change as well, the agent goes on as usual.
+
+Going back to a version that does not know this: these tickets wait there until somebody changes them with `ticket.revise`.
+
+### What was wrong before the ticket
+
+Before any check of yours runs, the factory looks at the whole source itself. It does not hold a ticket to what was there before:
+
+| Finding | There before | New |
+|---|---|---|
+| `format`, `conflict`, `type` | Stays visible, does not count. A line that only moved is still the old one, a copy is new | Stops the ticket |
+| `syntax`, `manifest` (a file nobody can read) | Does not count as long as nobody changes the file | Stops the ticket |
+| `credentials`, `size`, and what your policy names, such as `advisories` or `forbidden_imports` | Stops every ticket | Stops the ticket |
+
+If the policy names anything about dependencies, a `manifest` nobody can read stops every ticket too. So does a Python file nobody can read in a folder that `forbidden_imports` names. If a ticket corrects an old line and writes the same one elsewhere in that file, there are no more of them than before, and it passes. Old findings are under `inherited`, in the result of `check.edit` and in each verification: the first 40, and how many there are under `inherited_count`. `check.baseline` lists the first 40 of all findings under `findings`, with their number under `finding_count`. `stops` counts those that would stop a ticket.
 
 ## Independent product review
 

@@ -339,7 +339,7 @@ fn stored(
     if py::eq(saved, &json!(platform_digest(&c.root)?)) {
         return Ok(Some((data, pins)));
     }
-    if !for_guidance || py::truthy(py::item(p, "gaps")?) || !hex64(saved)? {
+    if !for_guidance || !super::project_extend::unread(p)?.is_empty() || !hex64(saved)? {
         return Ok(None);
     }
     let data = recheck(c, p, &pins)?;
@@ -363,7 +363,7 @@ pub fn current(c: &Store, p: &Value, for_guidance: bool) -> Result<(String, Valu
         Err(e) if caught(&e) => return Ok(("unknown".into(), json!({}))),
         Err(e) => return Err(e),
     };
-    let partial = py::truthy(py::item(p, "gaps")?) || !py::truthy(&pins);
+    let partial = !super::project_extend::unread(p)?.is_empty() || !py::truthy(&pins);
     Ok((if partial { "partial" } else { "current" }.into(), data))
 }
 
@@ -393,16 +393,6 @@ pub fn summary(state: &str, data: &Value) -> Result<Value, Error> {
     Ok(json!({"state": status, "index": state, "repositories": repos}))
 }
 
-/// `len(x)`.
-fn length(v: &Value) -> Result<usize, Error> {
-    match v {
-        Value::Array(a) => Ok(a.len()),
-        Value::Object(m) => Ok(m.len()),
-        Value::String(t) => Ok(py::len(t)),
-        _ => Err(Error::raised("TypeError")),
-    }
-}
-
 pub fn discovery(c: &Store, p: &Value) -> Result<Value, Error> {
     require(c.role == "owner", "denied", "")?;
     let (mut state, data) = current(c, p, false)?;
@@ -419,7 +409,7 @@ pub fn discovery(c: &Store, p: &Value) -> Result<Value, Error> {
     }
     let coverage = py::merge(
         &coverage,
-        json!({"unavailable": length(py::item(p, "gaps")?)?, "limits": limits()}),
+        json!({"unavailable": super::project_extend::unread(p)?.len(), "limits": limits()}),
     );
     let references = py::get(&data, "references", &json!([]))?.clone();
     Ok(json!({

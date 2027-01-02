@@ -4,7 +4,7 @@
 //! The owner turns this on. A comment is sent once and never repeated when its fate is unknown. A
 //! status is only a sign for people. When the factory moves a ticket, that is nobody's yes.
 
-use super::{cut_off, signals, ticket_issue, ticket_prepare, ticket_start, work};
+use super::{blind_checks, cut_off, signals, ticket_issue, ticket_prepare, ticket_start, work};
 use crate::py;
 use crate::pylib::casefold::casefold;
 use crate::pylib::re::Regex;
@@ -265,6 +265,7 @@ password or key wherever it is used, and answer without it.";
 const ELSEWHERE: &str = "This waits for a decision that the people who run the factory were asked for. There is nothing to do here.";
 const STOPPED: &str = "An agent began with this and could not finish it (`{}`). Somebody who runs the factory has to look at it.";
 const CUT_OFF: &str = "Work on this was cut off and does not go on by itself, because {}. Somebody who runs the factory has to look at it.";
+const CHECK: &str = "The change for this is ready, but a check of this project can never pass, whatever anybody changes (`{}`). Somebody who runs the factory has to correct that check. Then this goes on by itself.";
 const APPROVAL: &str = "This needs a yes from the people who run the factory before work starts, because {}. There is nothing to do here.";
 const BIG: [(&str, &str); 3] = [
     ("start_risk", "it could do harm if it goes wrong"),
@@ -510,7 +511,7 @@ fn stopped(c: &Store, t: &Value) -> Result<bool, Error> {
         return Ok(false);
     }
     let ended = get_or(&last, "ended", json!(now()))?;
-    py::le(&py::add(&ended, &json!(SETTLED))?, &json!(now()))
+    Ok(py::le(&py::add(&ended, &json!(SETTLED))?, &json!(now()))? && !cut_off::ending(c, t)?)
 }
 
 /// `_dropped(t)`: nobody waits for this any more. The factory says nothing new and only takes its
@@ -899,6 +900,13 @@ fn said(
         return Ok((words.into(), Map::new()));
     }
     if stopped(c, t)? {
+        if is(at(t, "cause")?, blind_checks::CAUSE) {
+            let rows = blind_checks::held(c, t)?;
+            if !rows.is_empty() {
+                let names: Vec<String> = rows.iter().map(|row| py::str(&row["check"])).collect();
+                return Ok((format(CHECK, &json!(names.join("`, `"))), Map::new()));
+            }
+        }
         let words = match cut_off::why(c, t)? {
             Some(cut) => format(CUT_OFF, &json!(cut_off::meaning(cut))),
             None => format(STOPPED, at(t, "cause")?),

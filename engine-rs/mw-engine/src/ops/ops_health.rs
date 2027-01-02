@@ -650,6 +650,9 @@ fn sample_inner(c: &mut Store, policy: &Map<String, Value>, job: &Value) -> Resu
     };
     write(&ring, &data, false)?;
     c.wake_by((if capture { stamp } else { sampled_i }) + HOST_INTERVAL);
+    if capture {
+        super::machine_room::look(c, stamp)?;
+    }
     let record = json!({
         "sha256": sha256_hex(&data), "bytes": data.len(), "time": stamp, "last": hash(job)?,
         "sampled": if capture { json!(stamp) } else { sampled }, "idle": seen, "host": host,
@@ -1211,6 +1214,33 @@ pub fn investigate(
             }
         }
     }
+    for r in c.all("objective_reading")? {
+        let objective = py::context_get(c, "objective", py::item(&r, "id")?)?.unwrap_or(json!({}));
+        if !py::eq(
+            py::get(&objective, "rev", &Value::Null)?,
+            py::item(&r, "revision")?,
+        ) {
+            continue;
+        }
+        let state = py::item(&r, "state")?;
+        if !py::eq(state, &s("complete")) {
+            let mut alert = vec![
+                json!(format!("observation_{}", py::str(state))),
+                py::item(&r, "id")?.clone(),
+            ];
+            if let Some(reason) = r.get("reason") {
+                alert.push(reason.clone());
+            }
+            alerts.push(Value::Array(alert));
+        }
+        if let Some(newest) = r.get("newest_could_not_start") {
+            alerts.push(json!([
+                "newest_could_not_start",
+                py::item(&r, "id")?,
+                newest
+            ]));
+        }
+    }
     for r in c.all("attempt")? {
         if py::eq(py::get(&r, "state", &Value::Null)?, &s("active")) {
             let worker =
@@ -1257,6 +1287,15 @@ pub fn investigate(
         if py::eq(py::get(&effect, "state", &Value::Null)?, &s("uncertain")) {
             alerts.push(json!(["effect_reconciliation", py::item(&effect, "id")?]));
         }
+    }
+    for row in super::faults::fresh(c, stamp)? {
+        alerts.push(json!([
+            "unexpected_error",
+            py::item(&row, "kind")?,
+            py::item(&row, "of")?,
+            py::item(&row, "reason")?,
+            py::item(&row, "at")?
+        ]));
     }
     for r in c.all("reservation")? {
         if py::eq(py::item(&r, "status")?, &s("reserved")) {
@@ -1315,6 +1354,17 @@ pub fn investigate(
     if !history.is_empty() {
         report.insert("historical".into(), Value::Array(history));
     }
+    // Not an alert: the factory is well, and alerts hold up its updates.
+    let mut blind = Vec::new();
+    for p in c.all("project")? {
+        for row in super::blind_checks::of(py::get(&p, "policy", &json!({}))?)? {
+            blind.push(py::merge(&row, json!({"project": py::item(&p, "id")?})));
+        }
+    }
+    if !blind.is_empty() {
+        report.insert("never_pass".into(), Value::Array(blind));
+    }
+    report.insert("machine".into(), super::machine_room::report(c)?);
     Ok(report)
 }
 

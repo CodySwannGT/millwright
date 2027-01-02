@@ -6,7 +6,7 @@ The policy separates time to deploy from time to confidence. A deferred check cr
 
 ## Tiers
 
-Pick a tier, then override any field. Tiers are defaults, not rules.
+The [readiness report](guardrails.md) recommends a tier with its reasons. Pick a tier, then override any field. Tiers are defaults, not rules.
 
 | Tier | Worst severity allowed unverified | Deferral budget | Rollback objective | First exposure |
 | --- | --- | --- | --- | --- |

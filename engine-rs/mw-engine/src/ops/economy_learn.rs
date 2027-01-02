@@ -993,6 +993,29 @@ pub fn objective(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
                 return Err(Error::raised("TypeError"));
             }
         }
+        if let Some(seen) = c.get("objective_reading", &oid)?.filter(py::truthy)
+            && py::eq(at(&seen, "revision")?, at(&o, "rev")?)
+            && trial.is_none()
+        {
+            let mut shown = Map::new();
+            for k in [
+                "state",
+                "reason",
+                "at",
+                "complete",
+                "gaps",
+                "newest_could_not_start",
+            ] {
+                if let Some(v) = seen.get(k) {
+                    shown.insert(k.into(), v.clone());
+                }
+            }
+            if let Value::Object(m) = &mut result {
+                m.insert("observation".into(), Value::Object(shown));
+            } else {
+                return Err(Error::raised("TypeError"));
+            }
+        }
         return Ok(result);
     }
     require(
@@ -1000,6 +1023,10 @@ pub fn objective(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         "stale_objective",
         "",
     )?;
+    if py::get_opt(a, "observation")?.is_some_and(|v| !v.is_null()) {
+        require(trial.is_none(), "measurement_schema", "")?;
+        observed(c, &o, at(a, "observation")?, at(a, "events")?)?;
+    }
     for row in py::iterate(at(a, "events")?)? {
         record_row(c, &o, &oid, &row, a, trial.as_ref())?;
     }
@@ -1118,6 +1145,69 @@ fn record_row(
         ],
     )?;
     c.put("measurement", &key, &data, None)?;
+    Ok(())
+}
+
+/// `observed(c, o, seen, events)`: keep how the last reading of the source went. One that failed
+/// or missed something must not look like a quiet time.
+fn observed(c: &mut Store, o: &Value, seen: &Value, events: &Value) -> Result<(), Error> {
+    let fields = |state: &str| -> Option<&'static [&'static str]> {
+        match state {
+            "complete" => Some(&[]),
+            "gap" => Some(&["after", "before"]),
+            "failed" => Some(&["reason"]),
+            _ => None,
+        }
+    };
+    let Some(m) = seen.as_object() else {
+        return Err(Error::new("measurement_schema", ""));
+    };
+    let state = m.get("state").unwrap_or(&Value::Null);
+    py::hashable(state)?;
+    let Some(extra) = state.as_str().and_then(fields) else {
+        return Err(Error::new("measurement_schema", ""));
+    };
+    let state = state.as_str().unwrap_or_default();
+    let failed = state == "failed";
+    let needed: Vec<&str> = std::iter::once("state")
+        .chain(extra.iter().copied())
+        .collect();
+    let fits = needed.iter().all(|k| m.contains_key(*k))
+        && m.keys()
+            .all(|k| needed.contains(&k.as_str()) || (!failed && k == "newest_could_not_start"))
+        && !(failed && py::truthy(events));
+    require(fits, "measurement_schema", "")?;
+    for (name, v) in m {
+        if name != "state" {
+            safe(&json!(py::str(v)))?;
+        }
+    }
+    let before = c
+        .get("objective_reading", &py::str(at(o, "id")?))?
+        .unwrap_or_else(|| json!({}));
+    let before = if py::eq(get(&before, "revision")?, at(o, "rev")?) {
+        before
+    } else {
+        json!({})
+    };
+    let mut gaps = py::iterate(py::get_opt(&before, "gaps")?.unwrap_or(&json!([])))?;
+    if state == "gap" {
+        gaps.push(json!({"after": m["after"], "before": m["before"], "at": now()}));
+        let cut = gaps.len().saturating_sub(20);
+        gaps.drain(..cut);
+    }
+    let complete = if state == "complete" {
+        json!(now())
+    } else {
+        get(&before, "complete")?.clone()
+    };
+    let mut data = m.clone();
+    data.insert("project".into(), at(o, "project")?.clone());
+    data.insert("revision".into(), at(o, "rev")?.clone());
+    data.insert("at".into(), json!(now()));
+    data.insert("gaps".into(), Value::Array(gaps));
+    data.insert("complete".into(), complete);
+    c.put("objective_reading", &py::str(at(o, "id")?), &data, None)?;
     Ok(())
 }
 

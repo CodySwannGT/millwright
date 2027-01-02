@@ -209,7 +209,7 @@ fn scope(c: &Store, p: &Value) -> Result<Scope, Error> {
             Ok(("unknown".into(), json!({}), Value::Null))
         }
         Ok(Some((records, data))) => {
-            let state = if py::truthy(py::get(p, "gaps", &Value::Null)?) {
+            let state = if !super::project_extend::unread(p)?.is_empty() {
                 "partial"
             } else {
                 "current"
@@ -969,6 +969,8 @@ pub fn report(c: &mut Store, p: &Value) -> Result<Value, Error> {
         "schema": 1, "project": project, "index": state, "pins": pins, "advisory": true,
         "areas": areas, "next": steps, "people": corrections::people(&areas)?,
         "examination": examination, "history": history, "changes": changes,
+        "check_history": super::check_history::status(c, p)?,
+        "recommended_level": super::recommended_level::ready(c, p, &areas, &risk_set)?,
     });
     if let (Value::Object(out), Value::Object(rest)) = (&mut out, result) {
         for (k, v) in rest {
@@ -990,7 +992,11 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
             "",
         )?;
         let p = c.need("project", safe(&args["project"])?)?;
-        return report(c, &p);
+        let mut out = report(c, &p)?;
+        if let Value::Object(m) = &mut out {
+            m.extend(super::machine_room::pointer(c)?);
+        }
+        return Ok(out);
     }
     let none = Value::Null;
     let project = py::get(a, "project", &none)?;

@@ -85,6 +85,7 @@ pub fn os_error(e: &std::io::Error, filename: Option<&Path>) -> Error {
         exception: Some(class.into()),
         next: None,
         checkpoint: None,
+        at: None,
     }
 }
 

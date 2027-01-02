@@ -326,6 +326,37 @@ class Freshness(Case):
         self.assertEqual(self.c.all("intake_round")[-1]["tasks"], ["t2", "t7"])
         self.assertEqual((view["state"], view["rounds"][-1]["new_work"]), ("ready", 1))
 
+    def test_a_repository_that_joined_later_is_untested_ground(self):
+        self.tasks(0, 1, 2, 3, 4)
+        self.round("s1")
+        view = self.round("s2")
+        self.assertEqual((view["state"], view["clean_rounds"], view["untested_repositories"]), ("ready", 2, []))
+        other = self.root / "lab"
+        # All of it is older than the sessions before. None of them could read it.
+        self.enterContext(patch.dict(os.environ, GIT_COMMITTER_DATE="2020-01-01T00:00:00Z"))
+        repo(other, {"tests.csv": "blood,12\n"})
+        for no in range(4):
+            (other / f"kit{no}.csv").write_text(f"{no}\n")
+            git(other, "add", ".")
+            git(other, "commit", "-qm", f"Add kit {no}")
+            self.done.append(git(other, "rev-parse", "HEAD"))
+        asked = dict(project="p", expected=self.project()["rev"], name="lab", path=str(other))
+        self.c.call("project.extend", dict(asked, approve=self.c.call("project.extend", asked)["approve"]))
+        view = self.status()
+        self.assertEqual((view["state"], view["clean_rounds"], view["untested_repositories"]), ("recheck", 0, ["lab"]))
+        self.assertIsNone(intake.ready(self.c, self.project()))
+        step = next(row for row in view["next"] if row["do"] == "tasks")
+        self.assertEqual((step["repositories"], step["count"]), (["lab"], 3))
+        self.assertIn("no session has worked in", step["why"])
+        # It has not been read by anybody, so all of its work counts as new.
+        self.tasks(6, 7, repo="lab")
+        view = self.round("s3")
+        self.assertEqual((view["clean_rounds"], view["untested_repositories"], view["rounds"][-1]["new_work"]), (1, [], 2))
+        self.assertEqual(view["state"], "recheck")
+        self.tasks(8, repo="lab")
+        self.assertEqual(self.round("s4")["state"], "ready")
+        self.assertIsNotNone(intake.ready(self.c, self.project()))
+
     def test_work_that_waited_on_another_branch_is_not_new(self):
         git(self.src, "checkout", "-qb", "side")
         with patch.dict("os.environ", GIT_COMMITTER_DATE="2020-01-01T00:00:00Z"):

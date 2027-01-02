@@ -26,6 +26,89 @@ pub const FIELDS: &[&str] = &[
 ];
 /// `MATCH`, in sorted order (the only order Python reads it in).
 pub const MATCH: &[&str] = &["environment", "metric", "route", "service"];
+pub const KINDS: usize = 16;
+/// Seconds in which a finished fix reaches the place that an error is reported from.
+pub const ARRIVED: i64 = 86400;
+
+/// `remember(c, episode, signal)`: keep every kind of report an alert had. That decides what it
+/// means, and only the last few reports are at hand.
+///
+/// An older version counts on without this. Then it is known only while all the reports are at
+/// hand.
+pub fn remember(c: &Store, episode: &mut Value, signal: &Value) -> Result<(), Error> {
+    let known = match episode.as_object_mut() {
+        Some(m) => m.shift_remove("kinds").unwrap_or_else(|| json!({})),
+        None => return Err(Error::raised("AttributeError")),
+    };
+    let recent = py::iterate(py::get_default(episode, "recent", &json!([]))?)?;
+    let count = py::at(episode, "count")?.clone();
+    let kinds: Vec<Value> = if py::eq(py::get_default(&known, "count", &Value::Null)?, &count) {
+        py::iterate(py::at(&known, "of")?)?
+    } else if py::eq(&json!(recent.len()), &count) {
+        let mut out = Vec::new();
+        for key in &recent {
+            out.push(kind(
+                &py::context_get(c, "signal", key)?.unwrap_or_else(py::dict),
+            )?);
+        }
+        out
+    } else {
+        return Ok(());
+    };
+    let mut all = kinds;
+    all.push(kind(signal)?);
+    let mut unique: Vec<Value> = Vec::new();
+    for k in all {
+        if !unique.iter().any(|u| py::eq(u, &k)) {
+            unique.push(k);
+        }
+    }
+    if unique.len() <= KINDS {
+        episode["kinds"] = json!({"count": py::add(&count, &json!(1))?, "of": unique});
+    }
+    Ok(())
+}
+
+fn kind(signal: &Value) -> Result<Value, Error> {
+    let mut out = Map::new();
+    for k in MATCH {
+        if let Some(v) = signal.get(*k) {
+            out.insert((*k).to_string(), v.clone());
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// `again(c, t, signal)`: whether an error is still reported although its fix was finished and had
+/// time to arrive.
+///
+/// A report that names a release needs no guess: the next release has an alert of its own, and
+/// this one is the old version.
+pub fn again(c: &Store, t: Option<&Value>, signal: &Value) -> Result<bool, Error> {
+    let Some(t) = t.filter(|t| py::truthy(t)) else {
+        return Ok(false);
+    };
+    if !py::eq(py::at(t, "state")?, &json!("completed"))
+        || py::truthy(py::get_default(signal, "release", &Value::Null)?)
+        || !py::lt(py::get_default(t, "depth", &json!(0))?, &json!(6))?
+    {
+        return Ok(false);
+    }
+    let last = py::get_default(t, "last_attempt", &Value::Null)?;
+    let last = if py::truthy(last) {
+        last.clone()
+    } else {
+        json!("")
+    };
+    let x = py::context_get(c, "attempt", &last)?.unwrap_or_else(py::dict);
+    let ended = py::get_default(&x, "ended", &Value::Null)?;
+    let ended = if py::truthy(ended) {
+        ended.clone()
+    } else {
+        py::at(t, "updated")?.clone()
+    };
+    py::le(&py::add(&ended, &json!(ARRIVED))?, py::at(signal, "at")?)
+}
 
 /// Only the project can map a signal to an existing protected outcome.
 pub fn validate(policy: &Value) -> Result<(), Error> {
@@ -290,6 +373,19 @@ pub fn draft(
     signals: &[Value],
     episode: Option<&Value>,
 ) -> Result<Value, Error> {
+    draft_with(p, t, signals, episode, None, false)
+}
+
+/// `draft(p, t, signals, episode, kinds=kinds, steady=steady)`.
+pub fn draft_with(
+    p: &Value,
+    t: &Value,
+    signals: &[Value],
+    episode: Option<&Value>,
+    kinds: Option<&[Value]>,
+    steady: bool,
+) -> Result<Value, Error> {
+    let kinds = kinds.filter(|k| !k.is_empty());
     let mut objective = concat(
         "Determine the intended outcome and how to disprove it for ",
         py::at(t, "title")?,
@@ -352,17 +448,18 @@ pub fn draft(
             _ => &empty,
         };
         let skip = get("source_changed")?
-            || py::truthy(py::get_default(ep, "recovered", &Value::Null)?)
-            || py::ordering(
-                py::get_default(ep, "count", &json!(0))?,
-                &json!(signals.len()),
-            )? == Ordering::Greater
+            || !steady && py::truthy(py::get_default(ep, "recovered", &Value::Null)?)
+            || kinds.is_none()
+                && py::ordering(
+                    py::get_default(ep, "count", &json!(0))?,
+                    &json!(signals.len()),
+                )? == Ordering::Greater
             || get("prd")?
             || get("instrument")?
             || get("consultation")?
             || get("release_request")?;
         if !skip {
-            proposal = suggest(p, t, signals)?;
+            proposal = suggest(p, t, kinds.unwrap_or(signals))?;
         }
     }
     let mut source = Map::new();
@@ -568,7 +665,15 @@ pub fn current(c: &Store, p: &Value, t: &Value) -> Result<Value, Error> {
     let mut summary: Option<Value> = None;
     let mut signals: Vec<Value> = Vec::new();
     let mut more = false;
+    let mut kinds: Option<Vec<Value>> = None;
     if let Some(episode) = &episode {
+        let known = py::get_default(episode, "kinds", &json!({}))?.clone();
+        if py::eq(
+            py::get_default(&known, "count", &Value::Null)?,
+            py::at(episode, "count")?,
+        ) {
+            kinds = Some(py::iterate(py::at(&known, "of")?)?);
+        }
         let mut s = Map::new();
         for k in ["id", "rev", "first", "at", "count", "recovered"] {
             s.insert(k.into(), py::at(episode, k)?.clone());
@@ -656,7 +761,8 @@ pub fn current(c: &Store, p: &Value, t: &Value) -> Result<Value, Error> {
         }
     }
     let signals = kept;
-    let mut result = draft(p, t, &signals, summary.as_ref())?;
+    let steady = episode.is_some() && super::ticket_start::steady(c, p, t)?;
+    let mut result = draft_with(p, t, &signals, summary.as_ref(), kinds.as_deref(), steady)?;
     if let Some(episode) = &episode {
         // Say when the bounded review leaves observations out, instead of implying it is complete.
         let cited = py::at(&result, "signals")?.as_array().map_or(0, Vec::len);

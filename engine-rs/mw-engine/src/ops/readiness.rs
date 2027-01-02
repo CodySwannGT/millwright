@@ -770,6 +770,7 @@ pub struct Report {
     actions: Vec<(String, Value)>,
     references: Vec<(String, Vec<usize>)>,
     environment: Option<Value>,
+    never_pass: Vec<Value>,
 }
 
 impl Report {
@@ -812,6 +813,9 @@ impl Report {
         });
         if let Some(env) = &self.environment {
             out["environment"] = env.clone();
+        }
+        if !self.never_pass.is_empty() {
+            out["never_pass"] = json!(self.never_pass);
         }
         Ok(out)
     }
@@ -870,6 +874,7 @@ pub fn report(
         actions: Vec::new(),
         references: Vec::new(),
         environment: None,
+        never_pass: Vec::new(),
     };
     let delivery = json!({"kind": "delivery"});
     for m in &declared {
@@ -927,6 +932,15 @@ pub fn report(
                     }
                     let view = covered.as_ref().ok_or_else(|| Error::raised("TypeError"))?;
                     guardrails::mission(view, py::at(need, "id")?)?
+                } else if is(kind, "discovery") && super::guardrail_outcome::asked(c, p)? {
+                    if covered.is_none() {
+                        covered = Some(guardrails::coverage(c, p)?);
+                    }
+                    let view = covered.as_ref().ok_or_else(|| Error::raised("TypeError"))?;
+                    match super::guardrail_outcome::mission(&view.0)? {
+                        Some(found) => vec![found],
+                        None => assess(c, p, need, observations)?,
+                    }
                 } else {
                     assess(c, p, need, observations)?
                 };
@@ -1066,6 +1080,7 @@ pub fn report(
     )?;
     if only.is_none() {
         out.environment = Some(cached(&cache, &env_key)?[0].clone());
+        out.never_pass = super::blind_checks::of(py::at(p, "policy")?)?;
     }
     Ok(out)
 }
@@ -1629,6 +1644,9 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         let mut result = report(c, &p, selected.as_deref(), None, None)?.result()?;
         if !args.contains_key("id") {
             result["announcement_readbacks"] = announcement_readbacks(c, &project)?;
+            if let Value::Object(m) = &mut result {
+                m.extend(super::machine_room::pointer(c)?);
+            }
         }
         if py::truthy(args.get("guardrails").unwrap_or(&Value::Null)) {
             result["guardrails"] = guardrails::report(c, &p)?;

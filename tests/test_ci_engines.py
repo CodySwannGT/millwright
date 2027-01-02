@@ -12,6 +12,7 @@ fails rather than compare with another version's text.
 """
 from datetime import datetime, timezone
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -46,7 +47,9 @@ if m:
     total = len(rows) + world.get("more_jobs", 0)
 else:
     start = world.get("start", 0)
-    rows = world["runs"][start:start + per_page]
+    number = int((re.search(r"[?&]page=(\d+)&per_page", path) or re.search(r"page=(\d+)", "page=1")).group(1))
+    first = start + (number - 1) * per_page
+    rows = world["runs"][first:first + per_page - (world.get("short", 0) if number > 1 else 0)]
     total = len(world["runs"]) - start + world.get("more_runs", 0)
 print(json.dumps({"total_count": total, "kind": "array", "rows": rows}))
 '''
@@ -143,20 +146,24 @@ class Twins(unittest.TestCase):
         return json.loads(p.stdout)["result"]
 
     def same(self, argv, columns=None):
+        began = time.time()
         py_side, py, py_calls, py_cache = self.engine("python", argv, columns)
         rs_side, rs, rs_calls, rs_cache = self.engine("rust", argv, columns)
+        # Each side reads the clock once while it runs, so the two readings lie at most the time
+        # both runs took apart. A slow machine reading many pages needs more than a few seconds.
+        slack = 5 + math.ceil(time.time() - began)
         label = " ".join(argv)
         self.assertEqual(rs.returncode, py.returncode, label)
         rs_out = rs.stdout
         if py.stdout.startswith(b"{"):
             # Values read from the clock may differ by a few seconds; everything else byte for byte.
             for key, a, b in clocked(json.loads(py.stdout), json.loads(rs.stdout)):
-                self.assertLessEqual(abs(a - b), 5, (label, key))
+                self.assertLessEqual(abs(a - b), slack, (label, key))
                 rs_out = rs_out.replace(f'"{key}": {b}'.encode(), f'"{key}": {a}'.encode())
         self.assertEqual(rs_out.decode(), py.stdout.decode(), label)
         rs_m, py_m = self.measurements(rs_side), self.measurements(py_side)
         for key, a, b in clocked(py_m, rs_m):
-            self.assertLessEqual(abs(a - b), 5, (label, key))
+            self.assertLessEqual(abs(a - b), slack, (label, key))
         self.assertEqual(scrub(rs_m), scrub(py_m), label)
         if py.stderr.startswith(b"Traceback"):
             self.assertTrue(rs.stderr.startswith(b"Traceback"), label)
@@ -250,6 +257,7 @@ class Observe(Twins):
                      ["Sample/Garden", "--project", "garden", "--objective", "speed", "--limit", "101"],
                      ["Sample/Garden", "--project", "garden", "--objective", "speed", "--limit", "9" * 50],
                      ["Sample/Garden", "--project", "garden", "--objective", "speed", "--lookback", "0"],
+                     ["Sample/Garden", "--project", "garden", "--objective", "speed", "--lookback", "1001"],
                      ["Sample/Garden", "--project", "garden", "--objective", "speed", "--lookback", "5",
                       "--record", "--allow-gap"],
                      ["Sample/Garden.git", "--project", "garden", "--objective", "speed"],
@@ -320,13 +328,60 @@ class Observe(Twins):
         self.world["jobs"] = {str(r["id"]): [job(r["id"], r["id"] * 10, 50, r["conclusion"])] for r in self.world["runs"]}
         self.observe("--limit", "30", "--lookback", "100", "--record")
         self.world["start"] = 0
-        self.assertEqual(self.observe("--limit", "30", "--lookback", "87", "--record")["reason"],
-                         "ci_gap_previous_head_not_found")
+        # The head is out of reach: every run that can be seen is recorded, with the gap.
+        out = self.observe("--limit", "30", "--lookback", "87", "--record")["result"]
+        self.assertTrue(out["gap"] and out["recorded"])
+        self.world["start"] = 87
         self.observe("--limit", "30")
         self.observe("--limit", "30", "--lookback", "87")
         self.observe("--limit", "30", "--lookback", "100")
         self.observe("--limit", "30", "--lookback", "88", "--record")
         self.observe("--limit", "30", "--lookback", "100", "--record")
+
+    def test_several_pages_runs_that_never_started_and_a_lost_head(self):
+        now = int(time.time())
+        made = lambda i: stamp(now - 100000 + i * 10)
+        self.world = dict(runs=[run(i, created_at=made(i)) for i in range(400, 0, -1)])
+        self.world["jobs"] = {str(r["id"]): [job(r["id"], r["id"] * 10, 50)] for r in self.world["runs"]}
+        self.observe("--limit", "30", "--record")
+        # 250 new runs: three pages through the head. Some never started or could not.
+        new = [run(i, created_at=made(i)) for i in range(650, 400, -1)]
+        for r in new[5:9]:
+            r["conclusion"] = ("action_required", "stale", "startup_failure", "failure")[r["id"] % 4]
+        self.world["runs"] = new + self.world["runs"]
+        self.world["jobs"].update({str(r["id"]): [] if r in new[5:9] else [job(r["id"], r["id"] * 10, 50)]
+                                   for r in new})
+        out = self.observe("--limit", "30", "--lookback", "300", "--record")["result"]
+        self.assertFalse(out["gap"])
+        # The 250 new runs and the head recorded before them: the window reaches through it.
+        self.assertEqual(out["runs"], 251)
+        # The newest run that says whether runs can start could not.
+        self.world["runs"] = [dict(run(660, created_at=made(660)), conclusion="startup_failure")] + self.world["runs"]
+        self.world["jobs"]["660"] = []
+        self.assertEqual(self.observe("--limit", "30", "--lookback", "300", "--record")["result"]
+                         ["newest_could_not_start"], 660)
+        # The head is gone, but a run made before it shows where the window reached.
+        self.world["runs"] = [r for r in self.world["runs"] if r["id"] != 660]
+        self.world["runs"] = [run(i, created_at=made(i)) for i in range(680, 660, -1)] + self.world["runs"]
+        self.world["jobs"].update({str(i): [job(i, i * 10, 50)] for i in range(661, 681)})
+        self.assertFalse(self.observe("--limit", "5", "--lookback", "300", "--record")["result"]["gap"])
+        # A failure is recorded as such, and what was read before it is kept.
+        self.world["runs"] = [run(i, created_at=made(i)) for i in range(700, 680, -1)] + self.world["runs"]
+        self.world["jobs"].update({str(i): [job(i, i * 10, 50)] for i in range(682, 701)})
+        self.world["fail"] = ["/repos/Sample/Garden/actions/runs/681/attempts/1/jobs?page=1&per_page=100"]
+        self.assertEqual(self.observe("--limit", "5", "--lookback", "300", "--record")["reason"],
+                         "github_actions_unavailable")
+        self.world["fail"] = []
+        self.world["jobs"]["681"] = [job(681, 6810, 50)]
+        self.observe("--limit", "5", "--lookback", "300", "--record")
+        # Runs that change between pages are read again, and refused when they never settle.
+        self.world["runs"] = [run(i, created_at=made(i)) for i in range(950, 700, -1)] + self.world["runs"]
+        self.world["jobs"].update({str(i): [job(i, i * 10, 50)] for i in range(701, 951)})
+        self.world["short"] = 1
+        self.assertEqual(self.observe("--limit", "5", "--lookback", "400", "--record")["reason"],
+                         "ci_runs_changed_while_reading")
+        self.world["short"] = 0
+        self.observe("--limit", "5", "--lookback", "400", "--record")
 
     def test_a_damaged_cache_and_operator_home(self):
         self.world = dict(runs=[run(5)], jobs={"5": [job(5, 50, 10)]})

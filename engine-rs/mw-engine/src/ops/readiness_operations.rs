@@ -928,7 +928,7 @@ fn is_file(path: &std::path::Path) -> bool {
 }
 
 pub fn delivery(c: &Store, p: &Value, include_readback: bool) -> Result<Value, Error> {
-    if py::truthy(py::get_default(p, "gaps", &Value::Null)?) {
+    if !super::project_extend::unread(p)?.is_empty() {
         return Ok(bare(
             "blocked",
             "delivery_source_gap",

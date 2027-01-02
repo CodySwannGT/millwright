@@ -97,7 +97,7 @@ For [Bitwarden Secrets Manager](https://bitwarden.com/help/secrets-manager-cli/)
 
 ## Health, export and recovery
 
-Use `millwright health --controller --deep` to check the private service socket and scheduler freshness, inspect deadlines, credentials, workers and cache ages, and rehash current index and proof artifacts plus the latest backup. For standalone operation omit --controller. Autonomous mode always checks controller availability. Use --heartbeat PATH to write a minimal freshness marker to a dedicated path polled by an independent watchdog. Alert on stale timestamps and nonzero alert counts. A current empty cycle is useful evidence of idle work. It cannot clear a missed terminal event for a different job.
+Use `millwright health --controller --deep` to check the private service socket and scheduler freshness, inspect deadlines, credentials, workers and cache ages, and rehash current index and proof artifacts plus the latest backup. Its `machine` entry says whether this machine has [enough room](execution.md#is-there-enough-room-on-this-machine) for the factory's work. For standalone operation omit --controller. Autonomous mode always checks controller availability. Use --heartbeat PATH to write a minimal freshness marker to a dedicated path polled by an independent watchdog. Alert on stale timestamps and nonzero alert counts. A current empty cycle is useful evidence of idle work. It cannot clear a missed terminal event for a different job.
 
 Health keeps expired proof and index entries from retired commissioning runs visible in `historical`. This requires a settled disposable run with no remaining worker reference or other workload. Each proof needs a matching terminal verification. Even a shallow check hashes the referenced files, including index inventory and readiness data, before moving an age warning out of `alerts`. Missing or changed evidence, uncertain provenance and active dependencies still require investigation. This classification leaves the journal, age limits, backup contents and delivery checks unchanged.
 
@@ -227,7 +227,7 @@ millwright record --kind workspace_storage --id "$ATTEMPT"
 
 Inspect the ticket, candidate pins, source digest, revision, allocated bytes and cost of re-expansion first. Supply the exact plan digest only within your existing authority. The optional reserve in bytes can raise the project disk floor. Retain a verified independent backup. Count no space as free until you remeasure. Keep room to expand the required checkouts before a downgrade. A complete site restore still needs all workspaces at full size.
 
-Compaction removes only byte-matched working copies. It keeps the Git link, branch, index, checkpoint, evidence and project unchanged. Raw Git status can show absent files. The controller blocks ordinary checkout operations on that workspace. Do not stage the apparent deletions. To recover the files, preview with `--mode expanded` and apply the new digest. This reads the local candidate objects without contacting the origin. The complete checkout must pass the same comparison. Use `git.prune` only for its existing landed-work purpose.
+Compaction removes only byte-matched working copies. It keeps the Git link, branch, index, checkpoint, evidence and project unchanged. Raw Git status can show absent files. The controller blocks ordinary checkout operations on that workspace. Do not stage the apparent deletions. To recover the files, preview with `--mode expanded` and apply the new digest. This reads the local candidate objects without contacting the origin. The complete checkout must pass the same comparison. A folder from before the project [took in another repository](operator.md#add-a-repository-to-a-project-that-is-already-here) cannot be compacted (`older_than_project`). Use `git.prune` only for its existing landed-work purpose.
 
 After a lost reply check the workspace and last receipt. A committed intent can leave the workspace in `changing`. A fresh preview identifies the remaining files. Recheck the source and the reserve before approving completion or a return to the prior mode. A different plan needs a new request ID. Preserve unexpected files for investigation. Changing one checkout does not stop the scheduler. An overlapping snapshot can detect change and decline.
 
@@ -292,6 +292,24 @@ For a [managed Linux factory](factory-updates.md), use its existing updater. For
 ```sh
 python3 "$prefix/recovery.py" watch --prefix "$prefix" --feed "$FEED"
 ```
+
+When an update is held, the answer is `UPDATE_HELD`. Its message starts with one of these causes, and `next` says what to do. The running version stays in every case. The message never contains a path, an address or the new version's own text. Those stay in the installer's output on its machine.
+
+| Cause | What happened |
+|---|---|
+| `feed_unreachable` | The feed or a file in it could not be read. |
+| `feed_invalid` | The feed's description or package is damaged or incomplete. |
+| `untrusted_signer`, `bad_signature` | The signing key is not trusted, or the signature does not belong to this release. |
+| `expired_release`, `older_release`, `wrong_platform` | The release is past its date, older than one seen before, or made for another machine, channel or database. |
+| `practice_check_failed` | The new version gave a wrong answer in one of its three practice checks. The message says what was expected and what came. It is refused at once. |
+| `practice_check_cut_off` | A practice check could not finish, because Docker did not answer or the machine was too slow. The full check ran up to three times from its start. None of the answers that were saved before was wrong. |
+| `practice_check_unclear` | The practice checks were cut off, and it is not certain what they had answered by then. So the check was not repeated. |
+| `version_failed` | The new version does not start or work on this machine. |
+| `installation` | This installation needs repair first, or a setting is missing. |
+| `installer_cut_off` | The installer itself did not finish in time. |
+| `unexpected` | None of these. Read the installer's own message. |
+
+One wrong answer always refuses a version, also when the check was cut off afterwards. Before it repeats anything, the installer reads the answers that the new version had already saved.
 
 For a manual rollback, turn off automatic updates and let any active check finish. Verify the previous build is still trusted, then run `millwright platform rollback --prefix "$prefix"`. Confirm the pinned digest and service health before resuming work.
 

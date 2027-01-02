@@ -21,9 +21,18 @@ fn cell(r: &rusqlite::Row, i: usize) -> rusqlite::Result<Value> {
 }
 
 fn rows(c: &Store, sql: &str, width: usize) -> Result<Vec<Vec<Value>>, Error> {
+    rows_with(c, sql, [], width)
+}
+
+fn rows_with(
+    c: &Store,
+    sql: &str,
+    params: impl rusqlite::Params,
+    width: usize,
+) -> Result<Vec<Vec<Value>>, Error> {
     let mut stmt = c.db().prepare(sql).map_err(py::sql_error)?;
     let found = stmt
-        .query_map([], |r| (0..width).map(|i| cell(r, i)).collect())
+        .query_map(params, |r| (0..width).map(|i| cell(r, i)).collect())
         .map_err(py::sql_error)?
         .collect::<rusqlite::Result<Vec<Vec<Value>>>>()
         .map_err(py::sql_error)?;
@@ -100,10 +109,25 @@ pub fn count(c: &Store, project: &Value) -> Result<Value, Error> {
         }
         Ok(())
     };
-    let events = rows(
+    // Nothing that counts has happened to the others, so their history need not be read.
+    let mut lately = BTreeSet::new();
+    for row in rows_with(
+        c,
+        "select distinct id from events where kind='ticket' and at>=?",
+        [since.as_i64().unwrap_or_default()],
+        1,
+    )? {
+        if let Some(id) = row[0].as_str().filter(|id| tickets.contains(*id)) {
+            lately.insert(id.to_string());
+        }
+    }
+    let lately: Vec<&String> = lately.iter().collect();
+    let events = rows_with(
         c,
         "select id, at, json_extract(data,'$.body.state'), json_extract(data,'$.body.authorized'), \
-         json_extract(data,'$.body.cause') from events where kind='ticket' order by seq",
+         json_extract(data,'$.body.cause') from events where kind='ticket' \
+         and id in (select value from json_each(?)) order by id, seq",
+        [serde_json::to_string(&lately).map_err(|_| Error::raised("TypeError"))?],
         5,
     )?;
     for row in events {

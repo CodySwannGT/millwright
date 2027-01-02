@@ -161,6 +161,34 @@ fn octal(b: &[u8]) -> Result<i64, Error> {
     i64::from_str_radix(text, 8).map_err(|_| Error::raised("ValueError"))
 }
 
+/// `spoken(project, pins)`: the repositories that these revisions speak of, with their mirrors. One
+/// that joined the project later is not among them.
+pub fn spoken(project: &Value, pins: &Value) -> Result<Map<String, Value>, Error> {
+    let Value::Object(mirrors) = py::item(project, "mirrors")? else {
+        return Err(Error::raised("AttributeError"));
+    };
+    let Value::Object(pins) = pins else {
+        return Err(Error::raised("AttributeError"));
+    };
+    let empty = json!({});
+    let Value::Object(joined) = py::get(project, "joined", &empty)? else {
+        return Err(Error::raised("AttributeError"));
+    };
+    let mut later: Vec<&String> = mirrors.keys().filter(|k| !pins.contains_key(*k)).collect();
+    later.sort();
+    let names: Vec<&str> = later.iter().map(|k| k.as_str()).collect();
+    require(
+        later.iter().all(|k| joined.contains_key(*k)),
+        "missing_revision",
+        &names.join(", "),
+    )?;
+    Ok(mirrors
+        .iter()
+        .filter(|(name, _)| pins.contains_key(*name))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect())
+}
+
 /// `entries(project, pins, git)`: every pinned regular file in budget, as `visit` receives it.
 /// Preserved assets are checked against their pinned identity and omitted; owner-declared private
 /// inputs must still match their pinned blob.
@@ -171,16 +199,16 @@ pub fn entries(
     visit: &mut dyn FnMut(&mut Git, Row) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let limit = limits(&policy(project)?)?.0;
-    let omitted = exclusions(project)?;
+    let there = spoken(project, pins)?;
+    let omitted: Map<String, Value> = exclusions(project)?
+        .into_iter()
+        .filter(|(path, _)| there.contains_key(path.split('/').next().unwrap_or(path)))
+        .collect();
     let mut missing: HashSet<String> = omitted.keys().cloned().collect();
     let empty = json!({});
     let assets = py::get(project, "preserved_assets", &empty)?.clone();
     let (mut total, mut count) = (0i64, 0i64);
-    let mirrors = match py::item(project, "mirrors")? {
-        Value::Object(m) => m.clone(),
-        _ => return Err(Error::raised("AttributeError")),
-    };
-    for (key, root) in &mirrors {
+    for (key, root) in &there {
         // dict(assets.get(key, {})): owner manifests are always dicts (quality_assets.validate).
         let mut preserved = match py::get(&assets, key, &empty)? {
             Value::Object(m) => m.clone(),
@@ -238,6 +266,53 @@ pub fn entries(
     require(missing.is_empty(), "private_input_changed", &first)
 }
 
+/// `earlier(project, pins, git, paths)`: these files as they were at earlier revisions, as far as
+/// they were there. Today's rules do not judge that source.
+pub fn earlier(
+    project: &Value,
+    pins: &Value,
+    git: &mut Git,
+    paths: &HashSet<String>,
+) -> Result<Vec<(String, i64, Vec<u8>)>, Error> {
+    let limit = limits(&policy(project)?)?.0;
+    let mut rows: Vec<Row> = Vec::new();
+    for (key, root) in spoken(project, pins)? {
+        let pin = py::value::getitem(pins, &key)?.clone();
+        let out = git(&root, &[json!("ls-tree"), json!("-rzl"), pin], None)?;
+        let mut lines: Vec<&[u8]> = out.split(|b| *b == 0).collect();
+        lines.pop();
+        for row in lines {
+            let Some(tab) = row.iter().position(|b| *b == b'\t') else {
+                return Err(Error::raised("ValueError"));
+            };
+            let (meta, path) = (&row[..tab], &row[tab + 1..]);
+            let fields = split_bytes(meta);
+            let [mode, _kind, oid, size] = fields[..] else {
+                return Err(Error::raised("ValueError"));
+            };
+            let name = format!("{key}/{}", String::from_utf8_lossy(path));
+            if paths.contains(&name)
+                && (mode == b"100644" || mode == b"100755")
+                && int_bytes(size)? < limit
+            {
+                rows.push((
+                    root.clone(),
+                    name,
+                    octal(mode)?,
+                    oid.to_vec(),
+                    int_bytes(size)?,
+                ));
+            }
+        }
+    }
+    read(git, &mut |git, visit| {
+        for row in rows.drain(..) {
+            visit(git, row)?;
+        }
+        Ok(())
+    })
+}
+
 /// `source(project, pins, git, include=None)`: pinned file bytes by `repo/path`, in Git order,
 /// read with `git cat-file --batch` in batches of at most 16 MiB per mirror.
 pub fn source(
@@ -245,6 +320,23 @@ pub fn source(
     pins: &Value,
     git: &mut Git,
     include: Option<&HashSet<String>>,
+) -> Result<Vec<(String, i64, Vec<u8>)>, Error> {
+    read(git, &mut |git, visit| {
+        entries(project, pins, git, &mut |git, row| {
+            if include.is_some_and(|names| !names.contains(&row.1)) {
+                return Ok(());
+            }
+            visit(git, row)
+        })
+    })
+}
+
+type Visit<'a> = dyn FnMut(&mut Git, Row) -> Result<(), Error> + 'a;
+
+/// `read(rows, git)`: the bytes of these rows, as `rows` gives them to `visit`.
+fn read(
+    git: &mut Git,
+    rows: &mut dyn FnMut(&mut Git, &mut Visit) -> Result<(), Error>,
 ) -> Result<Vec<(String, i64, Vec<u8>)>, Error> {
     let mut files: Vec<(String, i64, Vec<u8>)> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
@@ -290,10 +382,7 @@ pub fn source(
     };
     let mut batch: Vec<Row> = Vec::new();
     let mut total = 0i64;
-    entries(project, pins, git, &mut |git, row| {
-        if include.is_some_and(|names| !names.contains(&row.1)) {
-            return Ok(());
-        }
+    rows(git, &mut |git, row| {
         if !batch.is_empty() && (!py::eq(&batch[0].0, &row.0) || total + row.4 > 16 << 20) {
             load(git, &batch)?;
             batch.clear();

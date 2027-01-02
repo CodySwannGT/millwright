@@ -2953,6 +2953,7 @@ pub fn ingest(
         }
     }
     let before = get(&episode, "recovered")?.clone();
+    super::ticket_investigation::remember(c, &mut episode, &obj)?;
     let count = py::add(at(&episode, "count")?, &json!(1))?;
     let first = py::get(&episode, "first", at_)?.clone();
     let first = if py::lt(&first, at_)? {
@@ -3037,24 +3038,35 @@ pub fn ingest(
             ),
         );
     }
-    if py::truthy(get(&episode, "ticket")?) && !py::eq(&before, &episode["recovered"]) {
-        let t = c.need_value("ticket", &episode["ticket"])?;
-        if !one_of(at(&t, "state")?, &["completed", "cancelled", "rejected"]) {
-            let version = py::add(py::get(&t, "version", &json!(0))?, &json!(1))?;
-            let id = key_of(at(&t, "id")?)?.to_string();
+    let last = if py::truthy(get(&episode, "ticket")?) {
+        Some(c.need_value("ticket", &episode["ticket"])?)
+    } else {
+        None
+    };
+    if let Some(t) = last
+        .as_ref()
+        .filter(|_| !py::eq(&before, &episode["recovered"]))
+    {
+        let p = c.need_value("project", &project)?;
+        if !one_of(at(t, "state")?, &["completed", "cancelled", "rejected"])
+            && !super::ticket_start::steady(c, &p, t)?
+        {
+            let version = py::add(py::get(t, "version", &json!(0))?, &json!(1))?;
+            let id = key_of(at(t, "id")?)?.to_string();
             put(
                 c,
                 "ticket",
                 &id,
                 &with(
-                    &t,
+                    t,
                     json!({"authorized": false, "source_changed": true, "version": version}),
                 ),
                 None,
             )?;
         }
     }
-    if actionable && !recovered && !py::truthy(get(&episode, "ticket")?) {
+    let again = super::ticket_investigation::again(c, last.as_ref(), &obj)?;
+    if actionable && !recovered && (last.is_none() || again) {
         let kind = if one_of(&fault, &["runner", "analysis", "resource"]) {
             "infrastructure"
         } else if py::truthy(&sha) && !py::eq(&fault, &json!("deployment")) {
@@ -3066,12 +3078,24 @@ pub fn ingest(
             "Investigate {kind} {}",
             py::slice(&incident, None, Some(12))
         );
+        let mut fields = json!({"project": project, "source": provider, "kind": kind,
+                                "title": title, "dedup": incident});
+        let mut noticed_in = Value::Null;
+        if again && let Some(last) = &last {
+            fields["dedup"] = json!(dig(&json!([incident, at(last, "id")?]))?);
+            fields["instructions"] = json!(format!(
+                "{} was to fix this, and it is still reported. Find out first why that was not \
+                 enough, and whether that change has reached the place the reports come from.",
+                py::str(at(last, "id")?)
+            ));
+            noticed_in = last.clone();
+        }
         let ticket = super::work::submit(
             c,
-            &json!({"project": project, "source": provider, "kind": kind, "title": title,
-                    "dedup": incident}),
+            &fields,
             &super::work::Submit {
-                incident: with(&obj, json!({"id": key})),
+                incident: with(&obj, json!({"id": key, "episode": incident})),
+                noticed_in,
                 ..Default::default()
             },
         )?;
@@ -3404,111 +3428,118 @@ pub fn poll(c: &mut Store) -> Result<(), Error> {
         if !py::truthy(at(&r, "enabled")?) {
             continue;
         }
-        let prior = record_or(c, "sync", at(&r, "id")?, json!({}))?;
-        let due = if py::truthy(get(&r, "interval")?) {
-            let retry = &py::get(&prior, "retry", &json!(0))?.clone();
-            let next = py::add(py::get(&prior, "updated", &json!(0))?, at(&r, "interval")?)?;
-            Some(if py::lt(retry, &next)? {
-                next
-            } else {
-                retry.clone()
-            })
+        let key = py::str(at(&r, "id")?);
+        super::faults::aside(c, "route", &key, |c| poll_route(c, &r))?;
+    }
+    Ok(())
+}
+
+/// One route of `poll`, apart from the others.
+fn poll_route(c: &mut Store, r: &Value) -> Result<(), Error> {
+    let r = r.clone();
+    let prior = record_or(c, "sync", at(&r, "id")?, json!({}))?;
+    let due = if py::truthy(get(&r, "interval")?) {
+        let retry = &py::get(&prior, "retry", &json!(0))?.clone();
+        let next = py::add(py::get(&prior, "updated", &json!(0))?, at(&r, "interval")?)?;
+        Some(if py::lt(retry, &next)? {
+            next
         } else {
-            None
-        };
-        if let Some(due) = &due {
-            let deadline = due
-                .as_i64()
-                .ok_or_else(|| Error::new(FALLBACK, "deadline outside integers"))?;
-            c.wake_by(deadline);
-            if py::le(due, &json!(now()))? {
-                if py::within(at(&r, "actions")?, &json!("sync"))? {
-                    sync(c, &r, false)?;
-                } else if py::within(at(&r, "actions")?, &json!("relay"))? {
-                    relay(c, &r)?;
-                }
+            retry.clone()
+        })
+    } else {
+        None
+    };
+    if let Some(due) = &due {
+        let deadline = due
+            .as_i64()
+            .ok_or_else(|| Error::new(FALLBACK, "deadline outside integers"))?;
+        c.wake_by(deadline);
+        if py::le(due, &json!(now()))? {
+            if py::within(at(&r, "actions")?, &json!("sync"))? {
+                sync(c, &r, false)?;
+            } else if py::within(at(&r, "actions")?, &json!("relay"))? {
+                relay(c, &r)?;
             }
         }
-        let provider = at(&r, "provider")?;
-        let chat_route = in_set(provider, CHAT)?;
-        let notifies = chat_route && py::within(at(&r, "actions")?, &json!("notify"))?;
-        if notifies {
-            c.wake_by(0); // A recipient can become available independently of local changes.
-        }
-        if notifies && get(&r, "preference")? == "digest" {
-            // Freeze eligible references per day and route revision before any network operation.
-            let day = py::floordiv(now(), 86_400).to_string();
-            let key = dig(&json!([at(&r, "id")?, at(&r, "rev")?, day]))?;
-            let mut report = c.get("digest", &key)?.filter(py::truthy);
-            if report.is_none() {
-                let mut counts: Map<String, Value> = Map::new();
-                for t in c.all("ticket")? {
-                    let tid = at(&t, "id")?.clone();
-                    if py::eq(at(&t, "project")?, at(&r, "project")?)
-                        && py::eq(py::get(&r, "ticket", &tid)?, &tid)
-                    {
-                        let state = at(&t, "state")?;
-                        py::hashable(state)?;
-                        let name = state
-                            .as_str()
-                            .ok_or_else(|| Error::new(FALLBACK, "ticket state is not text"))?;
-                        let n = counts.get(name).and_then(Value::as_i64).unwrap_or(0);
-                        counts.insert(name.to_string(), json!(n + 1));
-                    }
-                }
-                let mut refs = Vec::new();
-                for q in c.all("question")? {
-                    if in_scope(&r, &q)? && at(&q, "state")? == "pending" && members_heard(&r, &q)?
-                    {
-                        refs.push(at(&q, "id")?.clone());
-                    }
-                }
-                if !counts.is_empty() || !refs.is_empty() {
-                    refs.truncate(10);
-                    report = Some(put(
-                        c,
-                        "digest",
-                        &key,
-                        &json!({"counts": counts, "questions": refs, "day": day}),
-                        None,
-                    )?);
-                }
-            }
-            if let Some(report) = report {
-                let mut names = Vec::new();
-                for q in py::iterate(at(&report, "questions")?)? {
-                    names.push(text(&q)?.to_string());
-                }
-                let body = json!({
-                    "text": format!("Work {} · decisions {}", canon(at(&report, "counts")?)?,
-                                    names.join(", ")),
-                    "thread": get(&r, "thread")?,
-                });
-                if let Err(error) = send(c, &r, &json!("notify"), &json!(key), &body, None) {
-                    if !py::is_error(&error) {
-                        return Err(error);
-                    }
-                    c.event("notification.error", &key, &json!({"reason": error.code}))?;
-                }
-            }
-        }
-        let decisions = json!("decisions");
-        if notifies && py::get(&r, "preference", &decisions)? == &decisions {
-            for q in c.all("question")? {
-                if in_scope(&r, &q)?
-                    && at(&q, "state")? == "pending"
-                    && members_heard(&r, &q)?
-                    && let Err(error) = notify(c, &r, &json!({"question": at(&q, "id")?}))
+    }
+    let provider = at(&r, "provider")?;
+    let chat_route = in_set(provider, CHAT)?;
+    let notifies = chat_route && py::within(at(&r, "actions")?, &json!("notify"))?;
+    if notifies {
+        c.wake_by(0); // A recipient can become available independently of local changes.
+    }
+    if notifies && get(&r, "preference")? == "digest" {
+        // Freeze eligible references per day and route revision before any network operation.
+        let day = py::floordiv(now(), 86_400).to_string();
+        let key = dig(&json!([at(&r, "id")?, at(&r, "rev")?, day]))?;
+        let mut report = c.get("digest", &key)?.filter(py::truthy);
+        if report.is_none() {
+            let mut counts: Map<String, Value> = Map::new();
+            for t in c.all("ticket")? {
+                let tid = at(&t, "id")?.clone();
+                if py::eq(at(&t, "project")?, at(&r, "project")?)
+                    && py::eq(py::get(&r, "ticket", &tid)?, &tid)
                 {
-                    if !py::is_error(&error) {
-                        return Err(error);
-                    }
-                    c.event(
-                        "notification.error",
-                        &py::str(at(&q, "id")?),
-                        &json!({"reason": error.code}),
-                    )?;
+                    let state = at(&t, "state")?;
+                    py::hashable(state)?;
+                    let name = state
+                        .as_str()
+                        .ok_or_else(|| Error::new(FALLBACK, "ticket state is not text"))?;
+                    let n = counts.get(name).and_then(Value::as_i64).unwrap_or(0);
+                    counts.insert(name.to_string(), json!(n + 1));
                 }
+            }
+            let mut refs = Vec::new();
+            for q in c.all("question")? {
+                if in_scope(&r, &q)? && at(&q, "state")? == "pending" && members_heard(&r, &q)? {
+                    refs.push(at(&q, "id")?.clone());
+                }
+            }
+            if !counts.is_empty() || !refs.is_empty() {
+                refs.truncate(10);
+                report = Some(put(
+                    c,
+                    "digest",
+                    &key,
+                    &json!({"counts": counts, "questions": refs, "day": day}),
+                    None,
+                )?);
+            }
+        }
+        if let Some(report) = report {
+            let mut names = Vec::new();
+            for q in py::iterate(at(&report, "questions")?)? {
+                names.push(text(&q)?.to_string());
+            }
+            let body = json!({
+                "text": format!("Work {} · decisions {}", canon(at(&report, "counts")?)?,
+                                names.join(", ")),
+                "thread": get(&r, "thread")?,
+            });
+            if let Err(error) = send(c, &r, &json!("notify"), &json!(key), &body, None) {
+                if !py::is_error(&error) {
+                    return Err(error);
+                }
+                c.event("notification.error", &key, &json!({"reason": error.code}))?;
+            }
+        }
+    }
+    let decisions = json!("decisions");
+    if notifies && py::get(&r, "preference", &decisions)? == &decisions {
+        for q in c.all("question")? {
+            if in_scope(&r, &q)?
+                && at(&q, "state")? == "pending"
+                && members_heard(&r, &q)?
+                && let Err(error) = notify(c, &r, &json!({"question": at(&q, "id")?}))
+            {
+                if !py::is_error(&error) {
+                    return Err(error);
+                }
+                c.event(
+                    "notification.error",
+                    &py::str(at(&q, "id")?),
+                    &json!({"reason": error.code}),
+                )?;
             }
         }
     }

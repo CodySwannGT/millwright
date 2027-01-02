@@ -1,18 +1,27 @@
 # Work on other machines
 
-When the factory's own machine is full, it can run the next session or the next check on another machine. Nobody starts that. The owner says once which machine may see which project, and which machine may check.
+When the factory's own machine is full, or the allowance of its agents is used up, it can run the next session on another machine. A check can go out too when there is no room. Nobody starts that. The owner says once which machine may see which project, and which machine may check.
 
 Two things go out: the writing of a change, and the commands of its check. The budget, the time limit, the check of the scope, the commit, the meaning of a check's result and the release stay in the factory. With only one machine nothing changes.
 
 ## When work goes out
 
-The factory looks at its own machine first. A ticket goes out when the only reason to wait is that this machine has no slot left or is too busy ([several tickets at once](execution.md#several-tickets-at-once)). It goes to the machine with the most free slots that meets all of these:
+The factory looks at its own machine first. A ticket goes out when nothing else stops it and one of these is true:
+
+- This machine has no slot left or is too busy ([several tickets at once](execution.md#several-tickets-at-once)).
+- Every agent that may work on the ticket has [used up its allowance here](ticket-start.md). The other machine has a login of its own. As long as one of the agents may work here, the ticket stays here.
+
+It goes to the machine with the most free slots that meets all of these:
 
 - The project names it in `policy.workers`.
 - It is signed in to the provider of an agent that may work on the ticket. An agent that is paid by key never goes out, because its key stays in the factory.
 - It answered the last time, or its pause is over.
 
+If both machines are signed in to the same account, the allowance is used up there too. The factory finds that out with one short start, which costs the ticket no try, and then that machine has its pause.
+
 A session on another machine takes one of that machine's slots and none here. The attempt records the machine in `place`.
+
+`explain` names the machine in `place` before the ticket starts, and then says `run` under `next`. A `claim` never sends a ticket out.
 
 ## When a check goes out
 

@@ -6,6 +6,7 @@
 //! name, and no answer changes policy or readiness.
 
 use super::guardrail_corrections as corrections;
+use super::guardrail_outcome as outcome;
 use super::guardrail_questions::{self as questions, AREAS};
 use super::{
     assurance, delivery_cases, delivery_checks, host_settings, quality, quality_inventory,
@@ -84,6 +85,16 @@ fn safe(v: &Value) -> Result<&str, Error> {
 
 /// `_text(value, limit, code)`.
 pub(crate) fn text_value<'a>(value: &'a Value, limit: usize, code: &str) -> Result<&'a str, Error> {
+    text_named(value, limit, code, "A text here")
+}
+
+/// `_text(value, limit, code, name)`.
+pub(crate) fn text_named<'a>(
+    value: &'a Value,
+    limit: usize,
+    code: &str,
+    name: &str,
+) -> Result<&'a str, Error> {
     let ok = match value {
         Value::String(s) => {
             text::strip(s) == s
@@ -94,7 +105,11 @@ pub(crate) fn text_value<'a>(value: &'a Value, limit: usize, code: &str) -> Resu
         }
         _ => false,
     };
-    require(ok, code, "")?;
+    require(
+        ok,
+        code,
+        &format!("{name} takes 1 to {limit} characters on one line, without a credential."),
+    )?;
     Ok(value.as_str().unwrap_or_default())
 }
 
@@ -854,6 +869,22 @@ pub struct Places {
     pub unreadable: HashSet<Cited>,
 }
 
+/// `{name: _places(rows) for name, rows in found.items()}, unreadable`.
+pub fn places(found: HashMap<Cited, Rows>, unreadable: HashSet<Cited>) -> Places {
+    let mut places = Places {
+        found: HashMap::new(),
+        unreadable,
+    };
+    for (name, rows) in found {
+        let mut marks: HashMap<String, Vec<i64>> = HashMap::new();
+        for (no, (_, mark)) in rows.iter().enumerate() {
+            marks.entry(mark.clone()).or_default().push(no as i64 + 1);
+        }
+        places.found.insert(name, marks);
+    }
+    places
+}
+
 /// `_when(evidence)`: when the safeguards that still hold run, earliest first. Empty means that
 /// nobody wrote it down.
 fn when(evidence: &[Value]) -> Result<Vec<&'static str>, Error> {
@@ -1260,6 +1291,7 @@ fn settle(
     leads: &[Value],
     risks: &BTreeSet<String>,
     current: bool,
+    joined: &[String],
 ) -> Result<(Value, String, Option<String>), Error> {
     let mut state = match record {
         Some(r) => py::at(r, "state")?.clone(),
@@ -1296,6 +1328,20 @@ fn settle(
         if is(&state, "covered") {
             state = json!("partial");
             reason = "missed_fault".into();
+        }
+    }
+    if let Some(record) = record
+        && recheck.is_none()
+    {
+        let empty = json!({});
+        let pins = py::get(record, "pins", &empty)?;
+        if joined.iter().any(|name| pins.get(name).is_none()) {
+            // Nobody has asked this about the repository that came later. What holds for the
+            // others still does.
+            recheck = Some("new_repository".into());
+            if is(&state, "covered") {
+                state = json!("partial");
+            }
         }
     }
     if factory && one_of(&state, &["unknown", "missing"]) {
@@ -1433,17 +1479,7 @@ pub fn view(
         }
     }
     let (found, unreadable) = lines(p, &pins, &cited)?;
-    let mut places = Places {
-        found: HashMap::new(),
-        unreadable,
-    };
-    for (name, rows) in found {
-        let mut marks: HashMap<String, Vec<i64>> = HashMap::new();
-        for (no, (_, mark)) in rows.iter().enumerate() {
-            marks.entry(mark.clone()).or_default().push(no as i64 + 1);
-        }
-        places.found.insert(name, marks);
-    }
+    let places = places(found, unreadable);
     let all_rows: Vec<Option<&Value>> = rows.iter().map(|(_, r)| Some(r)).collect();
     let checks = corrections::cited(&all_rows)?;
     let registered = registered(p)?;
@@ -1463,6 +1499,15 @@ pub fn view(
     let settings = host_settings::current(c, p)?;
     let hosted = host_settings::leads(&settings)?;
     let current = matches!(index, "current" | "partial");
+    let empty_joined = json!({});
+    let joined: Vec<String> = match py::get(p, "joined", &empty_joined)? {
+        Value::Object(m) => m
+            .keys()
+            .filter(|k| pins.contains_key(*k))
+            .cloned()
+            .collect(),
+        _ => return Err(Error::raised("AttributeError")),
+    };
     let all = questions::questions();
     let mut areas = Map::new();
     let mut steps: Vec<Value> = Vec::new();
@@ -1499,14 +1544,31 @@ pub fn view(
                     &settings,
                 )?);
             }
-            let own: Vec<Value> = factory
+            let mut own: Vec<Value> = factory
                 .iter()
                 .find(|(q, _)| *q == source)
                 .map(|(_, rows)| rows.clone())
                 .unwrap_or_default();
+            let measured = match record {
+                Some(r) if source == outcome::QUESTION => outcome::rows(c, p, r)?,
+                _ => Vec::new(),
+            };
             let leads = leads(&source, &tools, &hosted);
-            let (mut state, mut reason, recheck) =
-                settle(record, &items, !own.is_empty(), &leads, risks, current)?;
+            let (mut state, mut reason, recheck) = settle(
+                record,
+                &items,
+                !own.is_empty(),
+                &leads,
+                risks,
+                current,
+                &joined,
+            )?;
+            if !measured.is_empty() && !is(&state, "not_needed") {
+                let (s, r) = outcome::settle(&state, &measured)?;
+                state = s;
+                reason = py::str(&r);
+            }
+            own.extend(measured.iter().cloned());
             let found_state = state.clone();
             let mut weighed = corrections::Weighed {
                 state: state.clone(),
@@ -1540,7 +1602,13 @@ pub fn view(
             }
             let choice = py::get(record.unwrap_or(&empty), "choice", &Value::Null)?.clone();
             let ticket = choice_ticket(c, &choice)?;
-            let next = step(record, &state, &recheck, ticket.as_ref())?;
+            // mission.status already says what an objective needs. Asking here as well would be the
+            // same work twice.
+            let next = if measured.is_empty() || ticket.is_some() {
+                step(record, &state, &recheck, ticket.as_ref())?
+            } else {
+                None
+            };
             if next == Some("recheck") && recheck.is_none() {
                 reason = "work_finished".into();
             }
@@ -1578,6 +1646,7 @@ pub fn view(
             let seen_working = py::eq(&state, &found_state)
                 && proof
                     .iter()
+                    .chain(measured.iter())
                     .any(|r| is(&r["status"], "holds") && one_of(&r["grade"], &GRADES[..2]));
             // An answer stands under the words it was given to, also when a built-in question now
             // has its name.
@@ -1748,25 +1817,59 @@ fn next_steps(
 }
 
 /// `_options(items)`.
-fn options(items: &Value) -> Result<(), Error> {
+fn options(p: &Value, items: &Value, about: Option<&str>) -> Result<(), Error> {
     let Value::Array(items) = items else {
         return Err(Error::new("invalid_options", ""));
     };
     require((1..=5).contains(&items.len()), "invalid_options", "")?;
+    let results = about.is_some_and(|a| questions::RESULTS.contains(&a));
     for item in items {
+        let effects: Vec<&str> = questions::EFFECTS.iter().map(|(k, _)| *k).collect();
+        require(
+            !results
+                || item
+                    .get("effect")
+                    .and_then(Value::as_str)
+                    .is_some_and(|e| effects.contains(&e)),
+            "invalid_options",
+            &format!(
+                "effect says what happens to the checks before a release: {}.",
+                effects.join(", ")
+            ),
+        )?;
+        let more: &[&str] = if results {
+            &["effect"]
+        } else if about == Some(outcome::QUESTION) && item.get("measure").is_some() {
+            &["measure"]
+        } else {
+            &[]
+        };
         let shape = match item {
             Value::Object(m) => {
-                m.len() == 4
+                m.len() == 4 + more.len()
                     && ["id", "title", "tradeoffs", "spending"]
                         .iter()
+                        .chain(more)
                         .all(|k| m.contains_key(*k))
                     && one_of(&m["spending"], &["none", "required", "unknown"])
             }
             _ => false,
         };
-        require(shape && safe(&item["id"])? != "none", "invalid_options", "")?;
-        text_value(&item["title"], 120, "invalid_options")?;
-        text_value(&item["tradeoffs"], 400, "invalid_options")?;
+        let names: String = more.iter().map(|n| format!(", and {n}")).collect();
+        require(
+            shape && safe(&item["id"])? != "none",
+            "invalid_options",
+            &format!(
+                "An option has id, title, tradeoffs and spending (none, required or unknown){names}. \
+                 Its id is not none."
+            ),
+        )?;
+        for (field, limit) in [("title", 120), ("tradeoffs", 600)] {
+            text_named(&item[field], limit, "invalid_options", field)?;
+        }
+        if more.contains(&"measure") {
+            outcome::check(p, item, text_check)?;
+        }
     }
     let mut ids: Vec<&Value> = Vec::new();
     for item in items {
@@ -1775,6 +1878,11 @@ fn options(items: &Value) -> Result<(), Error> {
         }
     }
     require(ids.len() == items.len(), "invalid_options", "")
+}
+
+/// `_text` as `guardrail_outcome.check` calls it.
+fn text_check(value: &Value, limit: usize, code: &str, name: &str) -> Result<(), Error> {
+    text_named(value, limit, code, name).map(|_| ())
 }
 
 /// `_open(c, choice)`: the choice's ticket is still open.
@@ -1865,7 +1973,7 @@ fn decision(
     Ok(None)
 }
 
-const ASSESS_KEYS: [&str; 12] = [
+const ASSESS_KEYS: [&str; 13] = [
     "project",
     "question",
     "state",
@@ -1878,6 +1986,7 @@ const ASSESS_KEYS: [&str; 12] = [
     "ask_client",
     "respondent_kind",
     "expected",
+    "objectives",
 ];
 
 /// The guardrail context `assess` reads: the index state, its records and the project's risks.
@@ -1918,7 +2027,7 @@ pub fn assess(c: &Store, p: &Value, a: &Value, context: Context) -> Result<Value
     };
     let area = name.split('.').next().unwrap_or_default().to_string();
     require(questions::is_area(&area), "unknown_area", &area)?;
-    let state = &args["state"];
+    let mut state = &args["state"];
     let project = py::at(p, "id")?;
     let prior = corrections::stored_answer(c, project, name_value)?;
     let empty = json!({});
@@ -2011,22 +2120,72 @@ pub fn assess(c: &Store, p: &Value, a: &Value, context: Context) -> Result<Value
         "evidence_required",
         "",
     )?;
+    let asked: Option<String> = if starting {
+        Some(name.clone())
+    } else {
+        starter.as_ref().and_then(Value::as_str).map(str::to_string)
+    };
+    let results = asked
+        .as_deref()
+        .is_some_and(|q| questions::RESULTS.contains(&q));
+    let cites_history = evidence.iter().any(|i| {
+        is(&i["kind"], "run")
+            && i["ref"]
+                .as_str()
+                .is_some_and(|r| r.starts_with(questions::HISTORY))
+    });
+    require(
+        results || !cites_history,
+        "invalid_evidence",
+        &format!(
+            "The check history says how the project's checks ran and nothing else. Only these can \
+             cite it: {}.",
+            {
+                let mut names = questions::RESULTS.to_vec();
+                names.sort();
+                names.join(", ")
+            }
+        ),
+    )?;
+    let unknown_state = json!("unknown");
+    if starting
+        && results
+        && !is(state, "not_needed")
+        && !evidence
+            .iter()
+            .any(|i| is(&i["kind"], "run") || is(&i["kind"], "statement"))
+    {
+        // Without a result nobody can tell. That is not the same as a gap.
+        require(
+            !args.contains_key("options") || !one_of(state, &["missing", "partial"]),
+            "result_required",
+            "Options need a gap, and only a result can show one here. Cite the ref in \
+             check_history.json or a run you read. Without one, say unknown and leave the options \
+             out.",
+        )?;
+        state = &unknown_state;
+    }
     if let Some(offered) = args.get("options") {
         require(
             one_of(state, &["missing", "partial"]),
             "options_need_a_gap",
             "",
         )?;
-        options(offered)?;
+        options(p, offered, asked.as_deref())?;
     }
-    if let Some(note) = args.get("ask_client") {
-        text_value(note, 300, "invalid_answer")?;
-    }
-    let why = text_value(&args["why"], 600, "invalid_answer")?;
     let source = match starter.as_ref().and_then(Value::as_str) {
         Some(s) => s.to_string(),
         None => corrections::subject(&name, prior.as_ref())?,
     };
+    require(
+        !args.contains_key("objectives") || source == outcome::QUESTION,
+        "invalid_answer",
+        &format!("objectives goes with {}.", outcome::QUESTION),
+    )?;
+    if let Some(note) = args.get("ask_client") {
+        text_named(note, 300, "invalid_answer", "ask_client")?;
+    }
+    let why = text_named(&args["why"], 600, "invalid_answer", "why")?;
     let mut data = json!({
         "project": project, "area": area, "question": name, "state": state, "why": why,
         "importance": importance, "evidence": evidence, "respondent_kind": respondent,
@@ -2058,6 +2217,17 @@ pub fn assess(c: &Store, p: &Value, a: &Value, context: Context) -> Result<Value
         };
         if py::truthy(&offered) {
             data["options"] = offered;
+        }
+    }
+    let objectives = match args.get("objectives") {
+        Some(names) => outcome::listed(c, p, names)?,
+        None => py::get(prior_or, "objectives", &Value::Null)?.clone(),
+    };
+    // What the owner picked stays, whoever looks again.
+    let picked = py::get(prior_or, "picked", &Value::Null)?.clone();
+    for (field, value) in [("objectives", objectives), ("picked", picked)] {
+        if py::truthy(&value) {
+            data[field] = value;
         }
     }
     let before = py::get(prior_or, "replaces", &Value::Null)?.clone();
@@ -2105,6 +2275,74 @@ pub fn assess(c: &Store, p: &Value, a: &Value, context: Context) -> Result<Value
         })?;
     }
     Ok(saved)
+}
+
+const KEEPS: &str =
+    "Show that no check which ran before a release was removed, runs later or runs less often";
+
+/// `_pipeline(c, p, offer, checks)`: what the ticket says about the project's own pipeline.
+/// `checks`: the question is about how its checks do.
+///
+/// The chosen level decides, not what the agent called its own offer. Without a choice every check
+/// comes first.
+fn pipeline(
+    c: &Store,
+    p: &Value,
+    offer: &Value,
+    checks: bool,
+) -> Result<(String, Vec<String>), Error> {
+    let chosen = match super::assurance::settings_of(c, p)? {
+        Some(s) if py::truthy(&s) => py::get(&s, "tier", &Value::Null)?.clone(),
+        _ => Value::Null,
+    };
+    let looser = is(&chosen, "prototype") || is(&chosen, "standard");
+    let effect = py::get(offer, "effect", &Value::Null)?;
+    let mut says = String::new();
+    let mut shows: Vec<String> = Vec::new();
+    if checks {
+        // One that an older version recorded does not say what it does. Then it may let a check
+        // wait.
+        require(
+            looser || is(effect, "same"),
+            "level_keeps_every_check",
+            if !py::truthy(&chosen) {
+                "This lets a check wait or run less often, or does not say so. The owner first \
+                 chooses a level that allows it with assurance.configure."
+            } else {
+                "The chosen level runs every check before a release. Pick an option that keeps them \
+                 all."
+            },
+        )?;
+        let said = questions::EFFECTS
+            .iter()
+            .find(|(k, _)| is(effect, k))
+            .map_or("what it does to the checks is not said", |(_, v)| *v);
+        says = format!(
+            " This changes the project's own pipeline: {said}. Checks for security, payments and \
+             sign-in stay before the release, and no other check changes. If the code host does not \
+             let the factory change pipeline files, hand the finished change to a person. Do not ask \
+             for wider access."
+        );
+        shows = vec![
+            "Name every check that ran before a release earlier and say when each one runs now"
+                .to_string(),
+            "Compare several real runs from before and after the change: how long a change waits \
+             and what failed"
+                .to_string(),
+            "Show that a change with a planted fault is still stopped, or is noticed after the \
+             release if that check now runs later"
+                .to_string(),
+        ];
+    }
+    if !looser {
+        says.push_str(
+            " Every check that runs before a release keeps running there, as often as now. If this \
+             cannot be done that way, stop and say so. Only the owner can choose a level that allows \
+             less.",
+        );
+        shows.push(KEEPS.to_string());
+    }
+    Ok((says, shows))
 }
 
 /// `work.submit(c, a)`.
@@ -2198,18 +2436,51 @@ pub fn choose(
     if let Some(why) = args.get("why") {
         choice["why"] = json!(text_value(why, 600, "invalid_choice")?);
     }
-    if !is(&args["option"], "none") {
-        let mut offer: Option<Value> = None;
-        for o in py::iterate(py::get(&record, "options", &json!([]))?)? {
-            if py::eq(py::at(&o, "id")?, &args["option"]) {
-                offer = Some(o);
-                break;
-            }
+    let mut offer: Option<Value> = None;
+    for o in py::iterate(py::get(&record, "options", &json!([]))?)? {
+        if py::eq(py::at(&o, "id")?, &args["option"]) {
+            offer = Some(o);
+            break;
         }
-        let offer = offer.filter(py::truthy);
-        require(offer.is_some(), "unknown_option", "")?;
-        let offer = offer.unwrap_or_default();
+    }
+    let offer = offer.filter(py::truthy);
+    require(
+        offer.is_some() || is(&args["option"], "none"),
+        "unknown_option",
+        "",
+    )?;
+    let mut record = record;
+    let empty_measure = json!({});
+    let measure = match &offer {
+        Some(o) => py::get(o, "measure", &empty_measure)?.clone(),
+        None => empty_measure.clone(),
+    };
+    if let Some(offer) = offer.as_ref().filter(|_| measure.get("baseline").is_some()) {
+        let objective = outcome::accept(c, p, offer)?;
+        choice["offer"] = offer.clone();
+        choice["objective"] = objective.clone();
+        let mut picked = py::iterate(py::get(&record, "picked", &json!([]))?)?;
+        picked.push(objective);
+        record["picked"] = json!(picked);
+    } else if let Some(offer) = offer {
         let question = py::at(&record, "question")?;
+        let checks = questions::RESULTS
+            .contains(&corrections::subject(&py::str(question), Some(&record))?.as_str());
+        let (mut extra, mut shows) = pipeline(c, p, &offer, checks)?;
+        if !checks {
+            shows.insert(
+                0,
+                "Show the result on this project, including a bad case that is stopped where one \
+                 applies"
+                    .to_string(),
+            );
+        }
+        if offer.get("measure").is_some() {
+            extra.push_str(&format!(
+                " Find today's value first. Then offer this measure again with it as baseline: {}",
+                canonical(&offer["measure"]).map_err(|_| Error::raised("ValueError"))?
+            ));
+        }
         let ask = match py::get(&record, "ask", &Value::Null)? {
             v if py::truthy(v) => py::str(v),
             _ => {
@@ -2240,11 +2511,10 @@ pub fn choose(
                 "dedup": hash(&json!(["guardrail", project, question, py::at(&record, "rev")?, offer]))?,
                 "title": py::at(&offer, "title")?,
                 "value": format!("{ask} {}", concat(py::at(&record, "why")?, "")?),
-                "instructions": format!("Tradeoffs: {}", concat(py::at(&offer, "tradeoffs")?, spending)?),
-                "acceptance": [
-                    "Show the result on this project, including a bad case that is stopped where one applies",
+                "instructions": format!("Tradeoffs: {}{extra}", concat(py::at(&offer, "tradeoffs")?, spending)?),
+                "acceptance": shows.iter().cloned().chain([
                     format!("Record the answer to {} again with evidence from the result", concat(question, "")?),
-                ],
+                ]).collect::<Vec<_>>(),
                 "scope": [], "authorized": false,
             }),
         )?;

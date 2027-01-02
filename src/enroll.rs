@@ -50,6 +50,8 @@ pub(crate) enum Fail {
     Other,
     /// Rust cannot reproduce the script here, and nothing has had an effect yet.
     Python(&'static str),
+    /// `enroll.Stops`: the controller took nothing in, and says why.
+    Stops(Map<String, Value>),
 }
 
 pub(crate) type R<T> = Result<T, Fail>;
@@ -235,6 +237,8 @@ struct Args {
     workspace: Option<String>,
     project: Option<String>,
     branch: Option<String>,
+    add: bool,
+    policy: Option<String>,
     recover_references: bool,
     preserve_assets: Option<String>,
     issue_ownership: Option<String>,
@@ -288,6 +292,20 @@ fn parser() -> Parser {
                 "BRANCH",
                 Kind::Text,
                 "Explicit source branch for all selected repositories",
+            ),
+            opt(
+                "add",
+                "--add",
+                "",
+                Kind::Flag,
+                "Add one repository to the project named with --project. What the project knows and did stays",
+            ),
+            opt(
+                "policy",
+                "--policy",
+                "POLICY",
+                Kind::Text,
+                "With --add, private JSON of the whole policy that the project has from then on",
             ),
             opt(
                 "recover_references",
@@ -1054,10 +1072,49 @@ fn host(
     issue_ownership: Option<&Value>,
     recovery: Option<Value>,
 ) -> R<J> {
-    let payload = encode(&json!({
+    let place = Place {
+        ctx,
+        target,
+        transport,
+    };
+    host_with(
+        &place,
+        mode,
+        project,
+        repos,
+        stream,
+        issue_ownership,
+        recovery,
+        Map::new(),
+    )
+}
+
+/// Where the host script runs.
+struct Place<'a> {
+    ctx: &'a Ctx,
+    target: &'a Map<String, Value>,
+    transport: &'a [String],
+}
+
+/// `host(..., **more)`: the payload also holds `more`.
+#[allow(clippy::too_many_arguments)]
+fn host_with(
+    place: &Place,
+    mode: &str,
+    project: &str,
+    repos: &Map<String, Value>,
+    stream: Option<&fs::File>,
+    issue_ownership: Option<&Value>,
+    recovery: Option<Value>,
+    more: Map<String, Value>,
+) -> R<J> {
+    let (ctx, target, transport) = (place.ctx, place.target, place.transport);
+    let mut payload = json!({
         "target": target, "project": project, "repos": repos, "mode": mode,
         "issue_ownership": issue_ownership, "recovery": recovery,
-    }));
+    });
+    payload.as_object_mut().unwrap().extend(more);
+    let payload = encode(&payload);
     let payload = String::from_utf8(payload).map_err(|_| Fail::Other)?;
     let script = ctx.host_script();
     let cmd = if transport.is_empty() {
@@ -1080,7 +1137,7 @@ fn host(
         Some(f) => Stdio::from(f.try_clone().map_err(|_| Fail::Other)?),
         None => Stdio::null(),
     };
-    if matches!(mode, "apply" | "recover") {
+    if matches!(mode, "apply" | "recover" | "extend") {
         effect();
     }
     let raw = run(
@@ -1178,6 +1235,148 @@ enum Out {
     J(J),
 }
 
+/// `enroll.extend(a, base)`: preview or add one repository to an existing project.
+fn extend(ctx: &Ctx, a: &mut Args, base: &Path) -> R<Out> {
+    require(
+        a.project.as_deref().is_some_and(|p| valid(ID, p))
+            && a.sources.len() == 1
+            && !(a.workspace.is_some()
+                || a.issue_ownership.is_some()
+                || a.preserve_assets.is_some()
+                || a.recover_references
+                || a.create_private),
+        "add_requires_project_and_one_repository",
+    )?;
+    let (mut target, transport) = destination(ctx, a, base)?;
+    let (project, repos) = sources(a)?;
+    let policy = match &a.policy {
+        Some(path) => Some(read(Path::new(&norm(path)))?),
+        None => None,
+    };
+    require(
+        policy.as_ref().is_none_or(Value::is_object),
+        "invalid_policy",
+    )?;
+    let more = |extra: Vec<(&str, Value)>| {
+        let mut m = Map::new();
+        m.insert("policy".into(), policy.clone().unwrap_or(Value::Null));
+        for (k, v) in extra {
+            m.insert(k.into(), v);
+        }
+        m
+    };
+    let reply = host_with(
+        &Place {
+            ctx,
+            target: &target,
+            transport: &transport,
+        },
+        "inspect-extend",
+        &project,
+        &repos,
+        None,
+        None,
+        None,
+        more(vec![]),
+    )?;
+    let Value::Object(mut observed) = inspected(reply)? else {
+        return Err(Fail::Other);
+    };
+    let others = observed.shift_remove("others").unwrap_or(json!({}));
+    if a.check {
+        return Ok(Out::V(Value::Object(observed)));
+    }
+    target.insert(
+        "controller".into(),
+        observed.get("controller").cloned().ok_or(Fail::Other)?,
+    );
+    let mut plan = Map::new();
+    plan.insert("schema".into(), json!(1));
+    plan.insert("target".into(), Value::Object(target.clone()));
+    plan.insert("project".into(), json!(project));
+    plan.insert("add".into(), Value::Object(repos.clone()));
+    plan.insert("host_sha256".into(), json!(ctx.host_sha()?));
+    plan.insert(
+        "effect".into(),
+        json!(concat!(
+            "Add a private checkout, a Git mirror and the inventory of this repository. No ",
+            "publishing grants. A repository that would stop every ticket is refused, and then ",
+            "nothing of it stays."
+        )),
+    );
+    if let Some(policy) = &policy {
+        plan.insert("policy".into(), policy.clone());
+    }
+    let state = observed.get("state").ok_or(Fail::Other)?.clone();
+    // A replay comes after the fact, when these no longer say anything.
+    let shown = if state == "new" {
+        let mut m = Map::new();
+        for k in ["open", "by_hand", "releases"] {
+            m.insert(k.into(), observed.get(k).cloned().ok_or(Fail::Other)?);
+        }
+        Some(Value::Object(m))
+    } else {
+        None
+    };
+    if let Some(shown) = &shown {
+        plan.insert("approved".into(), shown.clone());
+    }
+    let digest = sha(&encode(&Value::Object(plan.clone())));
+    let Some(approve) = a.approve.clone() else {
+        let mut out = Map::new();
+        if state != "enrolled" {
+            let Value::Object(others) = &others else {
+                return Err(Fail::Python("enroll_others_shape"));
+            };
+            let first = repos.keys().next().ok_or(Fail::Other)?;
+            out.insert(
+                "placement".into(),
+                placement::advise(first, &repos, others)?,
+            );
+        }
+        out.insert("plan".into(), Value::Object(plan));
+        out.insert("observed".into(), Value::Object(observed));
+        out.insert("plan_sha256".into(), json!(digest));
+        return Ok(Out::V(Value::Object(out)));
+    };
+    if state == "enrolled" {
+        // The controller has exactly this source, so an approval has nothing left to do.
+        observed.insert("replayed".into(), json!(true));
+        return Ok(Out::V(Value::Object(observed)));
+    }
+    require(approve == digest, "approval_mismatch")?;
+    let tmp = TempDir::new(base)?;
+    let stream = packet(&tmp.0, &repos, &json!({}))?;
+    let result = host_with(
+        &Place {
+            ctx,
+            target: &target,
+            transport: &transport,
+        },
+        "extend",
+        &project,
+        &repos,
+        Some(&stream),
+        None,
+        None,
+        more(vec![("approved", shown.unwrap_or(Value::Null))]),
+    )?;
+    drop(stream);
+    drop(tmp);
+    if !pyj::is_dict(&result) {
+        return Err(Fail::Other);
+    }
+    if *result.get("state").ok_or(Fail::Other)? == pyj::s("refused") {
+        let mut found = Map::new();
+        for k in ["stops", "count", "effect"] {
+            let v = result.get(k).ok_or(Fail::Other)?;
+            found.insert(k.into(), pyj::exact(v).ok_or(Fail::Other)?);
+        }
+        return Err(Fail::Stops(found));
+    }
+    Ok(Out::J(result))
+}
+
 fn enroll(ctx: &Ctx, a: &mut Args) -> R<Out> {
     let given = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.is_empty());
     if a.branch_rules {
@@ -1216,6 +1415,11 @@ fn enroll(ctx: &Ctx, a: &mut Args) -> R<Out> {
         return Ok(Out::V(Value::Object(out)));
     }
     let base = ci::directory()?;
+    if a.add {
+        return extend(ctx, a, &base);
+    }
+    // `type=Path`: even an empty value is a path, and a path is true.
+    require(a.policy.is_none(), "policy_requires_add")?;
     require(
         a.create_private || a.approve_create.is_none(),
         "creation_requires_create_private",
@@ -1438,6 +1642,8 @@ pub fn main(root: &Path, argv: &[String]) -> Result<u8, &'static str> {
         workspace: text("workspace"),
         project: text("project"),
         branch: text("branch"),
+        add: Parsed::flag(&v, "add"),
+        policy: text("policy"),
         recover_references: Parsed::flag(&v, "recover_references"),
         preserve_assets: text("preserve_assets"),
         issue_ownership: text("issue_ownership"),
@@ -1478,16 +1684,14 @@ pub fn main(root: &Path, argv: &[String]) -> Result<u8, &'static str> {
             return Ok(0);
         }
         Err(Fail::Python(why)) => return Err(why),
-        Err(Fail::Invalid(r) | Fail::Code(r)) => r,
-        Err(Fail::Other) => "operator_input_or_transport_error".into(),
+        Err(Fail::Invalid(r) | Fail::Code(r)) => (r, Map::new()),
+        Err(Fail::Stops(found)) => ("would_stop_every_ticket".into(), found),
+        Err(Fail::Other) => ("operator_input_or_transport_error".into(), Map::new()),
     };
-    println!(
-        "{}",
-        py::dumps(
-            &json!({"schema": 1, "ok": false, "reason": reason}),
-            &Dumps::default()
-        )
-    );
+    let (reason, found) = reason;
+    let mut out = json!({"schema": 1, "ok": false, "reason": reason});
+    out.as_object_mut().unwrap().extend(found);
+    println!("{}", py::dumps(&out, &Dumps::default()));
     Ok(2)
 }
 

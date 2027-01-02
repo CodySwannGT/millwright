@@ -106,7 +106,8 @@ pub fn rank(c: &Store, t: &Value, p: &Value, reasons: &mut Vec<Value>) -> Result
             reasons.push(json!(format!("routing:{source}")));
         }
     }
-    if sub {
+    let here = !py::truthy(&get(t, "place")); // Another machine has a login of its own.
+    if sub && here {
         let login = c
             .get_value("login", getitem(p, "id")?)?
             .unwrap_or(json!({}));
@@ -135,7 +136,7 @@ pub fn rank(c: &Store, t: &Value, p: &Value, reasons: &mut Vec<Value>) -> Result
             None => return Err(Error::raised("TypeError")),
         }
     }
-    if py::truthy(&super::agent_limit::until(c, p, None)?) {
+    if here && py::truthy(&super::agent_limit::until(c, p, None)?) {
         reasons.push(json!("quota"));
     }
     if py::truthy(&get(p, "resume")) {

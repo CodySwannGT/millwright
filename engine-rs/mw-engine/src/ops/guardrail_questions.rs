@@ -128,6 +128,18 @@ pub const AREAS: &[(&str, &str, &[Item])] = &[
                 "Has the existing history been checked for credentials?",
                 &["a full history scan"],
             ),
+            (
+                "cared-for",
+                "Do we know where each credential is kept, who or what can use it, and how to replace \
+                 it?",
+                &[
+                    "a place made for keeping credentials",
+                    "access that ends by itself",
+                    "a separate credential for each use",
+                    "agents that get a result instead of the credential",
+                    "a replacement that somebody has tried",
+                ],
+            ),
         ],
     ),
     (
@@ -213,6 +225,25 @@ pub const AREAS: &[(&str, &str, &[Item])] = &[
                 "Can stored data change shape without losing any?",
                 &["rehearsed migrations"],
             ),
+            (
+                "keeps-up",
+                "Do the checks finish quickly enough to keep up with the work?",
+                &[
+                    "splitting a long run",
+                    "running a check only when a change can affect it",
+                    "not testing the same commit twice",
+                    "moving a slow check to after the merge",
+                ],
+            ),
+            (
+                "acted-on",
+                "Does somebody act when a check fails?",
+                &[
+                    "a failure that stops the work",
+                    "one place that shows what is failing",
+                    "repairing or removing a check nobody reads",
+                ],
+            ),
         ],
     ),
     (
@@ -238,6 +269,16 @@ pub const AREAS: &[(&str, &str, &[Item])] = &[
                 "recovery",
                 "Could we get the data back, and has anyone tried?",
                 &["backups", "restore drills"],
+            ),
+            (
+                "outcome",
+                "Would we know if a change made things better or worse for the people who use it?",
+                &[
+                    "how many finish what they came for",
+                    "support requests",
+                    "sales",
+                    "a regular survey",
+                ],
             ),
         ],
     ),
@@ -316,6 +357,17 @@ pub fn questions() -> Vec<Question> {
 pub fn question(name: &str) -> Option<Question> {
     questions().into_iter().find(|q| q.name == name)
 }
+
+/// `RESULTS`: the source says which checks exist. Only their results can answer these.
+pub const RESULTS: &[&str] = &["shipping.keeps-up", "shipping.acted-on"];
+/// `HISTORY`: how the summary of those results begins where an answer cites it.
+pub const HISTORY: &str = "check-history:";
+/// `EFFECTS`: what a change to the project's own pipeline does to the checks before a release.
+pub const EFFECTS: &[(&str, &str)] = &[
+    ("same", "every check still runs before a release"),
+    ("later", "a check runs after the release instead"),
+    ("fewer", "a check runs less often, or not at all"),
+];
 
 /// `MOMENTS`: when a safeguard can run, earliest first. The report says when one does. An agent
 /// judges whether that is in time.

@@ -381,7 +381,13 @@ pub fn origin(c: &Store, t: &Value) -> Result<&'static str, Error> {
 
 /// `own(c, p, t)`: the factory's own tickets have no issue in the tracker.
 pub fn own(c: &Store, p: &Value, t: &Value) -> Result<bool, Error> {
-    if truthy(&get(t, "external")?) || !ordinary(p, t)? {
+    Ok(!truthy(&get(t, "external")?) && steady(c, p, t)?)
+}
+
+/// `steady(c, p, t)`: whether the standing yes holds for an alert that stops or returns. Its
+/// cause is usually still there.
+pub fn steady(c: &Store, p: &Value, t: &Value) -> Result<bool, Error> {
+    if !ordinary(p, t)? {
         return Ok(false);
     }
     Ok(match active(c, at(p, "id")?)? {
@@ -861,42 +867,65 @@ pub fn evidence(c: &Store, t: &Value) -> Result<Value, Error> {
 /// `fill(c)`: an alert that the project already maps to one outcome needs nobody to repeat it.
 pub fn fill(c: &mut Store) -> Result<(), Error> {
     for t in c.all("ticket")? {
-        if !is(at(&t, "state")?, "submitted")
-            || truthy(&get(&t, "attempt")?)
-            || truthy(&get(&t, "authorized")?)
-            || truthy(&get(&t, "hold")?)
-            || (truthy(at(&t, "scope")?) && truthy(at(&t, "acceptance")?))
-        {
+        if !is(at(&t, "state")?, "submitted") && !truthy(&get(&t, "source_changed")?) {
             continue;
         }
-        let p = c.need_value("project", at(&t, "project")?)?;
-        let review = get_or(at(&p, "policy")?, "review", json!({}))?;
-        if !truthy(&get(&review, "bindings")?)
-            || active(c, at(&p, "id")?)?.is_none()
-            || !reasons(c, &p, &t, false, None, None)?.is_empty()
-            || held(c, &t)?
-        {
-            continue;
+        let key = py::str(at(&t, "id")?);
+        super::faults::aside(c, "ticket", &key, |c| fill_one(c, t))?;
+    }
+    Ok(())
+}
+
+fn fill_one(c: &mut Store, mut t: Value) -> Result<(), Error> {
+    if truthy(&get(&t, "source_changed")?)
+        && truthy(&get(&t, "episode")?)
+        && !truthy(&get(&t, "external")?)
+        && !truthy(&get(&t, "attempt")?)
+        && !FINISHED.iter().any(|s| is(&t["state"], s))
+        && steady(c, &c.need_value("project", at(&t, "project")?)?, &t)?
+    {
+        // Its alert stopped before the standing yes, or under a version that made that a reason to
+        // wait.
+        let mut row = t.as_object().cloned().unwrap_or_default();
+        row.shift_remove("source_changed");
+        let id = at(&t, "id")?.clone();
+        t = work::put(c, "ticket", &id, &Value::Object(row), None)?;
+    }
+    if !is(at(&t, "state")?, "submitted")
+        || truthy(&get(&t, "attempt")?)
+        || truthy(&get(&t, "authorized")?)
+        || truthy(&get(&t, "hold")?)
+        || (truthy(at(&t, "scope")?) && truthy(at(&t, "acceptance")?))
+    {
+        return Ok(());
+    }
+    let p = c.need_value("project", at(&t, "project")?)?;
+    let review = get_or(at(&p, "policy")?, "review", json!({}))?;
+    if !truthy(&get(&review, "bindings")?)
+        || active(c, at(&p, "id")?)?.is_none()
+        || !reasons(c, &p, &t, false, None, None)?.is_empty()
+        || held(c, &t)?
+    {
+        return Ok(());
+    }
+    let found = ticket_investigation::current(c, &p, &t)?;
+    if truthy(at(&found, "ready")?) && truthy(at(&found, "gaps")?) {
+        let proposal = at(&found, "proposal")?.clone();
+        let mut inside = true;
+        for gap in py::iterate(at(&found, "gaps")?)? {
+            py::hashable(&gap)?;
+            if !py::iterate(&proposal)?.iter().any(|k| eq(k, &gap)) {
+                inside = false;
+                break;
+            }
         }
-        let found = ticket_investigation::current(c, &p, &t)?;
-        if truthy(at(&found, "ready")?) && truthy(at(&found, "gaps")?) {
-            let proposal = at(&found, "proposal")?.clone();
-            let mut inside = true;
-            for gap in py::iterate(at(&found, "gaps")?)? {
-                py::hashable(&gap)?;
-                if !py::iterate(&proposal)?.iter().any(|k| eq(k, &gap)) {
-                    inside = false;
-                    break;
-                }
-            }
-            if inside {
-                crate::call(
-                    c,
-                    "ticket.revise",
-                    &json!({"ticket": at(&t, "id")?, "expected": at(&t, "rev")?,
-                            "changes": proposal}),
-                )?;
-            }
+        if inside {
+            crate::call(
+                c,
+                "ticket.revise",
+                &json!({"ticket": at(&t, "id")?, "expected": at(&t, "rev")?,
+                        "changes": proposal}),
+            )?;
         }
     }
     Ok(())
@@ -906,41 +935,49 @@ pub fn fill(c: &mut Store) -> Result<(), Error> {
 /// else is in the way.
 pub fn resume(c: &mut Store) -> Result<(), Error> {
     for t in c.all("ticket")? {
-        let start = get_or(&t, "start", json!({}))?;
-        let candidate = get(&t, "candidate")?;
-        let candidate = if truthy(&candidate) {
-            candidate
-        } else {
-            json!("")
-        };
-        if !is(at(&t, "state")?, "suspended")
-            || !is(at(&t, "cause")?, "ineligible")
-            || truthy(&get(&t, "authorized")?)
-            || truthy(&get(&t, "attempt")?)
-            || !eq(&get(&start, "text")?, &json!(text(&t)?))
-            || truthy(&get(&t, "review_target")?)
-            || truthy(&get(&t, "review_submission")?)
-            // From there on, something may have landed.
-            || c.get_value("pr", &candidate)?.is_some_and(|x| truthy(&x))
-        {
+        if !is(at(&t, "state")?, "suspended") {
             continue;
         }
-        let last = get(&t, "last_attempt")?;
-        let last = if truthy(&last) { last } else { json!("") };
-        let last = record_or(c, "attempt", &last, json!({}))?;
-        if truthy(&get(&last, "start")?)
-            && is(&get(&last, "reason")?, "ineligible")
-            && !truthy(&get(&last, "launching")?)
-            && work::blockers(c, &t, false, &json!("local"), false, None)?.is_empty()
-        {
-            work::transition(
-                c,
-                &t,
-                "ready",
-                &json!("the owner's setting counts again"),
-                json!({}),
-            )?;
-        }
+        let key = py::str(at(&t, "id")?);
+        super::faults::aside(c, "ticket", &key, |c| resume_one(c, &t))?;
+    }
+    Ok(())
+}
+
+fn resume_one(c: &mut Store, t: &Value) -> Result<(), Error> {
+    let start = get_or(t, "start", json!({}))?;
+    let candidate = get(t, "candidate")?;
+    let candidate = if truthy(&candidate) {
+        candidate
+    } else {
+        json!("")
+    };
+    if !is(at(t, "cause")?, "ineligible")
+        || truthy(&get(t, "authorized")?)
+        || truthy(&get(t, "attempt")?)
+        || !eq(&get(&start, "text")?, &json!(text(t)?))
+        || truthy(&get(t, "review_target")?)
+        || truthy(&get(t, "review_submission")?)
+        // From there on, something may have landed.
+        || c.get_value("pr", &candidate)?.is_some_and(|x| truthy(&x))
+    {
+        return Ok(());
+    }
+    let last = get(t, "last_attempt")?;
+    let last = if truthy(&last) { last } else { json!("") };
+    let last = record_or(c, "attempt", &last, json!({}))?;
+    if truthy(&get(&last, "start")?)
+        && is(&get(&last, "reason")?, "ineligible")
+        && !truthy(&get(&last, "launching")?)
+        && work::blockers(c, t, false, &json!("local"), false, None)?.is_empty()
+    {
+        work::transition(
+            c,
+            t,
+            "ready",
+            &json!("the owner's setting counts again"),
+            json!({}),
+        )?;
     }
     Ok(())
 }

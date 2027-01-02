@@ -728,53 +728,61 @@ fn wake(c: &mut Store, deadline: &Value) -> Result<(), Error> {
 /// At most one step a tick. Do not let another holder's lease starve other projects.
 pub fn schedule(c: &mut Store) -> Result<(), Error> {
     for rid in watching(c)? {
-        let r = c.need_id("release", &rid)?;
-        let m = py::item(&r, "manifest")?;
-        if !one_of(py::item(&r, "state")?, &["canary", "paused"]) || !py::truthy(get(m, "rollout")?)
-        {
-            continue;
+        let key = py::str(&rid);
+        // `Ok(true)`: it took its step, so this tick takes no other.
+        if super::faults::apart(c, "release", &key, |c| step(c, &rid))? == Ok(true) {
+            return Ok(());
         }
-        wake(c, py::item(py::item(&r, "flag")?, "expires")?)?;
-        if py::truthy(get(&r, "restoring")?)
-            || !py::truthy(py::item(py::item(m, "rollout")?, "post_deploy")?)
-        {
-            continue;
-        }
-        let saved = c
-            .get_id("post_deploy", py::item(&r, "id")?)?
-            .unwrap_or(json!({}));
-        if FINAL
-            .iter()
-            .any(|f| is(get(&saved, "state").unwrap_or(&Value::Null), f))
-        {
-            continue;
-        }
-        let zero = json!(0);
-        let expires = py::get(&saved, "expires", &zero)?;
-        if compare(expires, &json!(now()))? == Ordering::Greater {
-            wake(c, py::item(&saved, "expires")?)?;
-            continue;
-        }
-        let id = py::item(&r, "id")?.clone();
-        match run(c, &json!({"release": id})) {
-            Ok(result) => {
-                if is(py::item(&result, "state")?, "pending") {
-                    c.wake_by(now());
-                }
-            }
-            Err(exc) if py::is_error(&exc) => {
-                c.event(
-                    "post_deploy.deferred",
-                    &py::str(&id),
-                    &json!({"reason": exc.code}),
-                )?;
-                continue;
-            }
-            Err(exc) => return Err(exc),
-        }
-        return Ok(());
     }
     Ok(())
+}
+
+/// One release of `schedule`: whether it took a step.
+fn step(c: &mut Store, rid: &Value) -> Result<bool, Error> {
+    let r = c.need_id("release", rid)?;
+    let m = py::item(&r, "manifest")?;
+    if !one_of(py::item(&r, "state")?, &["canary", "paused"]) || !py::truthy(get(m, "rollout")?) {
+        return Ok(false);
+    }
+    wake(c, py::item(py::item(&r, "flag")?, "expires")?)?;
+    if py::truthy(get(&r, "restoring")?)
+        || !py::truthy(py::item(py::item(m, "rollout")?, "post_deploy")?)
+    {
+        return Ok(false);
+    }
+    let saved = c
+        .get_id("post_deploy", py::item(&r, "id")?)?
+        .unwrap_or(json!({}));
+    if FINAL
+        .iter()
+        .any(|f| is(get(&saved, "state").unwrap_or(&Value::Null), f))
+    {
+        return Ok(false);
+    }
+    let zero = json!(0);
+    let expires = py::get(&saved, "expires", &zero)?;
+    if compare(expires, &json!(now()))? == Ordering::Greater {
+        wake(c, py::item(&saved, "expires")?)?;
+        return Ok(false);
+    }
+    let id = py::item(&r, "id")?.clone();
+    match run(c, &json!({"release": id})) {
+        Ok(result) => {
+            if is(py::item(&result, "state")?, "pending") {
+                c.wake_by(now());
+            }
+        }
+        Err(exc) if py::is_error(&exc) => {
+            c.event(
+                "post_deploy.deferred",
+                &py::str(&id),
+                &json!({"reason": exc.code}),
+            )?;
+            return Ok(false);
+        }
+        Err(exc) => return Err(exc),
+    }
+    Ok(true)
 }
 
 pub fn progress(r: &Value, reason: &str, spec: &Value) -> Result<Value, Error> {

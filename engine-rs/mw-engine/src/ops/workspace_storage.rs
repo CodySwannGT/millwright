@@ -761,6 +761,25 @@ pub fn change(c: &mut Store, a: &Value) -> Result<Value, Error> {
     )?;
     let mode = text(mode)?.to_string();
     let w = c.need("workspace", &key)?;
+    let project = c.need_value("project", at(&w, "project")?)?;
+    let Value::Object(mirrors) = at(&project, "mirrors")? else {
+        return Err(Error::raised("AttributeError"));
+    };
+    let Value::Object(paths) = at(&w, "paths")? else {
+        return Err(Error::raised("AttributeError"));
+    };
+    let mut later: Vec<&String> = mirrors.keys().filter(|k| !paths.contains_key(*k)).collect();
+    later.sort();
+    let names: Vec<&str> = later.iter().map(|k| k.as_str()).collect();
+    require(
+        mode != "compact" || later.is_empty(),
+        "older_than_project",
+        &format!(
+            "{} joined the project after this folder was made. Compacted, it would keep an older \
+             version from backing up the factory. Remove it with git.prune instead.",
+            names.join(", ")
+        ),
+    )?;
     let revisions = settled(c, &w)?;
     let parent = join(&join(&home(c)?, "workspaces"), &key);
     require(

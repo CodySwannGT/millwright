@@ -443,6 +443,21 @@ impl Counter {
         Ok(out)
     }
 
+    /// `self + other`: the sum of each key, positive counts only, `self`'s keys first.
+    pub fn plus(&self, other: &Counter) -> Counter {
+        let mut sum = self.clone();
+        for (k, n) in &other.0 {
+            sum.add(k, *n);
+        }
+        let mut out = Counter::default();
+        for (k, n) in &sum.0 {
+            if *n > 0 {
+                out.add(k, *n);
+            }
+        }
+        out
+    }
+
     /// `self & other`: the smaller positive count of each key of `self`, in `self`'s order.
     pub fn and(&self, other: &Counter) -> Counter {
         let mut out = Counter::default();
@@ -921,7 +936,6 @@ pub fn ingest(
     }
     let root = c.root.clone();
     let controls = plan(&root, p, false)?;
-    let none = json!({});
     let pid = py::item(p, "id")?;
     let id = text(pid)?.to_string();
     c.put(
@@ -929,7 +943,7 @@ pub fn ingest(
         &id,
         &obj(json!({
             "project": pid, "pins": pins, "report": blob, "summary": summary,
-            "controls": controls, "gaps": py::get_default(p, "gaps", &none)?,
+            "controls": controls, "gaps": super::project_extend::unread(p)?,
         })),
         None,
     )?;
@@ -974,7 +988,62 @@ pub fn ingest(
         };
         if same {
             let prior = prior.unwrap_or_default();
+            // A repository that came later brings its own debt, as it would have at the first
+            // look: what it had when it joined, or what is there now if it was part of the
+            // project all along and could not be read before.
+            let before = c.need_value("quality_scan", py::item(&prior, "scan")?)?;
+            let known = py::item(&before, "pins")?;
+            let Value::Object(now) = &pins else {
+                return Err(Error::raised("AttributeError"));
+            };
+            let new: Vec<String> = now
+                .keys()
+                .filter(|k| !py::contains(known, &json!(k)))
+                .cloned()
+                .collect();
+            let mut then = now.clone();
+            if let Some(joined) = py::get_opt(p, "joined")? {
+                let Value::Object(joined) = joined else {
+                    return Err(Error::raised("AttributeError"));
+                };
+                for (name, row) in joined {
+                    if new.contains(name) {
+                        then.insert(name.clone(), py::item(row, "head")?.clone());
+                    }
+                }
+            }
+            let then = Value::Object(then);
+            let mut brought = Counter::default();
+            if !new.is_empty() {
+                let first = if py::eq(&then, &pins) {
+                    result.clone()
+                } else {
+                    let files = delivery_source(p, &then)?;
+                    scan(
+                        c,
+                        p,
+                        &files,
+                        &then,
+                        &then,
+                        &json!("history"),
+                        &Value::Null,
+                        false,
+                        true,
+                    )?
+                };
+                let report = c.read_artifact(text(py::item(&first, "report")?)?)?;
+                let report: Value = serde_json::from_slice(&report)
+                    .map_err(|_| Error::raised("JSONDecodeError"))?;
+                for f in py::iterate(py::item(&report, "findings")?)? {
+                    let path = py::str(py::item(&f, "path")?);
+                    let top = path.split('/').next().unwrap_or_default();
+                    if new.iter().any(|n| n == top) {
+                        brought.add(text(py::item(&f, "fingerprint")?)?, 1);
+                    }
+                }
+            }
             let kept = Counter::from_value(py::item(&prior, "allowances")?)?
+                .plus(&brought)
                 .and(&Counter::from_value(&allowances)?);
             allowances = kept.to_value();
         }
