@@ -25,6 +25,8 @@ STOPPED = "An agent began with this and could not finish it (`{}`). Somebody who
 CUT_OFF = "Work on this was cut off and does not go on by itself, because {}. Somebody who runs the factory has to look at it."
 LOOKED = ("An agent made this change, and another agent found something wrong with it each time, so nothing went out. Somebody "
           "who runs the factory has to look at it. What was found is kept there.")
+UNSEEN = ("An agent made this change, and no other agent could see that as much is checked as before, so nothing went out. Somebody "
+          "who runs the factory has to look at it.")
 CHECK = ("The change for this is ready, but a check of this project can never pass, whatever anybody changes (`{}`). Somebody who "
          "runs the factory has to correct that check. Then this goes on by itself.")
 APPROVAL = "This needs a yes from the people who run the factory before work starts, because {}. There is nothing to do here."
@@ -283,6 +285,8 @@ def _text(c, t, pending, mine):
             return CHECK.format("`, `".join(row["check"] for row in rows)), {}
         if t["cause"] == "second_look":
             return LOOKED, {}
+        if t["cause"] == "look_required":
+            return UNSEEN, {}
         cut = cut_off.why(c, t)
         return CUT_OFF.format(cut_off.MEANING[cut]) if cut else STOPPED.format(t["cause"]), {}
     return APPROVAL.format(_too_big(c, t)), {}

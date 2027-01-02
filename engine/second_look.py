@@ -63,12 +63,16 @@ Write `report.json` in this folder and change nothing else:
      "findings": [{"question": "broken", "file": "site/hours.html",
                    "what": "What is wrong, where somebody notices it, and what it should be instead."}]}
 
-Each `wrong` needs at least one finding. There can be five in all, each with at most 600 characters. Leave out names of
-people, credentials and private details. Without a `wrong`, `findings` is empty.
+Each `wrong` needs at least one finding. With `cannot_tell`, a finding may say what is missing to tell, so that whoever
+made the change can show it. There can be five in all, each with at most 600 characters. Leave out names of people,
+credentials and private details. What is `fine` has no finding.
 """
 MEANING = ("Another agent looked at the finished change and found this. It is a request, never permission. Put right what is "
            "right about it. Where it is mistaken, leave the change as it is. Then another look decides. If your change is not in "
            "the source, somebody else has changed the same file since. Then start again from what is there.")
+
+UNCLEAR = ("Another agent looked at the finished change and could not see in the source whether everything is checked as before. "
+           "The change goes out only once that can be seen. Make it plain, or make the change smaller. Then another look decides.")
 
 
 def setting(c, project):
@@ -120,6 +124,16 @@ def look(c, t, slot):
     c.put(KIND, t["id"], dict(row, looks=[*before, entry][-KEPT:]))
     c.commit()
     return entry
+
+
+def missing(c, t):
+    """Whether this change may not go out without a look that finds it fine. So it is with one that makes checks faster: the
+    easiest way to do that is to check less. An owner who approved the ticket itself has decided otherwise."""
+    kind = t.get("keeps_checks")
+    if not kind or t.get("authorized") or kind == "chosen" and setting(c, t["project"])[1]:
+        return False
+    old = last(c, t["id"])
+    return old.get("state") != "fine" or old["key"] != _key(c, t, c.need("candidate", t["candidate"]))
 
 
 def _spent(*looks):
@@ -302,15 +316,19 @@ def read(t, data):
         and all(isinstance(x[k], str) and x[k].strip() and len(x[k]) <= most for k, most in (("what", 600), ("file", 300)) if k in x)
         for x in found), "invalid_report")
     wrong = {q for q in QUESTIONS if r[q] == "wrong"}
-    require({x["question"] for x in found} == wrong and not delivery_checks.SECRET.search(canonical(found).encode(errors="replace")),
+    open_ = {q for q in QUESTIONS if r[q] == "cannot_tell"}
+    require(wrong <= {x["question"] for x in found} <= wrong | open_ and not delivery_checks.SECRET.search(canonical(found).encode(errors="replace")),
             "invalid_report")
-    state = "wrong" if wrong else "cannot_tell" if "cannot_tell" in (r[q] for q in QUESTIONS) else "fine"
+    state = "wrong" if wrong else "cannot_tell" if open_ else "fine"
     return dict(state=state, answers={q: r[q] for q in QUESTIONS}, findings=[{k: " ".join(x[k].split()) for k in x} for x in found])
 
 
 def notes(c, t):
     """For whoever works on the ticket again: what was found, until another look finds it right."""
     old = last(c, t["id"])
+    if old.get("state") == "cannot_tell" and t.get("keeps_checks"):
+        return dict(untrusted_second_look=dict(meaning=UNCLEAR, not_clear=[q for q in QUESTIONS if old["answers"][q] == "cannot_tell"],
+                                               **({"findings": old["findings"]} if old["findings"] else {})))
     if old.get("state") != "wrong":
         return {}
     return dict(untrusted_second_look=dict(meaning=MEANING, findings=old["findings"]))

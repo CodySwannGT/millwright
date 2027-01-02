@@ -235,6 +235,18 @@ class Looks(Case):
         self.assertEqual((self.go()["state"], getattr(self, "error", None)), ("completed", None))
         self.assertEqual((self.last()["state"], self.last()["answers"]["broken"], self.shown()["results"]), ("cannot_tell", "cannot_tell", dict(cannot_tell=1)))
 
+    def test_what_is_missing_to_tell_can_be_said(self):
+        t, gap = dict(id="MW-1"), dict(question="broken", what="The browser tests are not in the source.")
+        report = dict(ticket="MW-1", asked="fine", broken="cannot_tell", extra="fine", findings=[gap])
+        read = lambda **more: second_look.read(t, json.dumps({**report, **more}))
+        self.assertEqual((read()["state"], read()["findings"]), ("cannot_tell", [gap]))
+        self.assertEqual(read(findings=[])["findings"], [])
+        both = [gap, dict(question="asked", what="Sunday is missing.")]
+        self.assertEqual((read(asked="wrong", findings=both)["state"], len(read(asked="wrong", findings=both)["findings"])), ("wrong", 2))
+        for wrong in (dict(findings=both), dict(asked="wrong"), dict(broken="fine"), dict(asked="wrong", findings=[gap]), dict(extra="wrong", findings=both)):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(core.Error, "invalid_report"):
+                read(**wrong)
+
     def test_a_look_that_did_not_happen_is_counted_and_holds_nothing_up(self):
         for n, (looks, why, starts) in enumerate((
                 (["fail"] * 3, "agent_failed", 2), (["{}"] * 3, "invalid_report", 2), (["fail", {}], None, 2),

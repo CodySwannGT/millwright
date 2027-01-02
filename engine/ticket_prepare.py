@@ -381,6 +381,7 @@ def record(c, p, t, data):
     ask = report.get("ask", [])
     require(isinstance(ask, list) and len(ask) <= QUESTIONS, "too_many_questions")
     if ask:
+        require(t.get("keeps_checks") != "picked", "needs_a_person")  # Nobody asked for it, so nobody is asked about it.
         asked = _ask(c, p, t, ask)
         c.put(KIND, t["id"], dict(row, state="asked", asked=asked, assumptions=assumptions, at=now()))
         return dict(asked=len(asked))
@@ -398,6 +399,9 @@ def record(c, p, t, data):
     if "scope" in changes:
         changes["scope"] = [name + "*" if name.endswith("/") else name for name in changes["scope"]]  # A whole folder.
         _narrow(p, changes["scope"])
+        if t.get("keeps_checks") == "picked":
+            import publication
+            require(not scopes.overlaps(changes["scope"], publication.closed(c, p["id"])), "pipeline_closed")
     whole = _whole(c, t, changes)
     if theirs:
         # Nobody has to answer for something that would not hold up anyway. So this comes after the look at the whole.
