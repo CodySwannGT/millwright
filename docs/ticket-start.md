@@ -31,7 +31,7 @@ When you go from `chosen` to `everything`, what nobody chose until then waits to
 Nobody has to name an agent. A ticket that names none goes to one of the [enrolled agents](control.md#coding-profiles) that may work on this project. The factory picks among them at each start, by the usual rules for cost, quota and routing. `start.show` and the preview list them under `agents`.
 
 - An agent counts when it is enrolled, authorized, not expired, may do `implementation`, and is not limited to other projects. If the project's policy lists `profiles`, only those count.
-- An agent that costs money for each run counts only when the ticket's own budget covers it.
+- An agent that costs money for each run counts only when the ticket's own budget covers it, and when [something ends the run there](control.md#agents-that-cost-money-for-each-run). If the only agents left are ones whose runs nothing ends, the ticket waits with `agent_uncapped` and goes on by itself as soon as there is another one.
 - If one has used up its quota, the next one takes over. If all have, the tickets [wait and go on by themselves](#when-an-agent-reaches-its-limit).
 - If there is none, the ticket waits with `no_agent`. It goes on by itself as soon as there is one. A [worker on another machine](control.md) that the project's policy lists under `workers` can take it in the meantime. If the project has an agent, such a worker is refused this ticket.
 - A `profile` or `profiles` on the ticket decides instead. So does a change that the ticket brings along in `edits`. A ticket that the owner approved on its own is given to nobody by this rule.

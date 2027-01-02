@@ -9,6 +9,7 @@ from functools import cached_property
 
 from core import digest, now, require
 import faults
+import spend_cap
 import upstream
 from operations import TICKET_START as OPS
 from trackers import link
@@ -42,6 +43,7 @@ NEXT = {
     "agent_limit": "nothing. The agent used up its limit. It is tried again by itself, at most an hour later",
     "agent_stuck": "a look at the agent. It says for more than a week that its limit is used up. Sign it in again or change it with profile.put",
     "no_agent": "an enrolled agent that may work on this project, with profile.put. A worker on another machine can take it as well",
+    spend_cap.CAUSE: spend_cap.NEXT,
 }
 
 
@@ -74,17 +76,18 @@ def ordinary(p, t):
     return not p.get("delivery_lane") and not t.get("own_approval") and t["role"] == "implementation" and not any(t.get(k) for k in OWN_APPROVAL)
 
 
-def crew(c, p, cash=0):
-    """Enrolled agents that may change this project. One that costs money for each run needs that much in the ticket's budget."""
+def crew(c, p, cash=0, enforced=True):
+    """Enrolled agents that may change this project. One that costs money for each run needs that much in the ticket's budget, and
+    something that ends the run there. With `enforced` false, those that lack only that."""
     allowed = p["policy"].get("profiles")
     return sorted(x["id"] for x in c.all("profile")
                   if x.get("enabled") and x.get("authorized") and x["provider"] != "offline" and x.get("expires", 0) > now()
                   and "implementation" in x.get("roles", ["implementation"]) and not x.get("resume")
                   and (not x.get("projects") or p["id"] in x["projects"]) and (not allowed or x["id"] in allowed)
-                  and (not x.get("metered") or x["enforced_cash"] <= cash))
+                  and (not x.get("metered") or x["enforced_cash"] <= cash) and spend_cap.enforced(x) == enforced)
 
 
-def workers(c, p, t):
+def workers(c, p, t, enforced=True):
     """Who may work on a ticket that starts by itself and names nobody. None when that is settled in another way.
 
     Worked out each time and never saved on the ticket: agents come and go, and somebody may still name one.
@@ -93,7 +96,15 @@ def workers(c, p, t):
             or not active(c, p["id"]) or not ordinary(p, t)):
         return None
     cash = (t.get("budget") or {}).get("cash", 0)
-    return crew(c, p, cash if type(cash) in (int, float) else 0)
+    return crew(c, p, cash if type(cash) in (int, float) else 0, enforced)
+
+
+def uncapped(c, p, t):
+    """Whether this ticket has an agent, and nothing would end its runs at what they may cost."""
+    found = workers(c, p, t)
+    if found is None:
+        return not any(spend_cap.enforced(c.get("profile", x, {})) for x in t.get("profiles") or [t.get("profile") or "offline"])
+    return not found and bool(workers(c, p, t, enforced=False))
 
 
 def portable(c, p, t):
@@ -490,7 +501,7 @@ def show(c, a):
                     next="Every ticket waits for ticket.revise with authorized. Preview start.set to change that.")
     used = Usage(c).of(p["id"])
     return dict(project=p["id"], revision=rule["rev"], tickets=rule["tickets"], limits=rule["limits"],
-                **{k: rule[k] for k in NAMES}, agents=crew(c, p),
+                **{k: rule[k] for k in NAMES}, agents=crew(c, p), **spend_cap.told(c, p["id"]),
                 last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
                 now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None,
                 stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]), look=looked(c, p["id"]),
@@ -559,7 +570,7 @@ def configure(c, a):
     approval = digest([c.instance, "start.set", proposal])
     if "approve" not in a:
         most = rule["limits"]
-        return dict(applied=False, **proposal, now=now_open, agents=crew(c, p), meaning=NEXT, approve=approval,
+        return dict(applied=False, **proposal, now=now_open, agents=crew(c, p), **spend_cap.told(c, p["id"]), meaning=NEXT, approve=approval,
                     effect="Every ticket waits for an approval." if a["tickets"] == "ask" else
                     f"Tickets start without another approval: at most {most['day_tickets']} and "
                     f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash." +

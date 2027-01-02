@@ -22,6 +22,7 @@ import worker_io
 import reach
 import response_edits
 import scopes
+import spend_cap
 import ticket_notice
 import ticket_start
 from core import Error, canonical, digest, now, require, safe, uid
@@ -224,10 +225,9 @@ def native(c, p, spec, tmp, limit=None, keeps=False):
         ]
         if p.get("effort"):
             args.extend(["--effort", p["effort"]])
-        if p.get("metered"):
-            args.extend(["--max-budget-usd", str(p["enforced_cash"])])
     else:
         args = list(p["argv"])
+    args.extend(spend_cap.arguments(p))
     if provider != "external" and p.get("model"):
         args.extend(["--model", p["model"]])
     if p.get("resume"):
@@ -791,6 +791,7 @@ def handle(c, op, a):
         )
         require(a["id"] != "offline" and a.get("image"), "protected")
         checks.image(a)
+        spend_cap.enroll(a)
         if a.get("metered"):
             require(
                 a["provider"] in ("codex", "claude")

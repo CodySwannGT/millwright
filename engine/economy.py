@@ -8,6 +8,7 @@ import math
 import time
 import cut_off
 import economy_routes
+import spend_cap
 import worker_policy
 import os
 import shutil
@@ -265,6 +266,8 @@ def reserve(c, ticket, attempt_id):
             reasons.append("mandatory")
         if not numeric(cap) or cap > left["cash"] or p.get("metered") and not p.get("hard_cap_reference"):
             reasons.append("cash")
+        if not spend_cap.enforced(p):
+            reasons.append(spend_cap.CAUSE)
         if used + 1 > p.get("quota", 1e12):
             reasons.append("quota")
         if p.get("quality", 1) < t.get("min_quality", 0) or not set(t.get("tools", [])) <= set(
@@ -281,7 +284,8 @@ def reserve(c, ticket, attempt_id):
                              quota_used=used, quota=p.get("quota"), window_start=p.get("quota_start"),
                              preference=preference, risk=t.get("risk"),
                              confidence="configured" if "acceptance" in p else "unknown")
-    require(eligible, "no_eligible_profile", str(options))
+    alone = [spend_cap.CAUSE] in [x["excluded"] for x in options.values()]  # Nothing else keeps one of them from working.
+    require(eligible, spend_cap.CAUSE if alone else "no_eligible_profile", str(options))
     baseline = c.get("feature_baseline", t["id"], {})
     frozen = t.get("frozen") or baseline.get("forecast")
     pricing = frozen["pricing"] if frozen else _rates(c, t, policy)

@@ -18,6 +18,7 @@ import knowledge
 import project_extend
 import reach
 import scopes
+import spend_cap
 import standing
 import worker_policy
 import ticket_investigation
@@ -349,11 +350,16 @@ def occupied(c, t, worker="local", reads=None):
         ("machine_busy", s["autonomous"] and worker == "local" and reads.machine_busy)) if yes]
 
 
+def able(c, p, t):
+    """The agents this ticket names, or else may have, without those that nothing stops at what a run may cost."""
+    crew = ticket_start.workers(c, p, t)
+    return [x for x in (economy._options(t) if crew is None else crew) if spend_cap.enforced(c.get("profile", x, {}))]
+
+
 def placement(c, p, t, worker="local", reads=None, moves=None):
     """What keeps this machine from one more session, and the other machine that takes it instead."""
     reads = reads or _QueueReads(c)
-    agents = ticket_start.workers(c, p, t)
-    names = economy._options(t) if agents is None else agents
+    names = able(c, p, t)
     # The limit belongs to the login of this machine. Another one has its own.
     rest = agent_limit.waiting(c, names, reads.active) if worker == "local" else None
     full = ([rest["reason"]] if rest else []) + occupied(c, t, worker, reads)
@@ -524,9 +530,11 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
     if t.get("external") and not p.get("tracker") and t.get("external_closed"):
         reasons.append("closed")
     crew = ticket_start.workers(c, p, t)
-    if crew == [] and worker == "local":
+    if worker == "local" and ticket_start.uncapped(c, p, t):
+        reasons.append(spend_cap.CAUSE)
+    elif crew == [] and worker == "local":
         reasons.append("no_agent")
-    elif (crew is None or worker != "local") and p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
+    if (crew is None or worker != "local") and p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
         p["policy"]["profiles"]
     ):
         reasons.append("profile_denied")
@@ -618,8 +626,7 @@ def order(c):
 def rested(c, t):
     """When an agent of this ticket is tried again, here or on a machine that has its pause."""
     p = c.need("project", t["project"])
-    crew = ticket_start.workers(c, p, t)
-    names = economy._options(t) if crew is None else crew
+    names = able(c, p, t)
     times = (agent_limit.waiting(c, names) or {}).get("until"), reach.again(c, p, t, names) if goes_out(t) else None
     return min((x for x in times if x), default=None)
 
@@ -1338,8 +1345,10 @@ def paused_by_owner(c, t, code):
 
 
 def set_aside(c, t, slot, code, **fields):
-    if code == "worker_lost":
-        # Nothing came back from the other machine. The ticket goes on elsewhere, and that was no try of its own.
+    if code == spend_cap.CAUSE:  # The agent did not even start, so nothing was spent.
+        c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), usage=dict(cash=0)))
+    if code in ("worker_lost", spend_cap.CAUSE):
+        # Nothing came back from the other machine, or nothing began here. The ticket goes on elsewhere, and that was no try of its own.
         return finish(c, slot, "ready", code, spared=spare(c, t, slot["id"]), **fields)
     if paused_by_owner(c, t, code):
         if t["state"] == "verifying":

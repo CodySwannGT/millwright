@@ -31,7 +31,7 @@ For inspection only, access.grant writes a private file for an actor, ticket, at
 
 ## Coding profiles
 
-Set `routing` at setup, through `configure`, in project policy or on a ticket. The hard limits `subscription-only`, `api-only` and `local-only` all apply together. A conflict blocks dispatch. Local profiles are the offline worker and external executables with networking disabled. Subscription profiles use dedicated native login volumes. Metered profiles require a separately enforced spending limit.
+Set `routing` at setup, through `configure`, in project policy or on a ticket. The hard limits `subscription-only`, `api-only` and `local-only` all apply together. A conflict blocks dispatch. Local profiles are the offline worker and external executables with networking disabled. Subscription profiles use dedicated native login volumes. An agent that costs money for each run also needs [something that ends the run in time](#agents-that-cost-money-for-each-run).
 
 The most specific preference wins among eligible alternatives. Choose `subscription-preferred`, `fastest`, `highest-quality` or `lowest-cost` to rank by funding type or the enrolled estimates. Set `concurrency` on a profile to limit simultaneous reservations. Only list profiles the assignment can actually use. On quota exhaustion the controller keeps a validated draft if the worker returned one. The profile rests, and the ticket goes on with another candidate or [waits until the limit resets](ticket-start.md#when-an-agent-reaches-its-limit). That uses up no attempt. A native `resume` also requires `resume_attempt` from the same profile revision and ticket.
 
@@ -45,9 +45,31 @@ Use profile.inspect for installed client discovery. The portable worker image mu
 
 Replace placeholders and expiry before enrollment. The example is expired deliberately. The same fields support claude. Use profile.probe only after authorization. It checks native login status in the selected image. Do not reuse a resume ID outside the authorized assignment. Check requested versus observed settings in the attempt. Unconfirmed mandatory values are refused. The supervisor classifies expiry, quota and malformed output without buying an alternative. Use profiles in priority consideration only when all alternatives are authorized. Native adapters follow [Codex exec](https://developers.openai.com/codex/noninteractive/) and [Claude print mode](https://code.claude.com/docs/en/cli-reference). Model or account permission is not inferred from an installed binary.
 
-Metered profiles need an inference credential grant, no subscription volume, metered true, enforced_cash and a hard_cap_reference to a separately enforced provider ceiling. Never rely solely on client-side estimates. Controller accounting reserves the declared bound and retains unknown cash. The operator must verify the outside ceiling and isolation of the credential before enrollment. Use separate project and factory limits. The example budget is zero. For an explicitly authorized non-billable native check on a dedicated test account use `python3 scripts/conformance.py --profile /private/profile.json --dedicated-test-account`. It asks the native client to write a single notice on synthetic source. No native model test is part of normal acceptance.
+For an explicitly authorized non-billable native check on a dedicated test account use `python3 scripts/conformance.py --profile /private/profile.json --dedicated-test-account`. It asks the native client to write a single notice on synthetic source. No native model test is part of normal acceptance.
 
 An external profile uses provider external, a pinned image and argv. It runs in /tmp/work on source copies with JSON on stdin. Read work, role, constraints, bases, intent, instructions and guidance. Edit files and print one object such as `{"outcome":"edited","model":"local","usage":{"input":90,"output":5}}`. Optional fields include effort and session. No model, usage or cost is deduced from success. The trusted offline executable consumes an edits list with one item per attempt, either a bundled patch name or a mapping from repo to unified diff. An empty list permits a checkpointed draft to continue. It exercises orchestration, not language understanding.
+
+### Agents that cost money for each run
+
+An agent with a key costs money for each run. It gets work only if something ends a run once it has cost `enforced_cash`. The number in the profile alone ends nothing.
+
+| Agent | What ends its run at `enforced_cash` | Enrolling it with `metered` |
+| --- | --- | --- |
+| `claude` | Its own program. The factory passes the amount on as `--max-budget-usd` | possible |
+| `codex` | Nothing. It knows no limit in money | refused |
+| `external` | Nothing that the factory knows of | refused |
+
+- **A run can still cost a little more.** Claude's program [compares after each answer](https://code.claude.com/docs/en/agent-sdk/agent-loop#budget-headroom), and with an estimate of its own. So the last answer can go past the amount, and the bill can differ. Set `enforced_cash` lower than what you would accept.
+- **Set a limit at the provider as well,** and note in `hard_cap_reference` where it is. This is a note for people. The factory only checks that there is one, and it ends nothing.
+- Such a profile needs a `credential` for inference, `metered` true, `enforced_cash`, `hard_cap_reference` and no `volume`. The factory, the project and the ticket each need a cash limit that covers it. All of them start at zero. The factory books the whole amount for each run until it knows what the run has cost.
+
+`profile.put` refuses every other agent with `metered`. The reason is `unbounded_meter`, and the answer says what to do instead.
+
+**A factory that has such an agent from an earlier version** gives it no new work. Its tickets go to another agent that may do them. If there is none, or if a ticket names only this one, the ticket waits with `agent_uncapped`. That uses up no attempt, and the ticket goes on by itself once it has an agent. Work that had begun is finished. `health`, `start.show` and the preview of `start.set` name these agents under `no_spend_cap`, each with what to do. That is no alert, because the factory is well and keeps updating itself. Give the agent a subscription login, or turn it off with `enabled` false.
+
+A version before this one starts such an agent again, without a limit. If you go back to one, turn the agent off first. It stays off there.
+
+**The factory only knows what a profile says.** Without `metered`, an agent counts as one that costs nothing extra. So sign in with a subscription and not with a key, in the volume here and on [another machine](other-machines.md#set-up-a-machine). Nothing counts or ends what a key costs there. The same goes for a [worker that pulls its tickets](ops.md#worker-enrollment): it brings its own agent, and the factory does not see what that costs.
 
 ## Transport recipes
 
