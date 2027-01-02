@@ -639,7 +639,7 @@ def explain(c, t, preview=False, *, reads=None):
         c.db.execute("SAVEPOINT explain_route")
         try:
             booked = economy.reserve(c, staffed(c, t, place), uid(), **({"moves": True} if drafted(t) else {}))
-            route = {k: booked[k] for k in ("profile", "limits", "policy", "routing")}
+            route = {k: booked[k] for k in ("profile", "because", "limits", "policy", "routing")}
         except Error as e:
             reasons.append(e.code)
         finally:

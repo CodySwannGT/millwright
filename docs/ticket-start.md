@@ -28,7 +28,17 @@ When you go from `chosen` to `everything`, what nobody chose until then waits to
 
 ## Who works on it
 
-Nobody has to name an agent. A ticket that names none goes to one of the [enrolled agents](control.md#coding-profiles) that may work on this project. The factory picks among them at each start, by the usual rules for cost, quota and routing. `start.show` and the preview list them under `agents`.
+Nobody has to name an agent. A ticket that names none goes to one of the [enrolled agents](control.md#coding-profiles) that may work on this project. `start.show` and the preview list them under `agents`.
+
+At each start the factory picks the one that is ahead in the first of these in which they differ:
+
+1. The `routing` that you chose, for example `lowest-cost`.
+2. An agent that has not failed on this ticket comes before one that has.
+3. One that did better in a [comparison](economy.md).
+4. The numbers that you entered for the agents, such as `expected_cost`, and what is left of their `quota`. Nobody has to enter any.
+5. Otherwise they take turns. The one whose last start was longest ago is next, in any project. A new agent gets its share at once, and no more than that.
+
+`explain` with `preview:true` says in `route.because` which of them decided, and `cost.list` has it for earlier starts.
 
 - An agent counts when it is enrolled, authorized, not expired, may do `implementation`, and is not limited to other projects. If the project's policy lists `profiles`, only those count.
 - An agent that costs money for each run counts only when the ticket's own budget covers it, and when [something ends the run there](control.md#agents-that-cost-money-for-each-run). If the only agents left are ones whose runs nothing ends, the ticket waits with `agent_uncapped` and goes on by itself as soon as there is another one.

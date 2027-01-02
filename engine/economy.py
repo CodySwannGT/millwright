@@ -218,6 +218,28 @@ def check_storage(c, attempt_id, paths):
     return peak
 
 
+# What an agent can be ahead of the next best with, in this order.
+AHEAD = ("it could also work on the change if that is needed", "the chosen routing puts it first", "another agent could not finish this ticket", "it did better in a comparison",
+         "the numbers entered for the agents favor it", "nothing else sets them apart, and its last start was longest ago")
+
+
+def _starts(c, t, ledger):
+    """When each agent last got work where this ticket goes. Another machine has a login of its own."""
+    last = {}
+    for x in ledger:
+        if c.get("attempt", x["id"], {}).get("place") == t.get("place"):
+            last[x["profile"]] = max(last.get(x["profile"], 0), x["at"])
+    return last
+
+
+def _because(rank):
+    """Why this agent and no other, in one sentence for people."""
+    first, *others = sorted(rank)
+    if not others:
+        return "no other agent can take it now"
+    return next((why for why, a, b in zip(AHEAD, first, others[0]) if a != b), "nothing sets them apart")
+
+
 def _affords(p, cash):
     """Whether this much money is enough for one run of this agent."""
     cap = p.get("enforced_cash") if p.get("metered") else 0
@@ -306,7 +328,7 @@ def reserve(c, ticket, attempt_id, moves=False):
             c, t["project"], ledger, stratum, priors, None if mode == "adaptive" else learned,
             eligible if mode == "adaptive" and independent and weights[1] else None)
     rank = []
-    ended = cut_off.runs(c, t)
+    ended, starts = cut_off.runs(c, t), _starts(c, t, ledger)
     for name, p in eligible.items():
         option = options[name]
         cost = priors[name]
@@ -329,7 +351,7 @@ def reserve(c, ticket, attempt_id, moves=False):
         if name in ended:
             option["not_finished"] = ended[name]
         # Should the change need an agent after all, one that may start then is at hand.
-        rank.append((bool(unpaid[name]), option["preference"], ended.get(name, 0), not preferred, score, len(rank), name))
+        rank.append((bool(unpaid[name]), option["preference"], ended.get(name, 0), not preferred, score, starts.get(name, 0), len(rank), name))
     name = min(rank)[-1]
     p = c.need("profile", name)
     bound = int(min(left["seconds"], left["compute"], p.get("timeout", 900)))
@@ -371,6 +393,7 @@ def reserve(c, ticket, attempt_id, moves=False):
             policy_digest=digest(policy),
             ticket_revision=t.get("rev"),
             routing=routing,
+            because=_because(rank),
             reason=("funding constraints and routing preference, then " if routing else "")
                    + "eligible paired winner or minimum expected cost through acceptance"
                    + (" with matched cost floors" if floors else "")
