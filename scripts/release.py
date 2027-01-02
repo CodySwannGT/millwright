@@ -594,6 +594,15 @@ def main():
     if a.action == "build":
         print(encode(build(a)).decode())
         return
+    try:
+        serve(a)
+    except Exception as e:
+        # For the program that called this one. The full message, which can name a path, stays on stderr.
+        print(encode({"held": explain(e)}).decode(), flush=True)
+        raise
+
+
+def serve(a):
     require(a.prefix, "specify --prefix")
     p = Path(a.prefix).resolve()
     p.mkdir(exist_ok=True, parents=True)
@@ -609,8 +618,6 @@ def main():
             raise SystemExit(75)
         except Exception as e:
             if a.action != "watch":
-                # For the program that called this one. The full message, which can name a path, stays on stderr.
-                print(encode({"held": explain(e)}).decode(), flush=True)
                 raise
             print("update held:", explain(e)["cause"], type(e).__name__, str(e), file=sys.stderr, flush=True)
         if a.action != "watch":

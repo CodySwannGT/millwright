@@ -94,7 +94,7 @@ class Reasons(unittest.TestCase):
                         self.feed / "stable.json", "-out", self.feed / "stable.sig"], check=True, capture_output=True)
         return digest
 
-    def held(self, cause, detail, feed=None):
+    def held(self, cause, detail, feed=None, readable=True):
         """The update must be held for this cause, with a next step, and without a path or the program's own text."""
         answer = self.f.rpc(dict(op="update", args=dict(prefix=str(self.prefix), feed=str(feed or self.feed))),
                             expected=False)
@@ -102,7 +102,10 @@ class Reasons(unittest.TestCase):
         self.assertEqual(answer["message"], f"{cause}: {detail}")
         self.assertEqual(answer["next"], release.CAUSES[cause])
         self.assertNotIn(PRIVATE, json.dumps(answer))
-        state = self.f("platform.status", prefix=str(self.prefix))
+        if readable:
+            state = self.f("platform.status", prefix=str(self.prefix))
+        else:
+            state = json.loads((self.prefix / "install.json").read_bytes())
         self.assertEqual((state["active"], state["healthy"]), (self.first, self.first))
 
     def left(self):
@@ -141,6 +144,12 @@ class Reasons(unittest.TestCase):
     def test_a_version_that_does_not_start_is_named(self):
         self.offer(2, RIGHT, version="millwright 9")
         self.held("version_failed", "version mismatch")
+
+    def test_an_installation_that_needs_repair_is_named(self):
+        self.offer(2, RIGHT)
+        self.prefix.chmod(0o777)
+        self.held("installation", "insecure prefix", readable=False)
+        self.assertEqual(self.left(), 1)
 
     def test_one_wrong_practice_answer_refuses_the_version_at_once(self):
         self.offer(2, WRONG, RIGHT)
