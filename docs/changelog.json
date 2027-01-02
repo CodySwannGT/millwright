@@ -2,6 +2,25 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.70", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-440", "title": "Another agent looks at every finished change before it goes out", "body": "It gets the ticket, the change and the source, and says whether it is what was asked for, whether something nearby broke, and whether something changed that nobody asked for. What is wrong goes back to work, like a failed check. Nobody has to look at anything. Every project that has named an agent in start.set gets this with the update, and look: false turns it off. A change that nobody could look at goes on and is counted as not looked at."},
+        {"id": "pr-443", "title": "A change that is checked again after its push can still be merged", "body": "The merge used to refuse such a change for good. Now it says to repeat the same git publish, and the push and the pull request then name the later check. Nothing is pushed twice. For this the factory may change the text of a pull request that it opened itself, and nothing else about it. It needs no new permission."},
+        {"id": "pr-447", "title": "The report says what changes really wait for", "body": "The longest check is often not what holds a change up. The history of a project's checks now says how much sooner the results would be there without each check, which ones only help together, and how long it takes from the last result to the merge. It reads nothing more than before and opens no ticket."},
+        {"id": "pr-444", "title": "Homebrew stays on a version that is published", "body": "Homebrew asked for each new version before it was published, so an installation failed for about an hour with every release. It now names the version published last, and so is usually one version behind. Use the signed package to have the newest version at once."},
+        {"id": "pr-445", "title": "The tests of held updates take half as long", "body": "They take about 20 seconds in the place of 40 to 48. A new version that ends by itself with three right practice answers and a fourth check still running now counts as not certain, so the update waits. There are exactly three practice checks, so this cannot happen today."},
+        {"id": "pr-449", "title": "Eight gaps in Millwright's own tests are closed", "body": "The independent reviews of two changes in this version planted 38 faults, and eight went unnoticed. The code was right in all eight. Now each of them makes a test fail. The factory itself works as before."}
+      ]
+    },
+    {
+      "version":"1.40.69", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-442", "title": "The test of a sleeping agent keeps its own time", "body": "A test of Millwright used the real clock and failed on busy machines, once holding a release back. Time now passes in that test only where the test says so, and it checks the limit exactly at its edge. The factory itself works as before."}
+      ]
+    },
+    {
       "version":"1.40.68", "date":"2027-01-02",
       "audience":"operators",
       "changes":[

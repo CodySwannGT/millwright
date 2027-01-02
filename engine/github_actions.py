@@ -248,8 +248,11 @@ def published(c, app, pr, baseline=None):
     ticket, project, _, manifest, _, key = delivery.preflight(c, candidate, review=baseline is not None)
     require(not ticket.get("review_target"), "git_review_only")
     proof = delivery.report(c, candidate["id"], key)
-    require(proof["run"] == effect["proof"] and not proof.get("pending_prd"), "proof_required")
+    require(not proof.get("pending_prd"), "proof_required")
     import code_review
+    import publication
+
+    publication.same_proof(proof, effect)
 
     verified = dict(ticket=effect["ticket"], proof=effect["proof"], publication=eid,
                     **code_review.gate(c, project, candidate))

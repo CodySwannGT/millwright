@@ -23,6 +23,8 @@ REFUSED = ("The answer seems to hold a password or a key, so it was not taken. P
 ELSEWHERE = "This waits for a decision that the people who run the factory were asked for. There is nothing to do here."
 STOPPED = "An agent began with this and could not finish it (`{}`). Somebody who runs the factory has to look at it."
 CUT_OFF = "Work on this was cut off and does not go on by itself, because {}. Somebody who runs the factory has to look at it."
+LOOKED = ("An agent made this change, and another agent found something wrong with it each time, so nothing went out. Somebody "
+          "who runs the factory has to look at it. What was found is kept there.")
 CHECK = ("The change for this is ready, but a check of this project can never pass, whatever anybody changes (`{}`). Somebody who "
          "runs the factory has to correct that check. Then this goes on by itself.")
 APPROVAL = "This needs a yes from the people who run the factory before work starts, because {}. There is nothing to do here."
@@ -279,6 +281,8 @@ def _text(c, t, pending, mine):
     if _stopped(c, t):
         if t["cause"] == blind_checks.CAUSE and (rows := blind_checks.held(c, t)):
             return CHECK.format("`, `".join(row["check"] for row in rows)), {}
+        if t["cause"] == "second_look":
+            return LOOKED, {}
         cut = cut_off.why(c, t)
         return CUT_OFF.format(cut_off.MEANING[cut]) if cut else STOPPED.format(t["cause"]), {}
     return APPROVAL.format(_too_big(c, t)), {}

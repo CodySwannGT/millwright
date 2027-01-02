@@ -14,8 +14,18 @@ import test_ticket_prepare as prepare
 
 PREPARER = """import json, pathlib, sys
 data = json.load(sys.stdin)
-here = pathlib.Path("prepare")
 known = sys.argv[2:]  # The words that the test gave to the project. Without any there is no such file.
+look = next(pathlib.Path().glob("look-*"), None)
+if look:  # The same agent looks at the finished change.
+    given, diff = json.loads((look / "ticket.json").read_text()), (look / "change.diff").read_text()
+    assert data["role"] == "foreman" and sorted(map(str, pathlib.Path().iterdir())) == ["_known.md"] * bool(known) + [str(look)]
+    added = [line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    after = "".join(p.read_text() for p in (look / "source/site").iterdir() if p.is_file())
+    assert len(added) == 1 and added[0] in after and "report.json" in (look / "README.md").read_text() and given["acceptance"]
+    (look / "report.json").write_text(json.dumps(dict(ticket=given["ticket"], asked="fine", broken="fine", extra="fine", findings=[])))
+    print(json.dumps(dict(outcome="edited", model="local", usage=dict(input=0, output=0))))
+    sys.exit()
+here = pathlib.Path("prepare")
 assert data["role"] == "foreman" and sorted(map(str, pathlib.Path().iterdir())) == ["_known.md"] * bool(known) + ["prepare"]
 assert all(word in pathlib.Path("_known.md").read_text() for word in known) and "`_known.md`" in (here / "README.md").read_text()
 given = json.loads((here / "ticket.json").read_text())
@@ -111,6 +121,11 @@ class Prepared(prepare.Case):
             id=key, provider="external", roles=[role], projects=["shop2"], image=shared.IMAGE, authorized=True,
             argv=["python3", "-ISc", *argv], expires=shared.core.now() + 10**6, expected=self.c.get("profile", key, {}).get("rev", 0)))
 
+    def looks(self):
+        """What the other agent said about the finished changes, from its own container."""
+        found = self.c.call("start.show", dict(project="shop2"))["look"]
+        return found["results"] if not found["not_looked"] else found["not_looked"]
+
     def test_a_sentence_in_the_tracker_is_filled_in_and_done_in_two_containers(self):
         self.c.call("ontology.put", dict(project="shop2", id="late-opening", scope="shop", aliases=[], meaning="After six in the evening", source="Plan"))
         self.agent("reader", "foreman", PREPARER, json.dumps(prepare.FILL), "late-opening", "After six in the evening")
@@ -124,7 +139,8 @@ class Prepared(prepare.Case):
         self.assertEqual((done["state"], done["authorized"]), ("completed", False), done)
         jobs = {t["kind"] if t.get("kind") else "work": self.c.need("attempt", t["last_attempt"])["route"]["profile"]
                 for t in self.c.all("ticket") if t.get("last_attempt")}
-        self.assertEqual(jobs, dict(prepare="reader", work="writer"))
+        self.assertEqual(jobs, dict(prepare="reader", work="writer", look="reader"))
+        self.assertEqual(self.looks(), dict(fine=1))
 
     def test_what_an_agent_notices_is_done_too_and_nobody_was_asked(self):
         self.agent("reader", "foreman", PREPARER, json.dumps(prepare.FILL))
@@ -143,7 +159,7 @@ class Prepared(prepare.Case):
                          (getattr(self, "error", None), self.c.get("ticket_fill", new["id"]), self.c.need("ticket", new["id"])["source"]))
         done = self.c.call("run", dict(ticket=new["id"]))
         self.assertEqual((done["state"], done["authorized"], done["scope"]), ("completed", False, ["site/about.html"]), done)
-        self.assertEqual([q for q in self.c.all("question") if q["state"] == "pending"], [])
+        self.assertEqual(([q for q in self.c.all("question") if q["state"] == "pending"], self.looks()), ([], dict(fine=2)))
 
 
 class Reported(reports.Reports):
