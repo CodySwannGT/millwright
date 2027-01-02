@@ -134,18 +134,18 @@ branches. The jobs go with the Python engine (#234 step 6).
 ## The releases
 
 <!-- landing.py: table -->
-Sizes are MiB of the request previous.py sends, measured at c3538a020db3 against 21e75e9f027d and main 21e75e9f027d.
+Sizes are MiB of the request previous.py sends, measured at 18cc86685790 against 21e75e9f027d and main 21e75e9f027d.
 
 | # | Stage | Over the release before | Over the one before that | Files | Entry points switched on | Operations served from here |
 |---|---|---|---|---|---|---|
-| 1 | foundation | 7.10 | 7.10 | 255 | – | 0 |
-| 2 | platform | 1.49 | 8.58 | 60 | controller, embed | 27 |
-| 3 | delivery | 5.45 | 6.94 | 106 | – | 51 |
-| 4 | economy | 2.64 | 8.09 | 77 | – | 73 |
-| 5 | quality | 6.10 | 8.73 | 130 | – | 77 |
-| 6 | commands | 0.00 | 6.10 | 1 | tunnel, metrics_page, review, quality_gate, ci, enroll, session, gateway, operator | 0 |
-| 7 | work | 1.10 | 1.10 | 53 | – | 43 |
-| 8 | operations | 7.31 | 8.41 | 73 | – | 24 |
+| 1 | foundation | 7.11 | 7.11 | 263 | – | 0 |
+| 2 | platform | 1.47 | 8.57 | 55 | controller, embed | 27 |
+| 3 | delivery | 5.45 | 6.92 | 106 | – | 51 |
+| 4 | economy | 2.63 | 8.08 | 75 | – | 73 |
+| 5 | quality | 6.09 | 8.71 | 128 | – | 77 |
+| 6 | commands | 0.02 | 6.11 | 2 | tunnel, metrics_page, review, quality_gate, ci, enroll, session, gateway, operator | 0 |
+| 7 | work | 1.11 | 1.13 | 54 | – | 43 |
+| 8 | operations | 7.31 | 8.42 | 73 | – | 24 |
 | 9 | guardrail_look | 0.00 | 7.31 | 1 | – | 0 |
 <!-- /landing.py -->
 
