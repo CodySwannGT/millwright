@@ -185,8 +185,8 @@ def missing_inputs(c, t):
     literals = {}
     for index, claim in enumerate(t["acceptance"]):
         spec = t.get("verification", {}).get(claim)
-        if isinstance(spec, dict) and ("equals" in spec or "contains" in spec):
-            literals[index] = spec.get("equals", spec.get("contains"))
+        if isinstance(spec, dict) and (found := [spec[k] for k in ("equals", "contains", "lacks") if k in spec]):
+            literals[index] = found[0]
     if not literals:
         return []
     # Use only the fields in the work brief and governing answers. The raw

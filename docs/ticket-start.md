@@ -124,11 +124,12 @@ For each ticket that may start and only lacks details, one at a time for a proje
 3. The factory checks the report, fills in the ticket, and the ticket starts like any other.
 
 - **What a person wrote stays.** The agent fills only empty fields and what an agent filled in before.
-- **It cannot widen the request.** Whole repositories, files outside `allowed_scope`, more budget and an approval are refused. It can raise the risk to `high`, and then the ticket waits for the owner.
-- **What it wrote is marked.** `explain` and the brief of whoever does the work list the fields and its assumptions under `filled_in_by_agent`. It never counts as a person's answer.
+- **It cannot widen the request.** Whole repositories, files outside `allowed_scope`, more budget and an approval are refused. An agent that asked for a whole repository may name the files instead, once. The rest goes to a person at once. It can raise the risk to `high`, and then the ticket waits for the owner.
+- **What it wrote is marked.** `explain` and the brief of whoever does the work list the fields and its assumptions under `filled_in_by_agent`. The brief also names the exact texts that the factory looks for, under `looked_for`, if an agent wrote them. What a person wrote there stays out of it. It never counts as a person's answer.
 - **A person can correct it at any time** with `ticket.revise`, and nobody has to. A corrected field belongs to that person from then on, and no agent changes it without asking. Who corrects `verification` also keeps the results it names in `acceptance`. If the work already runs, use `ticket.hold` first.
 - **What only a person can decide becomes a question**, at most three for each ticket, each with a recommended answer. It reaches the project's chat like every other question. After the answer the agent looks again and finishes the ticket.
 - **A changed text is read again.** Only what an agent wrote is replaced. If what a person wrote does not fit the new text any more, the factory shows what would stand there instead and asks. A plain yes puts in exactly that, once, unless somebody wrote on the ticket or approved it in the meantime. After any other answer the person's words stay, and the agent reads the answer. The question does not repeat the old words.
+- **A badly made report goes back once.** The agent hears what was wrong with it, for example that an entry was too long, that it asked for a whole repository, that everything it named is true of the source already, so that the finished work could not be told from today's, or that it named only what has to be gone from a file, which is also true when somebody deletes too much. Nobody else hears of it unless the next one is badly made as well. Everything else that is refused goes to a person at once: what looks like a credential, a file that the project does not allow, or a change to what a person wrote.
 - **The time counts toward the project's day.** After three tries on the same text, or a report that does not hold up, the ticket waits for a person. That also holds when three answers settled nothing. `start.show` lists those under `filling`, and a `problem` there when the factory could not give out such work at all. When the agent reaches its [subscription limit](#when-an-agent-reaches-its-limit), the ticket waits for it, and that costs no try.
 
 The text of the ticket and its comments is not stored. A ticket whose text seems to hold a credential is not given to an agent. A comment or an answer that seems to hold one is left out.
@@ -147,7 +148,7 @@ It gets the ticket in people's own words, the change and the source after it, an
 
 - **What is wrong goes back to work.** The next start begins from that change and gets what was found. It counts as one of the ticket's tries, like a failed check. When the tries are used up, the change does not go out and the ticket waits for a person.
 - **Whoever made the change may disagree.** If the same change comes back, another look decides. It sees that the first one found something and that the change was kept.
-- **When nobody could look, the change goes on**, as it did before there was this look. The agent may be at its limit, have failed twice, or the day's time may be used up. `start.show` counts such changes under `not_looked` with the reason, and those where the agent could not tell under `cannot_tell`. Neither is ever called fine.
+- **When nobody could look, the change goes on**, as it did before there was this look. The agent may be at its limit, have failed twice, or the day's time may be used up. `start.show` counts such changes under `not_looked` with the reason, and those where the agent could not tell under `cannot_tell`. Neither is ever called fine. One kind of change does need a look that finds it fine: one that [makes the checks faster](#the-factory-keeps-the-checks-fast).
 - **A change that only moves to a new base is not looked at again**, and neither is a release of what is there already or a change that was [carried over to another branch](delivery-lanes.md). Once an agent has worked on it again, there is another look.
 - **It works in the place of its ticket**, so it takes none from others. Its time counts toward the project's day, not toward the ticket's budget. Other tickets go on meanwhile.
 - **It reads the source and takes no pictures.** In trials with made-up pages, reading found every planted fault that pictures found, for less than half of the cost. It cannot see what only shows when a page is drawn.
@@ -156,6 +157,23 @@ It gets the ticket in people's own words, the change and the source after it, an
 `look` in `start.show` says for the last 30 days whether this is worth its time: what the looks found, what became of it, and what they cost. `tickets_with_a_fault` has `changed` when the fault was put right, `kept_after_another_look` when the second look saw none, `open` or `dropped` when nothing came of it yet or ever, and `went_out` when the change was finished without another look, for example because you turned `look` off. Many of the second kind mean that the looks find faults where there are none. `latest` has the last five findings. `explain` shows the last one for a ticket.
 
 Set `"look":false` in `start.set` to go without it. Without an `agent`, or with `"tickets":"ask"`, there is none. When a change also needs the yes of a reviewer outside the factory, see [independent code review](code-review.md). That one comes after this.
+
+## The factory keeps the checks fast
+
+Every change waits for the project's own checks, and they get slower with time. The agent that [examines the project](guardrails.md#look-report-offer) says what changes wait for and offers ways to shorten it. With `"tickets":"everything"` and an `agent`, the factory takes up such an offer by itself. Nobody is asked, and nobody has to approve it.
+
+**It needs your yes once.** The preview of `start.set` says that the factory will do this, and approving it turns it on. A setting that was approved in version 1.40.70 or before does not cover it. There, `start.show` says so under `faster_checks`, and nothing is picked until you send `start.set` again and approve it. With the level `regulated` the factory picks nothing, because that level wants a proof that no check was removed.
+
+- **It only picks what costs nothing and keeps every check.** Anything else is listed in `start.show` under `left_for_a_person`. Pick one of those with [`guardrail.choose`](guardrails.md#look-report-offer).
+- **There is one at a time**, within the limits for all tickets. The next one comes when the last one was measured or dropped.
+- **Another agent has to find that as much is checked as before.** The easiest way to make checks faster is to check less. So such a change does not go out when nobody could look at it, when the other agent could not tell, or when a part of the change was not shown to it, for example because it is too long. A file that could not be shown counts as well once the change names it, such as a script that runs from now on. The finding names that part. That also holds for an offer with `"effect":"same"` that you picked, unless you approved its ticket or there is no such look in this project.
+- **One gap is known.** When a change reaches a file through a folder, a wildcard or a name that is put together from pieces, and that file could not be shown, the factory does not notice. Only the other agent can. It gets the names of such files, up to 64 KiB of them. Those in a folder or of a kind that the change names come first. A [proof with planted faults](https://github.com/CodySwannGT/millwright/issues/458) is to close this.
+- **What would need a person is dropped.** That is so when a question comes up, when an agent says that it may cost money or do harm, when the tries are used up, when another agent twice in a row could not tell whether as much is checked, when nothing came of it in 14 days, and when GitHub does not let the factory change the files. The last one applies to everything under `.github/workflows` in a repository that the factory publishes through [its GitHub App](factory-github.md). `start.show` names what was dropped and why. It is not picked again.
+- **Later it looks whether that was worth it.** It compares how long changes waited in the weeks before and after, as [the code host tells it](guardrails.md#look-report-offer). A change is worth it when it saves more waiting in four weeks than the time agents worked on it. When the last two were not, the factory stops picking until changes wait one and a half times as long as after the last one.
+
+`faster_checks` in `start.show` has all of this: whether it is on and otherwise why not, the last five picks with the minutes `before` and `after`, and what was left for a person. Another cause can make checks slower or faster in the same weeks. So the numbers say whether to go on, and do not prove what one change did.
+
+Set `"faster_checks":false` in `start.set` to go without it. A pick that nobody works on is then dropped.
 
 ## Ask and report on the ticket itself
 
@@ -233,6 +251,16 @@ Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on 
 
 When the owner changes who may start (`tickets`, `ready` or `authors`), work that has begun is checked again as if it were new. If it no longer fits, it stops in the same way. `start.show` and `status` then list it under `stopped`, with what was allowed before and what is allowed now. Limits for one ticket are checked again every time.
 
+## Before you go back to an older version
+
+Versions up to 1.40.70 do not know the check `lacks`, which says that a text has to be gone. Agents use it often when they get a ticket ready. There, such a ticket fails even when the work is right. It goes to `repair` with `acceptance_mismatch`, and each run uses up one of its tries, until `explain` says `attempt_limit`. Nothing wrong lands. Nobody can change the ticket there either, not even its priority, unless the same `ticket.revise` replaces that check. Otherwise it is refused with `invalid_verification`.
+
+1. **Before you go back,** find the open tickets with `"lacks"` in their `verification` in `millwright list --kind ticket`, and put each on hold with `ticket.hold`. If you have gone back already, do it there. It works in both versions.
+2. **After the next update,** lift each hold with `ticket.hold`. The ticket goes on, and a held one has lost no try.
+3. **If its tries are used up,** allow more with `ticket.revise` and a higher `max_attempts`.
+
+If a ticket cannot wait that long, replace its check in the older version with `contains` and the new text.
+
 ## For maintainers
 
 One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). With an agent it also has `agent`. No record means `ask`. What an agent did with a ticket is in a record of kind `ticket_fill`, what others found in its changes in one of kind `second_look`, and what the factory said on it in one of kind `ticket_voice`. An issue that the factory opens has a record of kind `ticket_issue` under its mark, and its ticket then has `own_issue`. `seen.free` names the `hold` status in which such an issue began, as long as nobody has moved it there. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
@@ -241,7 +269,9 @@ An older version ignores the record. After a rollback every ticket needs its own
 
 An issue that the factory opened stays connected to its ticket after a rollback, as long as the list was read once since. One that was opened in the last minutes before it, and not read yet, arrives there as a second ticket, and both may start. Cancel one of the two. An issue that began in a `hold` status waits in an older version, and afterwards too, until somebody moves it. An older version does not know `open` in `tell`: name `tell` without it when you change the setting there.
 
-An older version does not look at finished changes. A look that runs during the switch is withdrawn there, and its change goes on without it. `look` is forgotten when the setting is changed there. After the next update it is on again until you set it anew.
+An older version does not look at finished changes. A look that runs during the switch is withdrawn there, and its change goes on without it. `look` is forgotten when the setting is changed there. After the next update it is on again until you set it anew. `faster_checks` is forgotten in the same way, but then it stays off until you approve `start.set` again.
+
+What the factory picked to make checks faster is in a record of kind `faster_checks`, and its ticket has `keeps_checks`. An older version picks nothing and finishes what was picked before. It does not insist on a look at it. After the next update the factory goes on from its record.
 
 An older version reads no status in the tracker, so a `hold` status is also kept on the ticket itself, as `"hold":"tracker"`. After a rollback:
 

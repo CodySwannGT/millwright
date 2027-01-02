@@ -78,7 +78,7 @@ def drafted(t):
 
 
 def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None, ask=False,
-           noticed_in=None, opened_by=None):
+           noticed_in=None, opened_by=None, keeps_checks=None):
     project = c.need("project", a["project"])
     require(not a.keys() & {"lane", "lane_grant", "lane_source"}, "use_lanes_submit")
     worker_policy.validate(a)
@@ -149,6 +149,8 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
         t["embedded_refresh"] = embedded_refresh
     if instrument:
         t["instrument"] = instrument
+    if keeps_checks:  # Another agent has to find that as much is checked as before. See second_look.missing.
+        t["keeps_checks"] = keeps_checks
     if release:
         t["release_request"] = release
     if parent and p.get("prd"):
@@ -1011,6 +1013,10 @@ def _run(c, a, t, slot):
                     # Ready-made edits are made for the base, not for a change that is there already.
                     draft = None if t.get("edits") else left(c, t, slot)
                     return finish(c, slot, "repair", "second_look", checkpoint=draft, sent_back=bool(draft))
+            if second_look.missing(c, c.need("ticket", tid)):
+                t = c.need("ticket", tid)
+                draft = None if t.get("edits") else left(c, t, slot)
+                return finish(c, slot, "repair", "look_required", checkpoint=draft, sent_back=bool(draft))
             t = transition(c, t, "integrating", "independent proof", evidence=proof["evidence"])
             c.commit()
             if a.get("until") == "verify":
@@ -1777,11 +1783,13 @@ def handle(c, op, a):
             cut_off.resume(c)
             blind_checks.resume(c)
             ticket_start.fill(c)
+            import faster_checks
             import second_look
             import ticket_prepare
             import ticket_voice
             faults.step(c, ticket_prepare.schedule)
             faults.step(c, second_look.schedule)
+            faults.step(c, faster_checks.schedule)
             faults.step(c, ticket_voice.schedule)
             eligible = []
             reads = _QueueReads(c)
