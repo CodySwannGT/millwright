@@ -148,8 +148,7 @@ def _ask(c, t, slot, cand, key, agent):
     """Give the change to the agent and wait for what it says. It works in the place of the ticket that waits."""
     import work
 
-    used = ticket_start.Usage(c).of(t["project"])["seconds"]
-    if used + agent["seconds"] > c.need(ticket_start.KIND, t["project"])["limits"]["day_seconds"]:
+    if ticket_start.Usage(c).full(t, c.need(ticket_start.KIND, t["project"])["limits"], agent["seconds"], 0, starts=False):
         return dict(state=NOT, why="start_day")
     # A version that does not know this job takes it for one that gets a ticket ready, and withdraws it.
     c.consultation = dict(agent, prepares=t["id"], judges=cand["id"], during=slot["id"], at=t["rev"], key=key)
