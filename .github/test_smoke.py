@@ -58,7 +58,9 @@ def load_tests(loader, tests, pattern):
 
     def test_one_valid_selector_cannot_hide_an_empty_or_repeated_one(self):
         self.check("class Empty(unittest.TestCase): pass\n", "test_first.Case", "test_first.Empty")
-        self.check("", "test_first", "test_first.Case.test_one")
+        self.check("", "test_first.Case", "test_first.Case.test_one")
+        self.check("", "test_first", "test_first")
+        self.check("", "test_first", "test_first.Case.test_one", "test_first.Case.test_one")
 
 
 class Parts(unittest.TestCase):
@@ -73,15 +75,15 @@ class Parts(unittest.TestCase):
         for name in "abcd":
             (self.root / f"test_{name}.py").write_text(CASES + "    def test_two(self): pass\n")
 
-    def part(self, which, *selectors, **more):
+    def part(self, which, *selectors, cwd=None, **more):
         number = which.partition("/")[0]
         env = dict(os.environ, PYTHONPATH=str(self.root), MW_SMOKE_PART=which,
                    MW_SMOKE_REPORT=str(self.root / "reports" / f"{number}.json"), **more)
         return subprocess.run([sys.executable, "-B", SMOKE, *(selectors or self.LIST)],
-                              env=env, capture_output=True, text=True, timeout=30)
+                              env=env, cwd=cwd, capture_output=True, text=True, timeout=30)
 
-    def together(self):
-        proc = subprocess.run([sys.executable, "-IB", PARTS, self.root / "reports"],
+    def together(self, *package):
+        proc = subprocess.run([sys.executable, "-IB", PARTS, self.root / "reports", *package],
                               capture_output=True, text=True, timeout=30)
         return proc.returncode, proc.stdout + proc.stderr
 
@@ -165,6 +167,55 @@ class Parts(unittest.TestCase):
                 code, log = self.together()
                 self.assertEqual(code, 1, log)
                 self.assertIn(said, log)
+
+    def installation(self, digest, healthy=None):
+        """A folder like an installed release, with the runner that these tests use."""
+        prefix = self.root / "platform"
+        here = prefix / "versions" / digest
+        (here / "scripts").mkdir(parents=True)
+        (here / "scripts/accept_suite.py").write_bytes(Path("scripts/accept_suite.py").read_bytes())
+        (prefix / "install.json").write_text(json.dumps(dict(healthy=healthy or digest)))
+        (prefix / "current").symlink_to(here)
+        return prefix / "current"
+
+    def test_all_parts_have_to_test_the_expected_package(self):
+        one, other = "a" * 64, "b" * 64
+        where = self.installation(one)
+        for number in (1, 2):
+            proc = self.part(f"{number}/2", cwd=where)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        code, log = self.together(one)
+        self.assertEqual(code, 0, log)
+        self.assertIn("Package: " + one, log)
+        for expected in (other, "", None):  # Without the answer of the job that built it, nothing is accepted.
+            with self.subTest(expected):
+                code, log = self.together(*([] if expected is None else [expected]))
+                self.assertEqual(code, 1)
+                self.assertIn(f"Part 1 tested another package: {one}", log)
+                self.assertIn(f"Part 2 tested another package: {one}", log)
+        self.report(2, package=other)
+        code, log = self.together(one)
+        self.assertEqual(code, 1)
+        self.assertIn(f"Part 2 tested another package: {other}", log)
+        self.assertNotIn("Part 1 tested", log)
+
+    def test_only_the_healthy_installation_counts_as_the_package(self):
+        digest = "a" * 64
+        where = self.installation(digest, healthy="b" * 64)
+        self.assertEqual(self.part("1/1", cwd=where).returncode, 0)
+        self.assertIsNone(json.loads((self.root / "reports/1.json").read_text())["package"])
+        code, log = self.together(digest)
+        self.assertEqual(code, 1)
+        self.assertIn("Part 1 tested another package: None", log)
+
+    def test_a_module_beside_its_own_tests_runs_once_and_whole(self):
+        entries = ["test_a.Case.test_one", "test_b", "test_a", "test_c.Case.test_two"]
+        for number in (1, 2):
+            proc = self.part(f"{number}/2", *entries)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        code, log = self.together()
+        self.assertEqual(code, 0, log)
+        self.assertIn("Together: 5 tests, all 4 entries in the list, each once", log)
 
 
 if __name__ == "__main__":
