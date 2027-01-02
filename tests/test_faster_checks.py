@@ -614,7 +614,7 @@ class Guards(Case):
     def test_what_gets_nowhere_is_given_up_unless_a_person_holds_it(self):
         self.turn()
         t, later = self.ticket(), 15 * DAY
-        for mark in (dict(hold=True), dict(authorized=True), dict(attempt="A")):
+        for mark in (dict(hold=True), dict(authorized=True), dict(attempt="A"), dict(state="suspended", cause="not_sent")):
             self.c.put("ticket", t["id"], dict(self.ticket(), **mark))
             self.assertEqual(self.turn(later)[0].get("end"), None, mark)
             self.c.put("ticket", t["id"], dict(self.ticket(), **{k: t.get(k) for k in mark}))

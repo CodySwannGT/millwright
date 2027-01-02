@@ -204,6 +204,25 @@ When upstream work has landed outside the factory, run `git fetch` through Millw
 
 Look for `review_only` in the check plan and PR disclosure. It means the candidate can be published for review while factory landing and release stay blocked. Missing or changed fetch evidence leaves unaccounted history blocked with `untracked_commit`.
 
+### Send a finished change that waits
+
+In a connected project, a ticket that runs by itself stops with `not_sent` once its change is finished and checked. `millwright health` lists these tickets under `not_sent` with the state `waiting`. To send one:
+
+1. `millwright run --ticket TICKET --until verify` brings the change onto what is in the project now and checks it there. It needs no agent, unless the ticket or a rule has changed since, or somebody else has changed the same file. The answer names the `candidate`.
+2. `millwright git publish`, as above, pushes it and opens the pull request.
+
+If nobody sends it before the time of the run is over, the ticket waits again and nothing is lost. To land a change only in the factory's copy on purpose, use `run` with `--until land`. Every later fetch then needs the steps below first.
+
+### When the copy has changes of its own
+
+Before this rule, a ticket that ran by itself landed its change only in the factory's copy. `health` lists those tickets under `not_sent` with the state `only_here`. As soon as somebody merges anything in the project's repository, `git fetch` fails with `git_remote_error` and `merge-base`, because each side has commits that the other one lacks. Nothing is lost, and nothing repairs itself. To bring both together:
+
+1. `millwright record --kind project --id garden` shows under `mirrors` where the copy is.
+2. Push its branch under a new name, with a login of your own that may do so: `git -C MIRROR push https://github.com/orchard/garden.git refs/heads/main:refs/heads/factory-changes`.
+3. Open a pull request for it, look at what it brings, and let the project's checks run.
+4. Merge it **with a merge commit**. After a squash or a rebase, the two sides still do not fit together.
+5. `millwright git fetch` works again, and the tickets disappear from `health`.
+
 ### Stop at a verified review request
 
 An owner can limit an implementation to review before the first attempt. Set

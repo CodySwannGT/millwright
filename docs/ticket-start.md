@@ -62,6 +62,15 @@ The same happens when something the work must keep to changes meanwhile: somebod
 - A check of the project that [can never pass](delivery.md#a-check-that-can-never-pass) stops a ticket after one try, with `check_never_passes`. It goes on by itself once that check is corrected.
 - An error that nobody expected stays with the ticket it came from. The factory tries again after 1, 5 and 30 minutes. Meanwhile the ticket takes no place from others and uses up neither its time nor its budget. After the pause it waits for a free place like any other ticket. `explain` shows the next try under `waits_until`. `millwright recover` ends the pause. If the last try fails too, the ticket stops with `unexpected_error`, keeps its draft if that can be read, and waits for a person. A ticket that gets a step further starts the count anew. All other tickets and projects go on in the same pass. An error that concerns everybody, such as a full disk or a home folder that is gone, still stops the whole pass until it is over. `health` names the ticket for two hours after the error was last seen.
 
+## When the project lives in a repository elsewhere
+
+The factory works on a copy of the project. If the project is connected to a repository elsewhere, for example on GitHub, a change is only done once it is there. So a ticket that runs by itself does not land its finished change in the copy. It waits with `not_sent`, and its change is kept.
+
+- **Somebody has to send it.** The factory does not do that by itself yet. [Send a finished change](factory-github.md#send-a-finished-change-that-waits) shows the two commands. They need no agent again, and the change is brought onto what is in the project by then.
+- The ticket is not done, in the tracker neither, and tickets that depend on it wait. Others go on.
+- `health` lists such tickets under `not_sent`. It also names finished changes from before this rule that are only in the factory's copy, and says what to do. That is no alert.
+- A project without such a connection lives in the factory alone. There a finished change lands and is released as before.
+
 ## Limits
 
 | Name | Default | Meaning |
