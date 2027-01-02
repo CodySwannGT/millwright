@@ -30,7 +30,7 @@ PASSING = {"unavailable", "agent_failed", "driver_lost", "launch_reconcile", "st
 # a person hears of it at once. Another try could hide a password that stands somewhere, or a wish to go beyond what is allowed.
 FORM = {"invalid_report", "invalid_assumptions", "too_many_questions", "invalid_question", "invalid_value", "invalid_scope",
         "invalid_acceptance", "invalid_instructions", "invalid_risk", "invalid_verification", "invalid_verification_path",
-        "scope_too_wide", "still_incomplete", "nothing_would_change"}
+        "scope_too_wide", "still_incomplete", "nothing_would_change", "only_what_is_gone"}
 RUNS, QUESTIONS, ASSUMPTIONS, PATHS, REPORT = 3, 3, 10, 20, 256 << 10
 LONG, TOLD = 300, 250  # An entry may be this long. Agents count badly, so the guide asks for less.
 # Only this puts in what the factory showed. Whatever else somebody answers is for the agent to read.
@@ -90,9 +90,11 @@ Write `report.json` in this folder and change nothing else:
   - `{"path": "...", "contains": "..."}`: it is there afterwards. Whoever does the work has to hit it sign by sign. So
     choose one that every good solution has: short, on one line, and no name that somebody has yet to choose.
   - `{"path": "...", "lacks": "..."}`: it is gone afterwards. This fits whatever is removed or replaced. Copy it from the
-    source as it stands there now, with as much around it as it takes to mean only this place.
+    source as it stands there now, with as much around it as it takes to mean only this place. It would also be true if
+    somebody deleted everything around it. So each file with a `lacks` needs another entry with a `contains`, for what is
+    there afterwards: the new text or, when nothing takes its place, what stands next to it today and has to stay.
   - `{"path": "...", "equals": "..."}`: the whole file.
-  The file has to be in `scope`. What nobody is to touch needs no entry of its own.
+  The file has to be in `scope`. Apart from that, what nobody is to touch needs no entry.
 - At least one of these texts has to show the change: a `contains` that is not there now, or a `lacks` that is. Otherwise
   the finished work looks the same as today's source, and nobody can tell that it was done.
 - `scope` and `acceptance` have at most @PATHS@ entries with at most @TOLD@ characters each. What needs more words belongs in
@@ -430,8 +432,12 @@ def _whole(c, t, changes):
              for row in ticket_refinement.plan(c, p, preview)["unresolved"] if "index" in row] if "unverified_acceptance" in left else []
     require(not left, "still_incomplete", ", ".join(sorted(left)) + (" (" + ", ".join(which[:5]) + ")" if which else ""))
     require("verification" not in changes or not ticket_refinement.nothing_new(c, p, preview),
-            "nothing_would_change", "Every text in verification is true of the source as it is now. So nobody could tell that the work was "
-            "done. Name one that is not there yet, or with lacks one that has to go.")
+            "nothing_would_change", "Every text in verification, or one with must_change, is true of the source as it is now. So nobody "
+            "could tell that the work was done. Name one that is not there yet, or with lacks one that has to go.")
+    how = [v for v in preview.get("verification", {}).values() if isinstance(v, dict)]
+    alone = sorted({v["path"] for v in how if "lacks" in v} - {v["path"] for v in how if "contains" in v})
+    require("verification" not in changes or not alone, "only_what_is_gone", "That a text is gone is also true when everything around it "
+            "was deleted. Name with contains what is there afterwards, the new text or what has to stay, in " + ", ".join(alone[:5]))
     return dict(kept, **changes)
 
 
