@@ -3146,16 +3146,44 @@ fn provision(c: &mut Store, a: &Value) -> Result<Value, Error> {
         cmd.push("--host".into());
         cmd.push(argument(host)?);
     }
-    // subprocess.check_output: stdout captured, stderr inherited, 420 second limit.
+    // It asks this very factory, which could not answer while this request holds the database.
+    c.unlock()?;
+    let done = run_provision(&cmd);
+    c.lock()?;
+    let (code, stdout, stderr) = done?;
+    // subprocess.run(..., text=True) reads both as text: what is not UTF-8 stops it.
+    let stderr = String::from_utf8(stderr).map_err(|_| Error::raised("UnicodeDecodeError"))?;
+    std::str::from_utf8(&stdout).map_err(|_| Error::raised("UnicodeDecodeError"))?;
+    if code != 0 {
+        let stderr = stderr.replace("\r\n", "\n").replace('\r', "\n");
+        let last = py::splitlines(py::strip(&stderr))
+            .last()
+            .map_or("no answer".to_string(), |line| line.to_string());
+        let chars: Vec<char> = last.chars().collect();
+        let tail: String = chars[chars.len().saturating_sub(300)..].iter().collect();
+        return Err(Error::new("provision_failed", tail));
+    }
+    loads_output(&stdout, false)
+}
+
+/// `subprocess.run(cmd, capture_output=True, timeout=420)`: the exit status, stdout and stderr.
+fn run_provision(cmd: &[String]) -> Result<(i32, Vec<u8>, Vec<u8>), Error> {
     let mut child = Command::new(&cmd[0])
         .args(&cmd[1..])
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| os_error(&e, Some(Path::new(&cmd[0]))))?;
     let mut out = child.stdout.take().expect("stdout");
+    let mut err = child.stderr.take().expect("stderr");
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = out.read_to_end(&mut buf);
+        buf
+    });
+    let drain = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = err.read_to_end(&mut buf);
         buf
     });
     let deadline = Instant::now() + Duration::from_secs(420);
@@ -3171,10 +3199,12 @@ fn provision(c: &mut Store, a: &Value) -> Result<Value, Error> {
         std::thread::sleep(Duration::from_millis(20));
     };
     let stdout = reader.join().unwrap_or_default();
-    if !status.success() {
-        return Err(Error::raised("CalledProcessError"));
-    }
-    loads_output(&stdout, false)
+    let stderr = drain.join().unwrap_or_default();
+    use std::os::unix::process::ExitStatusExt;
+    let code = status
+        .code()
+        .unwrap_or_else(|| -status.signal().unwrap_or(1));
+    Ok((code, stdout, stderr))
 }
 
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
@@ -3211,6 +3241,39 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
 mod tests {
     use super::*;
     use crate::ops::testkit::{check, vectors};
+
+    /// test_mac_service.py's test_what_it_starts_can_ask_the_factory_that_was_asked:
+    /// `millwright provision` runs inside a request, and the program it starts asks the same
+    /// factory.
+    #[test]
+    fn what_provision_starts_can_ask_the_factory_that_was_asked() {
+        let (_home, mut c) = crate::ops::testkit::store(&json!([]), &json!([]), &json!([]), 4);
+        let dir = super::super::work::TempDir::new().unwrap();
+        let program = dir.0.canonicalize().unwrap();
+        let script = program.join("scripts/provision.py");
+        fs::create_dir_all(script.parent().unwrap()).unwrap();
+        fs::write(
+            &script,
+            format!(
+                "import json, sqlite3, sys\ndb = sqlite3.connect({:?}, timeout=1, isolation_level=None)\ndb.execute(\"BEGIN IMMEDIATE\")\nif sys.argv[2] == \"bad\": raise SystemExit(\"resolve this first\")\nprint(json.dumps(dict(config=sys.argv[2])))\n",
+                c.home.join("state.db").to_str().unwrap()
+            ),
+        )
+        .unwrap();
+        c.root = program;
+        c.lock().unwrap();
+        assert_eq!(
+            provision(&mut c, &json!({"config": "good"})).unwrap(),
+            json!({"config": "good"})
+        );
+        assert!(c.in_transaction(), "the request goes on as before");
+        let e = provision(&mut c, &json!({"config": "bad"})).unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str()),
+            ("provision_failed", "resolve this first")
+        );
+        assert!(c.in_transaction());
+    }
 
     /// Why an update was held, as Python 3.14 answers each installer output (computed with the
     /// 1.40.67 `platform_action`): the message and next step, or `None` for its `unexpected`.

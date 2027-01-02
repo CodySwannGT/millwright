@@ -27,6 +27,16 @@ const LOST: f64 = 0.2;
 /// Days that an answer needs: as many bad ones make it `short`, as many with room make it `ready`.
 const ENOUGH: usize = 3;
 const WHAT: [&str; 3] = ["processor", "memory", "disk"];
+/// As in renew_service.py.
+const ENDED: [&str; 3] = ["renewed", "went_back", "stopped"];
+const RENEWAL: [&str; 6] = [
+    "waiting",
+    "renewing",
+    "returning",
+    "renewed",
+    "went_back",
+    "stopped",
+];
 
 fn get<'a>(v: &'a Value, key: &str) -> Result<&'a Value, Error> {
     Ok(py::get_opt(v, key)?.unwrap_or(&Value::Null))
@@ -255,6 +265,204 @@ pub fn look(c: &mut Store, at: i64) -> Result<(), Error> {
 
 /// `report(c)`: one answer for the whole factory. It blocks nothing, and it is no alert: those
 /// hold up updates.
+/// `label(home)`: what provision.py calls the service of this factory. macOS tells it only to the
+/// first process of a service, and this never runs there. None where Python's `str.encode` would
+/// refuse the path (a name that is not UTF-8), which both of its callers take for no answer.
+pub fn label(home: &Path) -> Option<String> {
+    let resolved = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let text = resolved.to_str()?;
+    Some(format!(
+        "org.millwright.{}",
+        &mw_core::sha256_hex(text.as_bytes())[..16]
+    ))
+}
+
+/// `service(home)`: how macOS runs the service of this factory, and with it everything the
+/// factory does here: `limited` or `free`. `unknown` if it does not say so. None on another
+/// system.
+fn service(home: &Path) -> Option<&'static str> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    Some(spawned(home, launchctl))
+}
+
+/// What `launchctl print` says about the service, through `run`: its exit status and output, or
+/// None when it could not run or did not end within 5 seconds.
+fn spawned(home: &Path, run: impl Fn(&[String]) -> Option<(i32, String)>) -> &'static str {
+    let Some(name) = label(home) else {
+        return "unknown";
+    };
+    #[allow(unsafe_code)]
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let words = [
+        "launchctl".to_string(),
+        "print".to_string(),
+        format!("gui/{uid}/{name}"),
+    ];
+    let Some((code, stdout)) = run(&words) else {
+        return "unknown";
+    };
+    // `(?m)^\s*spawn type = (\w+)`: the first line that says it. Spaces before it that span
+    // lines end at the start of such a line as well.
+    let kind = crate::pylib::re::Regex::new(r"\s*spawn type = (\w+)");
+    let found = stdout
+        .split('\n')
+        .find_map(|line| kind.match_(line).map(|m| m.get(1) == "interactive"));
+    match found {
+        Some(free) if code == 0 => {
+            if free {
+                "free"
+            } else {
+                "limited"
+            }
+        }
+        _ => "unknown",
+    }
+}
+
+/// `subprocess.run(words, capture_output=True, text=True, timeout=5)`: None for what Python
+/// raises (no such program, a timeout, output that is not UTF-8).
+fn launchctl(words: &[String]) -> Option<(i32, String)> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let mut child = Command::new(&words[0])
+        .args(&words[1..])
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let mut err = child.stderr.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = out.read_to_end(&mut b);
+        b
+    });
+    let drain = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = err.read_to_end(&mut b);
+        b
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let stdout = reader.join().unwrap_or_default();
+    let stderr = drain.join().unwrap_or_default();
+    let status = status?;
+    std::str::from_utf8(&stderr).ok()?;
+    let stdout = String::from_utf8(stdout).ok()?;
+    use std::os::unix::process::ExitStatusExt;
+    let code = status
+        .code()
+        .unwrap_or_else(|| -status.signal().unwrap_or(1));
+    // Text mode reads every line end as a newline.
+    Some((code, stdout.replace("\r\n", "\n").replace('\r', "\n")))
+}
+
+/// `renewal(home)`: what renew_service.py last wrote about replacing the definition of this
+/// service. None if it never did. `root` is the installed package (Python's `ROOT`).
+fn renewal(home: &Path, root: &Path) -> Result<Option<Value>, Error> {
+    use std::io::Read;
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let Some(parent) = root.parent() else {
+        return Ok(None);
+    };
+    if parent.file_name().is_none_or(|n| n != "versions") {
+        return Ok(None);
+    }
+    let Some(prefix) = parent.parent() else {
+        return Ok(None);
+    };
+    let mut data = Vec::new();
+    let read = std::fs::File::open(prefix.join("service-renewal/state.json"))
+        .and_then(|f| f.take(65536).read_to_end(&mut data));
+    if read.is_err() {
+        return Ok(None);
+    }
+    let row = match py::json::loads(&data) {
+        Ok(row) => row,
+        Err(py::json::Loads::Invalid(_)) => return Ok(None),
+        Err(py::json::Loads::Unrepresentable) => {
+            return Err(Error::new(
+                crate::FALLBACK,
+                "a renewal state outside Rust's exact range",
+            ));
+        }
+    };
+    let Value::Object(m) = &row else {
+        return Ok(None);
+    };
+    let whole = |k: &str| {
+        m.get(k)
+            .map(|v| matches!(v, Value::Number(n) if n.is_i64() || n.is_u64()))
+    };
+    let (Some(said), Some(state), Some(at), Some(since)) =
+        (m.get("label"), m.get("state"), whole("at"), whole("since"))
+    else {
+        return Ok(None);
+    };
+    let mine = label(home).is_some_and(|l| said == &json!(l));
+    let known = state.as_str().is_some_and(|s| RENEWAL.contains(&s));
+    Ok((mine && known && at && since).then_some(row))
+}
+
+/// `renew(row)`: what helps against the limit of macOS, given what has been tried.
+fn renew(row: Option<&Value>) -> Vec<&'static str> {
+    if row.is_some_and(|r| ["waiting", "renewing"].contains(&r["state"].as_str().unwrap_or(""))) {
+        return vec![
+            "Nothing now: the service is renewed as soon as nothing runs here.",
+            "If that takes too long, pause the factory with the reason maintenance. Then it happens when the running work has ended. Resume the factory when it says `renewed` here.",
+        ];
+    }
+    vec![
+        "Run millwright provision once with this machine's configuration, then look here again. The service is renewed as soon as nothing runs here. If the factory does not answer as usual afterwards, the old definition comes back.",
+    ]
+}
+
+/// `about_service(c, runs, row)`: how macOS runs the service, and what came of a renewal. Whoever
+/// paused the factory for that has to hear that it can go on.
+fn about_service(c: &Store, runs: &str, row: Option<&Value>) -> Result<Value, Error> {
+    let system = c.need("system", "instance")?;
+    let state = row.map_or("", |r| r["state"].as_str().unwrap_or(""));
+    let paused = ENDED.contains(&state)
+        && py::truthy(py::item(&system, "paused")?)
+        && py::eq(
+            py::get(&system, "pause_reason", &Value::Null)?,
+            &json!("maintenance"),
+        );
+    let mut out = Map::new();
+    out.insert("runs".into(), json!(runs));
+    if let Some(row) = row {
+        let mut shown = Map::new();
+        for k in ["state", "since", "at", "reason", "spawn", "cut_off"] {
+            if let Some(v) = row.get(k) {
+                shown.insert(k.into(), v.clone());
+            }
+        }
+        out.insert("renewal".into(), Value::Object(shown));
+    }
+    if paused {
+        out.insert(
+            "next".into(),
+            json!("The factory is still paused for maintenance. Resume it if that was for this."),
+        );
+    }
+    Ok(Value::Object(out))
+}
+
 pub fn report(c: &Store) -> Result<Value, Error> {
     let today = py::floordiv(now(), DAY);
     let kept = c.get("telemetry", "machine")?.unwrap_or_else(|| json!({}));
@@ -270,6 +478,14 @@ pub fn report(c: &Store) -> Result<Value, Error> {
         }
     }
     let (mut short, mut hidden, mut mixed) = (Vec::new(), Vec::new(), Vec::new());
+    let (runs, row) = (service(&c.home), renewal(&c.home, &c.root)?);
+    if runs == Some("limited") {
+        short.push(json!({
+            "what": "service",
+            "say": "macOS gives this factory's service less processor time and disk than other programs. In a measurement the same tests took twice as long.",
+            "options": renew(row.as_ref()),
+        }));
+    }
     for what in WHAT {
         let known: Vec<&Value> = days
             .iter()
@@ -353,6 +569,9 @@ pub fn report(c: &Store) -> Result<Value, Error> {
     if !hidden.is_empty() {
         out.insert("not_shown".into(), json!(hidden));
     }
+    if let Some(runs) = runs {
+        out.insert("service".into(), about_service(c, runs, row.as_ref())?);
+    }
     if !told {
         let next = if mixed.is_empty() {
             format!(
@@ -426,4 +645,163 @@ pub fn pointer(c: &Store) -> Result<Map<String, Value>, Error> {
         );
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The parts of test_machine_room.py's service tests that do not need a Mac: what
+    //! `launchctl print` says, and what renew_service.py wrote.
+    use super::*;
+
+    fn said(kind: Option<&str>) -> Option<(i32, String)> {
+        kind.map(|kind| {
+            if kind.is_empty() {
+                (113, String::new())
+            } else {
+                (
+                    0,
+                    format!("gui/501/x = {{\n\tstate = running\n\n\tspawn type = {kind}\n\tjetsam priority = 40\n}}\n"),
+                )
+            }
+        })
+    }
+
+    #[test]
+    fn what_macos_says_of_the_service() {
+        let home = std::env::temp_dir();
+        let name = format!(
+            "org.millwright.{}",
+            &mw_core::sha256_hex(
+                std::fs::canonicalize(&home)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .as_bytes()
+            )[..16]
+        );
+        assert_eq!(label(&home).unwrap(), name);
+        for (kind, runs) in [
+            (Some("daemon (3)"), "limited"),
+            (Some("background (5)"), "limited"),
+            (Some("adaptive (6)"), "limited"),
+            (Some("interactive (4)"), "free"),
+            (Some(""), "unknown"),
+            (None, "unknown"),
+        ] {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let got = spawned(&home, |words| {
+                asked.borrow_mut().push(words.to_vec());
+                said(kind)
+            });
+            assert_eq!(got, runs, "{kind:?}");
+            #[allow(unsafe_code)]
+            // SAFETY: getuid has no preconditions and cannot fail.
+            let uid = unsafe { libc::getuid() };
+            assert_eq!(
+                asked.into_inner(),
+                [[
+                    "launchctl".to_string(),
+                    "print".into(),
+                    format!("gui/{uid}/{name}")
+                ]]
+            );
+        }
+        // Not on a Mac: nobody is asked, and nothing is said about it.
+        if !cfg!(target_os = "macos") {
+            assert_eq!(service(&home), None);
+        }
+        let limited = renew(None);
+        assert!(limited[0].contains("millwright provision once"));
+    }
+
+    #[test]
+    fn what_came_of_the_renewal_is_told() {
+        let (_home, mut c) = crate::ops::testkit::store(&json!([]), &json!([]), &json!([]), 4);
+        let dir = work::TempDir::new().unwrap();
+        let base = dir.0.canonicalize().unwrap();
+        let place = base.join("site/versions/x");
+        let folder = base.join("site/service-renewal");
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        let home = c.home.clone();
+        let system = py::merge(
+            &c.need("system", "instance").unwrap(),
+            json!({"paused": false}),
+        );
+        c.lock().unwrap();
+        c.put("system", "instance", system.as_object().unwrap(), None)
+            .unwrap();
+        let row = json!({"label": label(&home).unwrap(), "home": "/private", "since": 5, "at": 7,
+                         "reason": "a ticket is being worked on"});
+        // Outside an installation nothing is read.
+        assert_eq!(renewal(&home, &base).unwrap(), None);
+        let write = |v: &str| std::fs::write(folder.join("state.json"), v).unwrap();
+        for (state, told) in [
+            ("waiting", "Nothing now"),
+            ("renewing", "Nothing now"),
+            ("went_back", "provision once"),
+            ("stopped", "provision once"),
+        ] {
+            write(&py::merge(&row, json!({"state": state})).to_string());
+            let found = renewal(&home, &place).unwrap();
+            assert_eq!(
+                about_service(&c, "limited", found.as_ref()).unwrap(),
+                json!({"runs": "limited", "renewal": {"state": state, "since": 5, "at": 7, "reason": row["reason"]}})
+            );
+            assert!(renew(found.as_ref())[0].contains(told), "{state}");
+        }
+        // Somebody paused the factory for it. That must not be forgotten.
+        write(&py::merge(&row, json!({"state": "renewed", "spawn": "interactive"})).to_string());
+        let found = renewal(&home, &place).unwrap();
+        assert_eq!(
+            about_service(&c, "limited", found.as_ref()).unwrap()["renewal"]["spawn"],
+            "interactive"
+        );
+        for (paused, reason, said) in [
+            (false, Value::Null, false),
+            (true, json!("storage"), false),
+            (true, json!("maintenance"), true),
+        ] {
+            let system = py::merge(
+                &c.need("system", "instance").unwrap(),
+                json!({"paused": paused, "pause_reason": reason}),
+            );
+            c.lock().unwrap();
+            c.put("system", "instance", system.as_object().unwrap(), None)
+                .unwrap();
+            let got = about_service(&c, "limited", found.as_ref()).unwrap();
+            assert_eq!(
+                got.get("next")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .contains("still paused"),
+                said
+            );
+        }
+        write(&py::merge(&row, json!({"state": "waiting"})).to_string());
+        let found = renewal(&home, &place).unwrap();
+        assert!(
+            about_service(&c, "limited", found.as_ref())
+                .unwrap()
+                .get("next")
+                .is_none()
+        );
+        for broken in [
+            String::new(),
+            "[]".into(),
+            "{}".into(),
+            py::merge(&row, json!({"state": "other"})).to_string(),
+            py::merge(&row, json!({"state": "waiting", "at": "x"})).to_string(),
+            py::merge(&row, json!({"state": "waiting", "label": "x"})).to_string(),
+            py::merge(&row, json!({"state": "waiting", "at": true})).to_string(),
+        ] {
+            write(&broken);
+            let found = renewal(&home, &place).unwrap();
+            assert_eq!(found, None, "{broken}");
+            assert_eq!(
+                about_service(&c, "limited", None).unwrap(),
+                json!({"runs": "limited"})
+            );
+        }
+    }
 }
