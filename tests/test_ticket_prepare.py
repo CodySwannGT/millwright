@@ -271,8 +271,46 @@ class Prepare(Case):
         self.assertEqual((self.turn(), self.packets[1]["missing"]), (2, ["invalid_scope"]))
         self.assertEqual((self.of("1")["scope"], self.gaps()), (["site/images/*", "site/hours.html"], []))
 
+    def told(self):
+        import knowledge
+        return knowledge.brief(self.c, self.of("1"), "implementation").get("looked_for")
+
+    def test_whoever_does_the_work_sees_the_exact_text_that_an_agent_chose(self):
+        fact = "Closed on Sunday"
+        self.answers = [dict(fill=dict(FILL, scope=["site/hours.html", "site/about.html"], acceptance=[fact, DONE],
+                                        verification={**FILL["verification"], fact: dict(path="site/about.html", equals="Closed\n")}))]
+        self.new()
+        self.assertIsNone(self.told())
+        self.turn()
+        self.assertEqual(self.told()["texts"], [dict(index=0, path="site/about.html", equals="Closed\n"),
+                                                dict(index=1, **FILL["verification"][DONE])])
+        self.assertIn("Never put one in just to be found", self.told()["meaning"])
+        # Only the names of checks: nothing that somebody would have to guess.
+        self.c.put("ticket", self.of("1")["id"], dict(self.of("1"), verification={DONE: dict(path="site/hours.html", exists=True), fact: ["a-check"]}))
+        self.c.put("ticket_fill", self.of("1")["id"], dict(self.row(), words=core.digest(self.of("1")["verification"])))
+        self.assertIsNone(self.told())
+
+    def test_what_a_person_expects_stays_out_of_the_brief(self):
+        self.new()
+        self.turn()
+        self.assertIn("Saturday 9-13", str(self.told()))
+        self.mine()
+        self.assertIsNone(self.told())
+        self.new(body="Show Sunday instead of Saturday.")
+        self.answers = [dict(fill=self.shows("Sunday"))]
+        self.turn()
+        self.assertIsNone(self.told(), "Nobody has said yes yet.")
+        # The words are still the agent's when somebody says yes to them. And the new try does not forget them.
+        self.says("Yes")
+        self.assertEqual(self.told()["texts"], [dict(index=0, path="site/hours.html", contains="Sunday")])
+        self.assertNotIn("verification", self.c.call("explain", dict(ticket=self.of("1")["id"])).get("filled_in_by_agent", {}).get("fields", []))
+        t = self.of("1")
+        self.c.put("ticket", t["id"], dict(t, scope=[]))
+        ticket_prepare.schedule(self.c)
+        self.assertEqual((self.row()["state"], self.told()["texts"][0]["contains"]), ("queued", "Sunday"))
+
     def test_the_guide_names_the_limits(self):
-        for words in ("at most 20 entries with at most 250 characters each", "`site/images/*`", "`refused` says why"):
+        for words in ("Never several lines", "at most 20 entries with at most 250 characters each", "`site/images/*`", "`refused` says why"):
             self.assertIn(words, ticket_prepare.GUIDE)
         self.assertNotIn("@", ticket_prepare.GUIDE)
 

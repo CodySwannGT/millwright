@@ -35,6 +35,9 @@ NO = {"no", "nope", "keep"}
 WHAT = dict(value="what this is for", scope="which files may change", acceptance="the result",
             verification="how to check the result", instructions="how to do it")
 SHOWN = 3500
+LOOKED_FOR = ("The factory looks for exactly these texts in these files, each for the result with that index. They must be there "
+              "because the work is done that way. Never put one in just to be found, for example in a comment. "
+              "If one does not fit good work, say so and leave it out.")
 AGENT = dict(revision=2**53, until=2**53, seconds=7200)
 
 GUIDE = """\
@@ -77,7 +80,9 @@ Write `report.json` in this folder and change nothing else:
   folder as `site/images/*`, never a whole repository.
 - Each entry of `acceptance` is one result that somebody can see. `verification` says for each how to tell: a list of
   names from `checks`, or `{"check": "NAME", "cases": ["..."]}`, or a file with `contains` or `equals`. Prefer a check
-  when it is about behavior. Text in a file proves only that the text is there.
+  when it is about behavior. Text in a file proves only that the text is there. Whoever does the work has to hit it
+  sign by sign. So choose one that every good solution contains, as short as it can be: a setting, a number, a name that
+  is there already. Never several lines, and no name that somebody has yet to choose.
 - `scope` and `acceptance` have at most @PATHS@ entries with at most @TOLD@ characters each. What needs more words belongs in
   `instructions`. When `instructions` is not in `fill_in`, leave it out: then it is written already.
 - `instructions` has at most 4000 characters. Leave out names of people, credentials and private details.
@@ -244,7 +249,7 @@ def _start(c, p, rule):
         c.put(KIND, t["id"], dict(project=p["id"], key=key, text=ticket_start.text(t), state="queued", task=task["id"],
                                   runs=(row["runs"] if same else 0) + 1, gaps=sorted(gaps), filled=row.get("filled", {}),
                                   assumptions=row.get("assumptions", []), at=now(),
-                                  **({"replace": row["replace"]} if row.get("replace") else {}),
+                                  **{k: row[k] for k in ("replace", "words") if row.get(k)},
                                   **({"refused": row["refused"]} if same and row.get("refused") else {})))
         return
 
@@ -414,7 +419,8 @@ def _fill(c, t, row, changes, whole, agreed=(), **more):
     """Put it in. What a person said yes to is theirs from then on, as if they had written it."""
     saved = c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=whole))
     c.put(KIND, t["id"], dict(row, **more, state="filled", revision=saved["rev"], at=now(), filled={
-        **row["filled"], **{k: None if k in agreed else digest(saved.get(k)) for k in changes}}))
+        **row["filled"], **{k: None if k in agreed else digest(saved.get(k)) for k in changes}},
+        **({"words": digest(saved["verification"])} if "verification" in changes else {})))
     return dict(filled=sorted(changes), assumptions=len(more.get("assumptions", row["assumptions"])))
 
 
@@ -517,7 +523,16 @@ def notes(c, t):
     """For whoever does the work or checks it: what an agent assumed. Nobody confirmed it."""
     row = c.get(KIND, t["id"], {})
     mine = _by_agent(t, row)
-    return dict(filled_in_by_agent=dict(fields=mine, assumptions=row["assumptions"])) if mine else {}
+    told = dict(filled_in_by_agent=dict(fields=mine, assumptions=row["assumptions"])) if mine else {}
+    # What a person expects may be private, so a brief has only its fingerprint. These words are from an agent that saw no
+    # more than the ticket and the source, also when somebody said yes to them. Nobody can guess them sign by sign.
+    how = t.get("verification") or {}
+    if "verification" in mine or how and row.get("words") == digest(how):
+        texts = [dict(index=n, **{k: how[claim][k] for k in ("path", "contains", "equals") if k in how[claim]})
+                 for n, claim in enumerate(t["acceptance"]) if isinstance(how.get(claim), dict) and {"contains", "equals"} & set(how[claim])]
+        if texts:
+            told["looked_for"] = dict(texts=texts, meaning=LOOKED_FOR)
+    return told
 
 
 def summary(c, project):
