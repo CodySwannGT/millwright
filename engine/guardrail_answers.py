@@ -714,12 +714,14 @@ def assess(c, p, a, context, shown=None, repos=None):
     return saved
 
 
-def _pipeline(c, p, offer, checks):
+def _pipeline(c, p, offer, checks, alone=False):
     """What the ticket says about the project's own pipeline. `checks`: the question is about how its checks do.
+    `alone`: the factory picked it, so nothing in it may need a person.
 
     The chosen level decides, not what the agent called its own offer. Without a choice every check comes first.
     """
     import assurance
+    import publication
 
     chosen = (assurance.settings_of(c, p) or {}).get("tier")
     looser, effect = chosen in ("prototype", "standard"), offer.get("effect")
@@ -730,10 +732,18 @@ def _pipeline(c, p, offer, checks):
                 "This lets a check wait or run less often, or does not say so. The owner first chooses a level that "
                 "allows it with assurance.configure." if not chosen else
                 "The chosen level runs every check before a release. Pick an option that keeps them all.")
+        # Nobody else would send it out.
+        shut = ", ".join(publication.closed(c, p["id"])) if alone else ""
         says = (f" This changes the project's own pipeline: {EFFECTS.get(effect, 'what it does to the checks is not said')}. "
-                "Checks for security, payments and sign-in stay before the release, and no other check changes. If the "
-                "code host does not let the factory change pipeline files, hand the finished change to a person. Do not "
-                "ask for wider access.")
+                "Checks for security, payments and sign-in stay before the release, and no other check changes. "
+                + ("Change only tests, what helps them, and how the checks run. Leave the product as it is. Each test still "
+                   "notices every mistake that it noticed before. Another agent looks for one that it would miss now. The factory "
+                   "itself compares later how long changes wait. It must not cost more: all machines together take about as long "
+                   "as before. If it cannot be done that way, stop and say so."
+                   + (f" The code host does not let the factory change {shut}. Leave these files as they are. If it cannot be "
+                      "done without them, stop and say so." if shut else "") if alone else
+                   "If the code host does not let the factory change pipeline files, hand the finished change to a person. "
+                   "Do not ask for wider access."))
         shows = ["Name every check that ran before a release earlier and say when each one runs now",
                  "Compare several real runs from before and after the change: how long a change waits and what failed",
                  "Show that a change with a planted fault is still stopped, or is noticed after the release if that "
@@ -745,8 +755,10 @@ def _pipeline(c, p, offer, checks):
     return says, shows
 
 
-def choose(c, p, a, risks, areas):
-    """Record the client's pick. A measure with today's value becomes an objective. Anything else opens unapproved work."""
+def choose(c, p, a, risks, areas, *, alone=False):
+    """Record the client's pick. A measure with today's value becomes an objective. Anything else opens unapproved work.
+
+    `alone`: the factory picks it by itself. See faster_checks."""
     require({"question", "option", "expected"} <= set(a) <= {"project", "question", "option", "expected", "why",
                                                             "respondent_kind"}
             and type(a["expected"]) is int and a.get("respondent_kind", "unknown") in PEOPLE, "invalid_choice")
@@ -772,7 +784,7 @@ def choose(c, p, a, risks, areas):
         import work
 
         checks = corrections.subject(record["question"], record) in RESULTS
-        extra, shows = _pipeline(c, p, offer, checks)
+        extra, shows = _pipeline(c, p, offer, checks, alone)
         if not checks:
             shows = ["Show the result on this project, including a bad case that is stopped where one applies", *shows]
         if "measure" in offer:
@@ -785,7 +797,8 @@ def choose(c, p, a, risks, areas):
             dedup=digest(["guardrail", p["id"], record["question"], record["rev"], offer]),
             title=offer["title"], value=ask + " " + record["why"],
             instructions="Tradeoffs: " + offer["tradeoffs"] + spending.get(offer["spending"], "") + extra,
-            acceptance=[*shows, "Record the answer to " + record["question"] + " again with evidence from the result"],
-            scope=[], authorized=False))
-        choice.update(offer=offer, ticket=task["id"])
+            # What can be shown before it lands is for the agent that gets the ticket ready.
+            acceptance=[] if alone else [*shows, "Record the answer to " + record["question"] + " again with evidence from the result"],
+            scope=[], authorized=False), keeps_checks=("picked" if alone else "chosen") if checks and offer.get("effect") == "same" else None)
+        choice.update(offer=offer, ticket=task["id"], **({"by": "factory"} if alone else {}))
     return c.put(KIND, record["id"], dict(record, choice=choice), record["rev"])

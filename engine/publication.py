@@ -60,6 +60,15 @@ def invoke(c, r, *args):
     return proc.stdout.decode().strip()
 
 
+def closed(c, project):
+    """Files that the factory cannot send out by itself. GitHub takes them only with a right that the App never asks for."""
+    sends = {}
+    for r in c.all("git_remote"):
+        if r["project"] == project and r.get("enabled", True) and "publish" in r["actions"]:
+            sends.setdefault(r["repo"], []).append(bool(r.get("github_app")))
+    return [repo + "/.github/workflows/*" for repo, apps in sorted(sends.items()) if all(apps)]
+
+
 def head(c, r, ref):
     row = invoke(c, r, "ls-remote", "--refs", r["url"], ref)
     if not row:

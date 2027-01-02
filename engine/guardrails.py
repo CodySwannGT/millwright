@@ -249,10 +249,12 @@ def _verified(c, p, state, records):
     return [*_quality(c, p, pins, records), *_tests(c, p, pins)] if state == "current" else []
 
 
-def coverage(c, p):
+def coverage(c, p, *, risks=False):
     """Answers and next steps. Read them once for all the areas a readiness report needs."""
     state, records, _, hints = _context(c, p)
-    return answers.view(c, p, state, records, _verified(c, p, state, records), _risks(records, hints))
+    found = _risks(records, hints)
+    view = answers.view(c, p, state, records, _verified(c, p, state, records), found)
+    return (*view, found) if risks else view
 
 
 def mission(view, area):

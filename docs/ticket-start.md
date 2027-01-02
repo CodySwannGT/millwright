@@ -145,7 +145,7 @@ It gets the ticket in people's own words, the change and the source after it, an
 
 - **What is wrong goes back to work.** The next start begins from that change and gets what was found. It counts as one of the ticket's tries, like a failed check. When the tries are used up, the change does not go out and the ticket waits for a person.
 - **Whoever made the change may disagree.** If the same change comes back, another look decides. It sees that the first one found something and that the change was kept.
-- **When nobody could look, the change goes on**, as it did before there was this look. The agent may be at its limit, have failed twice, or the day's time may be used up. `start.show` counts such changes under `not_looked` with the reason, and those where the agent could not tell under `cannot_tell`. Neither is ever called fine.
+- **When nobody could look, the change goes on**, as it did before there was this look. The agent may be at its limit, have failed twice, or the day's time may be used up. `start.show` counts such changes under `not_looked` with the reason, and those where the agent could not tell under `cannot_tell`. Neither is ever called fine. One kind of change does need a look that finds it fine: one that [makes the checks faster](#the-factory-keeps-the-checks-fast).
 - **A change that only moves to a new base is not looked at again**, and neither is a release of what is there already or a change that was [carried over to another branch](delivery-lanes.md). Once an agent has worked on it again, there is another look.
 - **It works in the place of its ticket**, so it takes none from others. Its time counts toward the project's day, not toward the ticket's budget. Other tickets go on meanwhile.
 - **It reads the source and takes no pictures.** In trials with made-up pages, reading found every planted fault that pictures found, for less than half of the cost. It cannot see what only shows when a page is drawn.
@@ -154,6 +154,23 @@ It gets the ticket in people's own words, the change and the source after it, an
 `look` in `start.show` says for the last 30 days whether this is worth its time: what the looks found, what became of it, and what they cost. `tickets_with_a_fault` has `changed` when the fault was put right, `kept_after_another_look` when the second look saw none, `open` or `dropped` when nothing came of it yet or ever, and `went_out` when the change was finished without another look, for example because you turned `look` off. Many of the second kind mean that the looks find faults where there are none. `latest` has the last five findings. `explain` shows the last one for a ticket.
 
 Set `"look":false` in `start.set` to go without it. Without an `agent`, or with `"tickets":"ask"`, there is none. When a change also needs the yes of a reviewer outside the factory, see [independent code review](code-review.md). That one comes after this.
+
+## The factory keeps the checks fast
+
+Every change waits for the project's own checks, and they get slower with time. The agent that [examines the project](guardrails.md#look-report-offer) says what changes wait for and offers ways to shorten it. With `"tickets":"everything"` and an `agent`, the factory takes up such an offer by itself. Nobody is asked, and nobody has to approve it.
+
+**It needs your yes once.** The preview of `start.set` says that the factory will do this, and approving it turns it on. A setting that was approved in version 1.40.70 or before does not cover it. There, `start.show` says so under `faster_checks`, and nothing is picked until you send `start.set` again and approve it. With the level `regulated` the factory picks nothing, because that level wants a proof that no check was removed.
+
+- **It only picks what costs nothing and keeps every check.** Anything else is listed in `start.show` under `left_for_a_person`. Pick one of those with [`guardrail.choose`](guardrails.md#look-report-offer).
+- **There is one at a time**, within the limits for all tickets. The next one comes when the last one was measured or dropped.
+- **Another agent has to find that as much is checked as before.** The easiest way to make checks faster is to check less. So such a change does not go out when nobody could look at it, when the other agent could not tell, or when a part of the change was not shown to it, for example because it is too long. A file that could not be shown counts as well once the change names it, such as a script that runs from now on. The finding names that part. That also holds for an offer with `"effect":"same"` that you picked, unless you approved its ticket or there is no such look in this project.
+- **One gap is known.** When a change reaches a file through a folder, a wildcard or a name that is put together from pieces, and that file could not be shown, the factory does not notice. Only the other agent can. It gets the names of such files, up to 64 KiB of them. Those in a folder or of a kind that the change names come first. A [proof with planted faults](https://github.com/CodySwannGT/millwright/issues/458) is to close this.
+- **What would need a person is dropped.** That is so when a question comes up, when an agent says that it may cost money or do harm, when the tries are used up, when another agent twice in a row could not tell whether as much is checked, when nothing came of it in 14 days, and when GitHub does not let the factory change the files. The last one applies to everything under `.github/workflows` in a repository that the factory publishes through [its GitHub App](factory-github.md). `start.show` names what was dropped and why. It is not picked again.
+- **Later it looks whether that was worth it.** It compares how long changes waited in the weeks before and after, as [the code host tells it](guardrails.md#look-report-offer). A change is worth it when it saves more waiting in four weeks than the time agents worked on it. When the last two were not, the factory stops picking until changes wait one and a half times as long as after the last one.
+
+`faster_checks` in `start.show` has all of this: whether it is on and otherwise why not, the last five picks with the minutes `before` and `after`, and what was left for a person. Another cause can make checks slower or faster in the same weeks. So the numbers say whether to go on, and do not prove what one change did.
+
+Set `"faster_checks":false` in `start.set` to go without it. A pick that nobody works on is then dropped.
 
 ## Ask and report on the ticket itself
 
@@ -249,7 +266,9 @@ An older version ignores the record. After a rollback every ticket needs its own
 
 An issue that the factory opened stays connected to its ticket after a rollback, as long as the list was read once since. One that was opened in the last minutes before it, and not read yet, arrives there as a second ticket, and both may start. Cancel one of the two. An issue that began in a `hold` status waits in an older version, and afterwards too, until somebody moves it. An older version does not know `open` in `tell`: name `tell` without it when you change the setting there.
 
-An older version does not look at finished changes. A look that runs during the switch is withdrawn there, and its change goes on without it. `look` is forgotten when the setting is changed there. After the next update it is on again until you set it anew.
+An older version does not look at finished changes. A look that runs during the switch is withdrawn there, and its change goes on without it. `look` is forgotten when the setting is changed there. After the next update it is on again until you set it anew. `faster_checks` is forgotten in the same way, but then it stays off until you approve `start.set` again.
+
+What the factory picked to make checks faster is in a record of kind `faster_checks`, and its ticket has `keeps_checks`. An older version picks nothing and finishes what was picked before. It does not insist on a look at it. After the next update the factory goes on from its record.
 
 An older version reads no status in the tracker, so a `hold` status is also kept on the ticket itself, as `"hold":"tracker"`. After a rollback:
 
