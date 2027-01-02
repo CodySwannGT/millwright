@@ -54,6 +54,10 @@ def cut(stage, published, folder):
     def git(*args):
         return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.strip()
 
+    # A checkout of one branch has no origin/main, even with its full history: fetch it then.
+    if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "-q", "--verify", "origin/main^{commit}"],
+                      capture_output=True).returncode:
+        git("fetch", "-q", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main")
     merged = git("merge-base", "HEAD", "origin/main")
     with tempfile.TemporaryDirectory() as tmp:
         table = Path(tmp) / "releases.json"
