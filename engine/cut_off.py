@@ -75,11 +75,19 @@ def _price(c, t):
     return min((p["enforced_cash"] if p.get("metered") else 0 for p in agents if p.get("enabled")), default=0)
 
 
+def _usual(t):
+    """The time in its budget that the factory put there because nobody chose one. Before tickets kept that, those from an
+    issue list or an error report could not bring a time of their own."""
+    import ticket_start
+
+    return t.get("usual", dict(seconds=ticket_start.USUAL) if t.get("external") or t.get("episode") else {})
+
+
 def _time(c, t, last):
     """What is missing for another try, and the budget the ticket gets for it when its time is used up.
 
-    A ticket that starts by itself asks for the usual time because nobody said otherwise. The owner has set how much one
-    ticket may take, so another try may use that. A time that somebody chose stays as it is.
+    A ticket that starts by itself asks for the usual time because nobody said otherwise (`_usual`). The owner has set how
+    much one ticket may take, so another try may use that. What somebody chose stays as it is.
     """
     import economy
     import ticket_start
@@ -92,14 +100,14 @@ def _time(c, t, last):
         return "no_money_left", None
     if min(left["seconds"], left["compute"]) >= need:
         return None, None
-    rule, budget = ticket_start.active(c, t["project"]), dict(t["budget"])
-    if not rule or t.get("authorized") or not ticket_start.ordinary(c.need("project", t["project"]), t):
+    rule, budget, own = ticket_start.active(c, t["project"]), dict(t["budget"]), _usual(t)
+    if (not rule or t.get("authorized") or not ticket_start.ordinary(c.need("project", t["project"]), t)
+            or budget.get("seconds") != own.get("seconds")):
         return "no_time_left", None
-    if budget.get("seconds") in (ticket_start.USUAL, t.get("more_time")):
-        spent = sum(x["debit"]["seconds"] for x in ledger if "ticket:" + t["id"] in x["scopes"])
-        budget["seconds"] = min(int(spent) + ticket_start.USUAL, rule["limits"]["ticket_seconds"])
-    if budget.get("compute") in (None, t.get("more_time")):
-        budget["compute"] = max(budget["seconds"], economy.LIMITS["compute"])  # The same seconds, counted a second time.
+    spent = sum(x["debit"]["seconds"] for x in ledger if "ticket:" + t["id"] in x["scopes"])
+    budget["seconds"] = min(int(spent) + ticket_start.USUAL, rule["limits"]["ticket_seconds"])
+    if budget.get("compute") == own.get("compute"):
+        budget["compute"] = economy.most(dict(budget=dict(seconds=budget["seconds"])))["compute"]  # An older version needs it.
     left = economy._available(c, dict(t, budget=budget), policy)[0]
     return (None, budget) if min(left["seconds"], left["compute"]) >= need else ("no_time_left", None)
 
@@ -131,6 +139,12 @@ def notes(c, x):
     draft = c.get("checkpoint", x.get("continues") or "", {})
     files = c.get("attempt", draft.get("attempt") or "", {}).get("unfinished")
     return dict(unfinished=dict(note=NOTE, files=files)) if files else {}
+
+
+def shown(c, t):
+    """Why nothing is left of what an agent had done. It can have worked for a long time, so nobody should have to guess."""
+    last = c.get("attempt", t.get("last_attempt") or "", {})
+    return dict(draft_refused=dict(attempt=last["id"], code=last["draft_refused"])) if last.get("draft_refused") else {}
 
 
 def why(c, t):
@@ -260,5 +274,5 @@ def resume(c):
                             **({"drafted": t["checkpoint"]} if finished else {}),
                             # If somebody changes the same files meanwhile, the next try starts without this draft.
                             **({"sent_back": True} if last.get("unfinished") else {}),
-                            **({"budget": more} if more else {}),
-                            **({"more_time": more["seconds"]} if more and more["seconds"] != t["budget"]["seconds"] else {}))
+                            **({"budget": more, "usual": {k: more[k] for k in ("seconds", "compute")
+                                                          if t["budget"].get(k) == _usual(t).get(k)}} if more else {}))

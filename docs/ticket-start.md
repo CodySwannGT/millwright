@@ -49,7 +49,7 @@ A subscription limit, such as the one for five hours or for a week, resets by it
 
 ## When work ends too early
 
-An agent's work is saved while it works: every 20 seconds if something changed, outside its container. So it does not matter much what ends a run. The ticket goes on by itself from what was saved, and nobody has to do anything.
+An agent's work is saved while it works: every 20 seconds if something changed, outside its container. A large project takes longer to save, and is saved less often. So it does not matter much what ends a run. The ticket goes on by itself from what was saved, and nobody has to do anything. Three kinds of runs are not saved on the way, because nothing could be taken over from them: an agent that only looks, prepares or gives advice, one that answers with its edits instead of changing files, and a ticket that insists on a certain model.
 
 | What happened | What comes next |
 | --- | --- |
@@ -59,8 +59,9 @@ An agent's work is saved while it works: every 20 seconds if something changed, 
 | The agent reaches its [usage limit](#when-an-agent-reaches-its-limit) | The agent rests, and the ticket goes on with another one or later |
 | [Another machine](other-machines.md) is gone | The ticket goes on elsewhere, and this does not count as an attempt |
 
-- The next agent is told that an earlier one did not get to the end, which files it changed, and that nobody has checked them. Its work is checked like any other. If somebody else has changed the same files since, it starts anew. So it does when the saved work breaks a rule, for example with a file outside of the ticket.
-- **Another run gets its own time.** A ticket for which nobody chose a time asks for 900 seconds, and one run can use all of them. Then it gets 900 more for each further run, up to [`ticket_seconds`](#limits). A time that somebody chose, or a ticket that the owner approved on its own, stays as it is. More time never means more money: the ticket's budget for that does not grow.
+- The next agent is told that an earlier one did not get to the end, which files it changed, and that nobody has checked them. Its work is checked like any other. If somebody else has changed the same files since, it starts anew.
+- Saved work keeps to the same rules as finished work, or nothing of it is taken: no file outside of the ticket, no private file, not more room than allowed, and no agent that was changed or switched off meanwhile. How the agent left everything counts, and no earlier state stands in for it. `explain` then says why under `draft_refused`, and the next agent starts from the last draft before that run.
+- **Another run gets its own time.** A ticket for which nobody chose a time asks for 900 seconds, and one run can use all of them. Then it gets 900 more for each further run, up to [`ticket_seconds`](#limits). A time that somebody chose stays as it is, even if it is 900, and so does a ticket that the owner approved on its own. Whoever chooses `budget.seconds` above 900 can use all of them, over several runs. Until now, only 900 were used unless `budget.compute` was set as well. More time never means more money: the ticket's budget for that does not grow.
 - **When an agent fails,** the next run starts 1, 5 and 30 minutes after the failed one began. So something that is down for a moment does not use up every attempt. `explain` shows the time under `waits_until`. After a run that took longer than that, the ticket goes on at once.
 - A change that was already being checked needs no agent again. Only its checks start anew. If the ticket or a rule has changed since, an agent goes on from the draft.
 - Each cut counts as one of the ticket's attempts, unless only the checks start anew. After three cuts the ticket waits for a person, because it may be the reason for them. Changing the ticket starts the count again.

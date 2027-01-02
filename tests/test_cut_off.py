@@ -365,10 +365,10 @@ class Ended(Case):
         self.sync()
         self.c.commit()
 
-    def native(self, c, p, spec, seed, limit=None):
+    def native(self, c, p, spec, seed, limit=None, keeps=False):
         box = Path(tempfile.mkdtemp(dir=self.boxes))
         name = "mw-" + box.name
-        script = worker_io.wrapper(name).replace("/tmp", str(box)).replace("/seed", seed)
+        script = worker_io.wrapper(name if keeps else "").replace("/tmp", str(box)).replace("/seed", seed)
         return ["/bin/sh", "-c", script, "millwright", sys.executable, "-ISc", self.agent_runs, str(self.started), *self.fails], name
 
     def told(self):
@@ -423,7 +423,7 @@ class Ended(Case):
 
     def test_what_breaks_a_rule_is_not_taken_over(self):
         t = self.of("1")
-        for what, name in (("outside of the ticket", "other.html"), ("private", ".env"), ("half an archive", None), ("fine", "sign.html")):
+        for what, name in (("scope", "other.html"), ("unsafe_file", ".env"), ("invalid_output", None), ("profile_changed", "sign.html"), ("fine", "sign.html")):
             with self.subTest(what):
                 self.c.db.execute("SAVEPOINT one")
                 slot = work.claim(self.c, dict(ticket=t["id"]))
@@ -441,12 +441,16 @@ class Ended(Case):
                 self.assertEqual(saved.read_bytes(), data)
                 if not name:
                     saved.write_bytes(data[:1500])
+                if what == "profile_changed":  # The owner has just switched this agent off.
+                    self.c.put("profile", "writer", dict(self.c.need("profile", "writer"), enabled=False))
                 agents.take(self.c, self.c.need("ticket", t["id"]), slot)
                 fine = what == "fine"
                 self.assertEqual((Path(space["paths"]["site"]) / "hours.html").read_text(), "new\n" if fine else "Friday 9-17\n")
                 self.assertEqual(self.c.need("attempt", slot["id"]).get("unfinished"), ["site/hours.html", "site/sign.html"] if fine else None)
                 self.assertFalse(saved.exists())
                 self.assertEqual(self.c.db.execute("SELECT count(*) FROM events WHERE kind='draft_refused'").fetchone()[0], int(not fine))
+                work.finish(self.c, self.c.need("attempt", slot["id"]), "suspended", "agent_timeout")
+                self.assertEqual(work.explain(self.c, self.of("1")).get("draft_refused"), None if fine else dict(attempt=slot["id"], code=what))
                 self.c.db.execute("ROLLBACK TO one")
                 self.c.db.execute("RELEASE one")
 
@@ -465,7 +469,7 @@ for n in range(2):
         time.sleep(.05)
 time.sleep(3)
 write("end")"""
-        command, name = self.native(None, None, None, str(seed))
+        command, name = self.native(None, None, None, str(seed), None, True)
         got, keep = [], self.c.home / "saved/one"
         read = lambda data: worker_io.tarfile.open(fileobj=worker_io.io.BytesIO(bytes(data))).extractfile("work/site/a").read()
 
@@ -477,6 +481,157 @@ write("end")"""
         self.assertEqual((read(raw), failure), (b"end", None))
         # Once more is fine in the moment in which the agent ends.
         self.assertEqual([x for x in got if x != (keep, b"end")], [(keep, b"0"), (keep, b"1")])
+
+    def archive(self, text):
+        box = Path(tempfile.mkdtemp(dir=self.boxes))
+        (box / "work/site").mkdir(parents=True)
+        (box / "answer").write_text("")
+        (box / "work/site/a").write_text(text)
+        return subprocess.run(["tar", "-cf", "-", "answer", "work"], cwd=box, check=True, capture_output=True).stdout
+
+    def heard(self, *parts):
+        """What comes of it when the factory reads these parts, each of them at once."""
+        for n, part in enumerate(parts):
+            (self.boxes / f"part{n}").write_bytes(part)
+        talk = "import pathlib, sys, time\nfor name in sys.argv[1:]:\n    sys.stdout.buffer.write(pathlib.Path(name).read_bytes())\n    sys.stdout.flush()\n    time.sleep(.5)"
+        got, keep = [], self.c.home / "saved/one"
+        with patch.object(worker_io, "store", lambda path, data: got.append((path, bytes(data)))):
+            raw, failure = worker_io.exchange([sys.executable, "-ISc", talk, *(str(self.boxes / f"part{n}") for n in range(len(parts)))], "mw-x",
+                                              dict(os.environ), str(self.boxes), b"", dict(expires=time.time() + 600, remaining_seconds=600), keep=keep)
+        self.assertEqual({path for path, _ in got}, {keep})
+        return [data for _, data in got], raw, failure
+
+    def test_a_factory_that_listens_late_still_gets_the_last_word(self):
+        """After a stall, for example while a laptop slept, several of them come in one piece. And a mark can come in two."""
+        mark, one, two, end = b"\nmw-x\n", self.archive("1"), self.archive("2"), self.archive("end")
+        whole = one + mark + two + mark + end
+        self.assertLess(len(whole), 65536)
+        self.assertEqual(self.heard(whole), ([one, two], end, None))
+        self.assertEqual(self.heard(one + mark[:3], mark[3:] + two + mark + end[:700], end[700:]), ([one, two], end, None))
+
+    def test_the_end_waits_for_what_is_just_being_handed_over(self):
+        """Otherwise both go into the same stream at once, and neither can be read."""
+        seed = Path(tempfile.mkdtemp(dir=self.boxes))
+        (seed / "site").mkdir()
+        (seed / "site/a").write_text("old")
+        tools, real = self.boxes / "bin", subprocess.run(["which", "tar"], check=True, capture_output=True, text=True).stdout.strip()
+        tools.mkdir()
+        # The first handover takes long, and the agent ends in the middle of it.
+        (tools / "tar").write_text(f"""#!/bin/sh
+if mkdir {tools}/first 2>/dev/null; then
+  {real} "$@" >{tools}/all
+  head -c 700 {tools}/all
+  : >{tools}/half
+  sleep 2
+  tail -c +701 {tools}/all
+else
+  exec {real} "$@"
+fi
+""")
+        (tools / "tar").chmod(0o700)
+        self.agent_runs = f"""import pathlib, sys, time
+sys.stdin.read()
+pathlib.Path("site/a").write_text("half")
+while not pathlib.Path("{tools}/half").exists():
+    time.sleep(.05)
+pathlib.Path("site/a").write_text("end")"""
+        command, name = self.native(None, None, None, str(seed), None, True)
+        keep = self.c.home / "saved/one"
+        raw, failure = worker_io.exchange(command, name, dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"), str(seed), b"{}",
+                                          dict(expires=time.time() + 600, remaining_seconds=600), keep=keep)
+        self.assertEqual((raw, failure, worker_io.whole(raw)), (self.without_times(raw, b"end"), None, True))
+        self.without_times(keep.read_bytes(), b"half")
+
+    def without_times(self, data, wanted):
+        """Both are one whole archive with nothing before or behind it."""
+        with worker_io.tarfile.open(fileobj=worker_io.io.BytesIO(data), mode="r:") as archive:
+            self.assertEqual(archive.extractfile("work/site/a").read(), wanted)
+            self.assertEqual(sorted(archive.getnames()), ["answer", "work", "work/site", "work/site/a"])
+        return data
+
+    def test_an_agent_that_only_gives_advice_has_the_last_word(self):
+        """Nobody takes over half an answer. So nothing is handed over on the way, and what comes is the end."""
+        t = self.of("1")
+        self.c.put("profile", "writer", dict(self.c.need("profile", "writer"), roles=["implementation", "foreman"]))
+        self.agent_runs = """import json, pathlib, sys, time
+sys.stdin.read()
+for n, text in enumerate(("early", "final")):
+    time.sleep(3 * n)
+    pathlib.Path("brief/advice.json").write_text(json.dumps(dict(recommendation=sys.argv[2] if n else None, summary=text, uncertainty="none")))
+print(json.dumps(dict(outcome="edited")))"""
+        self.fails = [t["id"]]
+        self.assertEqual(work.consult(self.c, dict(project="docs", tickets=[t["id"]], profile="writer", consult="Which one first?",
+                                                   budget=dict(cash=0, seconds=600)))["output"]["summary"], "final")
+
+    def test_what_cannot_be_checked_is_not_saved_on_the_way(self):
+        t, seen = self.of("1"), []
+
+        def native(c, p, spec, seed, limit, keeps):
+            seen.append(keeps)
+            raise core.Error("agent_failed")
+        writer = self.c.need("profile", "writer")
+        for changes, agent, keeps in (({}, {}, True), (dict(mandatory=True), {}, False), ({}, dict(response_edits=True), False)):
+            with self.subTest([changes, agent]), patch.object(agents, "native", native):
+                self.c.db.execute("SAVEPOINT one")
+                self.c.put("profile", "writer", dict(writer, **agent))
+                self.c.put("ticket", t["id"], dict(t, **changes))
+                slot = work.claim(self.c, dict(ticket=t["id"]))
+                space = self.c.call("git.prepare", dict(ticket=t["id"], attempt=slot["id"]))
+                with self.assertRaises(core.Error) as caught:
+                    agents.launch(self.c, self.of("1"), space, self.c.need("attempt", slot["id"]))
+                self.assertEqual((caught.exception.code, seen.pop()), ("agent_failed", keeps))
+                self.c.db.execute("ROLLBACK TO one")
+                self.c.db.execute("RELEASE one")
+
+    def test_an_earlier_state_never_stands_in_for_a_result_that_was_refused(self):
+        """First it keeps to its ticket, and that is saved. How it leaves everything breaks a rule."""
+        self.agent_runs = """import json, pathlib, sys, time
+sys.stdin.read()
+page = pathlib.Path("site/hours.html")
+page.write_text(page.read_text() + "Saturday 9-13\\n")
+while not list(pathlib.Path(sys.argv[2]).glob("*[!w]")):
+    time.sleep(.05)
+pathlib.Path("site/other.html").write_text("outside of the ticket")
+print(json.dumps(dict(outcome="edited")))
+sys.exit(sys.argv[3] if sys.argv[3:] else 0)"""
+        for ends, cause in (([], "scope"), (["no idea"], "agent_failed")):
+            with self.subTest(cause):
+                self.fails = [str(self.c.home / "saved"), *ends]
+                t = self.tick(60)
+                last = self.c.need("attempt", t["last_attempt"])
+                self.assertEqual((t["state"], t["cause"], t.get("sent_back"), last.get("unfinished"), last["draft_refused"]),
+                                 ("suspended", cause, None, None, "scope"))
+                self.assertNotEqual(self.c.get("checkpoint", t.get("checkpoint") or "", {}).get("attempt"), last["id"])
+                self.c.put("ticket", t["id"], dict(t, state="ready", cause="once more"))
+                self.c.commit()
+
+    def test_an_agent_that_takes_more_room_than_it_may_leaves_nothing(self):
+        for code, taken in (("invalid_output", False), ("storage_budget", False), ("agent_timeout", True)):
+            with self.subTest(code):
+                def exchange(*_, keep, **__):
+                    worker_io.store(keep, self.page())
+                    raise core.Error(code)
+                with patch.object(worker_io, "exchange", exchange):
+                    t = self.tick(3600)
+                last = self.c.need("attempt", t["last_attempt"])
+                self.assertEqual((t["state"], t["cause"], last.get("unfinished"), last.get("draft_refused")),
+                                 ("suspended", code, ["site/hours.html"] if taken else None, None))
+                self.c.put("ticket", t["id"], dict(t, state="ready", cause="once more"))
+                self.c.commit()
+
+    def page(self):
+        box = Path(tempfile.mkdtemp(dir=self.boxes))
+        (box / "work/site").mkdir(parents=True)
+        (box / "answer").write_text("")
+        (box / "work/site/hours.html").write_text("new\n")
+        return subprocess.run(["tar", "-cf", "-", "answer", "work"], cwd=box, check=True, capture_output=True).stdout
+
+    def test_a_full_disk_stops_no_agent(self):
+        keep = self.c.home / "saved/one"
+        worker_io.store(keep, self.page())
+        with patch.object(Path, "replace", side_effect=OSError(28, "No space left on device")):
+            worker_io.store(keep, self.page())
+        self.assertEqual(list(keep.parent.iterdir()), [])  # What was there is not what the agent has done.
 
     def test_a_draft_gives_way_to_what_somebody_else_has_changed_since(self):
         with late():
@@ -533,11 +688,18 @@ class Trying(Case):
 
     def test_a_time_that_somebody_chose_stays_as_it_is(self):
         t = self.end()
+        self.assertEqual((t["budget"], t["usual"]), (dict(cash=0, seconds=900), dict(seconds=900)))
+        before = {k: v for k, v in t.items() if k != "usual"}  # As an older version leaves a ticket.
         for what, changes, state in (("nobody chose one", {}, "ready"), ("the ticket says so", dict(budget=dict(cash=0, seconds=950)), "suspended"),
-                                     ("the owner approved it", dict(authorized=True), "suspended")):
+                                     ("the owner approved it", dict(authorized=True), "suspended"),
+                                     ("somebody chose just as much", dict(usual={}), "suspended"),
+                                     ("it came from an issue list", dict(before, usual=...), "ready"),
+                                     ("it came from an error report", dict(before, usual=..., external=None, episode="e"), "ready"),
+                                     ("nobody knows who chose it", dict(before, usual=..., external=None), "suspended"),
+                                     ("somebody chose the other number", dict(budget=dict(cash=0, seconds=900, compute=900)), "suspended")):
             with self.subTest(what):
                 self.c.db.execute("SAVEPOINT one")
-                self.c.put("ticket", t["id"], dict(t, **changes))
+                self.c.put("ticket", t["id"], {k: v for k, v in dict(t, **changes).items() if v is not ...})
                 now = self.again(t)
                 self.assertEqual((now["state"], cut_off.why(self.c, now)), (state, None if state == "ready" else "no_time_left"))
                 self.assertAlmostEqual(now["budget"]["seconds"], 1800 if state == "ready" else changes.get("budget", t["budget"])["seconds"],
@@ -547,8 +709,41 @@ class Trying(Case):
         # Enough of a time that somebody chose is used without being changed.
         self.c.put("ticket", t["id"], dict(t, budget=dict(cash=0, seconds=1300)))
         now = self.again(t)
-        self.assertEqual((now["state"], now["budget"]["seconds"], now.get("more_time")), ("ready", 1300, None))
+        self.assertEqual((now["state"], now["budget"]), ("ready", dict(cash=0, seconds=1300)))
         self.assertAlmostEqual(self.reserved()["limits"]["seconds"], 400, delta=40)
+
+    def test_whoever_names_only_the_money_chose_no_time(self):
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(budget=dict(cash=0))))
+        t = self.again(self.end())
+        self.assertEqual((t["state"], set(t["usual"])), ("ready", {"seconds", "compute"}))
+        self.assertAlmostEqual(t["budget"]["seconds"], 1800, delta=40)
+        t = self.again(self.end())  # And once more, from what the factory gave it.
+        self.assertAlmostEqual(t["budget"]["seconds"], 2700, delta=80)
+
+    def test_a_time_that_somebody_chooses_is_theirs_from_then_on(self):
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(budget=dict(cash=0, seconds=900))))
+        self.assertEqual((self.again(t := self.end())["state"], cut_off.why(self.c, t)), ("suspended", "no_time_left"))
+
+    def test_a_held_ticket_stays_where_it_is_however_long(self):
+        """Its work is ready to go on, and the hold alone keeps it from starting."""
+        t = self.end()
+        self.c.call("ticket.hold", dict(ticket=t["id"], expected=t["rev"], hold=True))
+        self.again(t)
+        self.offset += 9 * 86400
+        self.sync()
+        self.agent(expires=core.now() + 10**6)
+        for hold, blockers in ((True, ["held"]), (False, [])):
+            t = self.of("1")
+            self.c.call("ticket.hold", dict(ticket=t["id"], expected=t["rev"], hold=hold))
+            self.assertEqual((self.again(t)["state"], work.blockers(self.c, self.of("1"))), ("ready", blockers))
+
+    def test_what_may_have_landed_is_not_done_again_by_itself(self):
+        t = self.end()
+        self.c.put("ticket", t["id"], dict(t, candidate="landing"))
+        self.c.put("pr", "landing", dict(project="docs", state="landing"))
+        self.assertEqual((self.again(t)["state"], cut_off.why(self.c, self.of("1"))), ("suspended", "may_have_landed"))
 
     def test_an_agent_that_fails_at_once_is_not_asked_again_at_once(self):
         for pause in (60, 300, 1800):

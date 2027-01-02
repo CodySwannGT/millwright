@@ -135,7 +135,7 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
         source="local",
         profile="offline",
         recovery="restore previous verified manifest",
-        budget=dict(cash=0, seconds=900),
+        budget=dict(cash=0, seconds=ticket_start.USUAL),
         max_attempts=4,
         role="implementation",
     )
@@ -145,6 +145,8 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
     ).split():
         if key in a:
             t[key] = a[key]
+    if "budget" not in a:
+        t["usual"] = dict(seconds=ticket_start.USUAL)  # Nobody chose it, so it may grow. See cut_off._time.
     if embedded_refresh is not None:
         t["embedded_refresh"] = embedded_refresh
     if instrument:
@@ -705,6 +707,7 @@ def explain(c, t, preview=False, *, reads=None):
         authority=t.get("actor"),
         **ticket_prepare.notes(c, t),
         **second_look.shown(c, t),
+        **cut_off.shown(c, t),
         **({"noticed_in": t["noticed_in"]} if t.get("noticed_in") else {}),
     )
 

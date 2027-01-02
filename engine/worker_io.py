@@ -1,5 +1,6 @@
 """One bounded writable workspace for native and external workers."""
 
+import contextlib
 import io
 import os
 from pathlib import Path, PurePosixPath
@@ -18,8 +19,8 @@ from known import NAME as KNOWN
 # Keep stderr separate so that client diagnostics cannot become product files.
 # Pass argv verbatim. Neither commands nor paths are built from source text.
 # While the agent works, a second loop hands over what is there, each time with the mark behind it. Only the factory knows
-# when a run ends, and nothing is lost then but the last moments. A command in the background would read nothing, so the
-# agent gets its task by another number.
+# when a run ends, and little is lost then. Without a mark nobody takes it, so there is none. A command in the background
+# would read nothing, so the agent gets its task by another number.
 SCRIPT = """
 set -eu
 mkdir /tmp/work
@@ -32,6 +33,7 @@ exec 3<&0
 agent=$!
 exec 3<&-
 (
+  [ -n "MARK" ] || exit 0
   set +e
   cd /tmp
   over= pause=EVERY
@@ -63,7 +65,7 @@ exit "$rc"
 EVERY = 20  # Seconds between two looks for something new. Handing it over takes about a tenth of the time at most.
 
 
-def wrapper(mark="unused"):
+def wrapper(mark=""):
     """What runs in the container. The mark is the container's name: no file of the project can hold it by chance."""
     return SCRIPT.replace("MARK", mark).replace("EVERY", str(EVERY))
 
@@ -80,14 +82,21 @@ def whole(data):
 
 
 def store(path, data):
-    """Keep what an agent has done so far. Whoever reads it finds the whole of it or the one before."""
+    """Keep what an agent has done so far. Whoever reads it finds the whole of it or the one before.
+
+    With no room on the disk, nothing is kept and the agent works on. An older one would not be what it has done."""
     if not whole(data):
         return
-    path.parent.mkdir(mode=0o700, exist_ok=True)
     new = path.with_suffix(".new")
-    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
-        f.write(data)
-    new.replace(path)
+    try:
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+            f.write(data)
+        new.replace(path)
+    except OSError:
+        for old in (new, path):
+            with contextlib.suppress(OSError):
+                old.unlink()
 
 
 def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20, away=False, keep=None):
@@ -135,9 +144,12 @@ def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20, awa
                         if chunk:
                             if f is p.stdout:
                                 out.extend(chunk)
-                                if mark and (at := out.find(mark, max(0, len(out) - len(chunk) - len(mark)))) >= 0:
-                                    store(keep, memoryview(out)[:at])
+                                # The mark can come in two parts, and after a stall several marks come at once.
+                                start = max(0, len(out) - len(chunk) - len(mark)) if mark else 0
+                                while mark and (at := out.find(mark, start)) >= 0:
+                                    store(keep, bytes(memoryview(out)[:at]))
                                     del out[:at + len(mark)]
+                                    start = 0
                                 require(len(out) < (source_limit + (32 << 20) if name else 4 << 20),
                                         "invalid_output")
                             elif len(err) < 12000:

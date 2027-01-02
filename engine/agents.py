@@ -200,7 +200,7 @@ def inspect(provider):
     )
 
 
-def native(c, p, spec, tmp, limit=None):
+def native(c, p, spec, tmp, limit=None, keeps=False):
     provider = p["provider"]
     args = []
     if provider == "codex":
@@ -280,7 +280,7 @@ def native(c, p, spec, tmp, limit=None):
         cmd += ["-e", "ANTHROPIC_API_KEY" if provider == "claude" else "CODEX_API_KEY"]
     if limit is not None:
         cmd.extend(["--entrypoint", "/bin/sh"])
-        args = ["-c", worker_io.wrapper(name), "millwright", *args]
+        args = ["-c", worker_io.wrapper(name if keeps else ""), "millwright", *args]
     return cmd + [checks.image(p), *args], name
 
 
@@ -387,13 +387,15 @@ def launch_budget(c, x, spec):
 def take(c, t, x):
     """Bring what an agent had done into the folder of its run, when it did not get to the end.
 
-    It keeps to the rules for finished work, or nothing of it is taken.
+    It keeps to the rules for finished work, or nothing of it is taken. Once the agent has ended by itself, what is saved
+    is how it left everything (`launch`). So an earlier state never slips in where the last one breaks a rule.
     """
     path, w = cut_off.saved(c, x["id"]), c.get("workspace", x["id"])
     if not w or not path.is_file():
         return
     limit = w.get("source_limit", 96 << 20)
     try:
+        require(c.need("profile", x["route"]["profile"])["rev"] == x["route"]["profile_revision"], "profile_changed")
         with tempfile.TemporaryDirectory() as tmp:
             paths = {n: str(Path(tmp) / n) for n in w["paths"]}
             for folder in paths.values():
@@ -405,7 +407,9 @@ def take(c, t, x):
             sync_files(w["paths"], files, lambda n, h: (Path(tmp) / n).read_bytes(), prior, limit)
         c.put("attempt", x["id"], dict(c.need("attempt", x["id"]), unfinished=changed[:cut_off.NAMES]))
     except (Error, OSError, ValueError) as e:
-        c.event("draft_refused", x["id"], dict(project=t["project"], ticket=t["id"], code=getattr(e, "code", "unreadable")))
+        code = getattr(e, "code", "unreadable")
+        c.put("attempt", x["id"], dict(c.need("attempt", x["id"]), draft_refused=code))
+        c.event("draft_refused", x["id"], dict(project=t["project"], ticket=t["id"], code=code))
     path.unlink(missing_ok=True)
 
 
@@ -429,7 +433,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
     )
     economy.check_storage(c, x["id"], w["paths"])
     source_limit = w.get("source_limit", 96 << 20)
-    prior = workspace_tree(w)
+    prior, keep = workspace_tree(w), None
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as output:
         paths = {n: str(Path(tmp) / n) for n in w["paths"]}
         for n, path in w["paths"].items():
@@ -452,7 +456,11 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
             elif beside := known.put(c, t["project"], tmp):
                 spec["known"] = beside
             spec.update(ticket_notice.offer(c, t, edits=bool(p.get("response_edits"))), **cut_off.notes(c, x))
-            cmd, name = native(c, p, spec, tmp, limit)
+            # Only what may be taken over half done is saved on the way. An agent that answers with its edits leaves no files,
+            # and which model worked is only known at the end.
+            if t["role"] == "implementation" and not p.get("response_edits") and not t.get("mandatory"):
+                keep = cut_off.saved(c, x["id"])
+            cmd, name = native(c, p, spec, tmp, limit, bool(keep))
             if x.get("place"):
                 command = cmd[cmd.index(checks.image(p)) + 1:]
                 cmd, env = reach.connection(c, x["place"])
@@ -469,14 +477,18 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         payload = canonical(spec).encode()
         x = c.put("attempt", x["id"], dict(x, launching=True, goes_on=True, container=None if x.get("place") else name, guidance_selection=selection,
                                            launch_budget=spec["budget"], assignment=digest(payload)))
-        keep = cut_off.saved(c, x["id"]) if name and t["role"] == "implementation" else None
         c.unlock()
         started = time.monotonic()
         try:
             sent_over = reach.job(provider, command, spec["budget"], limit, tmp, payload) if x.get("place") else payload
-            raw, failure = worker_io.exchange(cmd, name, env, tmp, sent_over, spec["budget"],
-                                               source_limit=source_limit, away=bool(x.get("place")), keep=keep)
-            if keep and failure:
+            try:
+                raw, failure = worker_io.exchange(cmd, name, env, tmp, sent_over, spec["budget"],
+                                                   source_limit=source_limit, away=bool(x.get("place")), keep=keep)
+            except Error as e:
+                if keep and e.code in ("invalid_output", "storage_budget"):  # It took more room than it may.
+                    keep.unlink(missing_ok=True)
+                raise
+            if keep:
                 worker_io.store(keep, raw)
             if name:
                 tmp = output

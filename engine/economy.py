@@ -138,18 +138,25 @@ def forecast(c, ticket, selected=None):
     )
 
 
+def most(t):
+    """What a ticket may use. `compute` counts the same seconds a second time. Whoever chose only `seconds` can use all of them."""
+    budget = t.get("budget", {})
+    seconds = budget.get("seconds", LIMITS["seconds"])
+    return {**LIMITS, "compute": max(LIMITS["compute"], seconds) if numeric(seconds) else LIMITS["compute"], **budget}
+
+
 def _available(c, t, policy):
     tid = t["id"]
     scopes = [
         ("factory", policy["ceilings"][0]),
         ("project:" + t["project"], policy["ceilings"][1]),
-        ("ticket:" + tid, {**LIMITS, **t.get("budget", {})}),
+        ("ticket:" + tid, most(t)),
     ]
     parent = t.get("parent")
     while parent:
         p = c.need("ticket", parent)
         require(p["project"] == t["project"] and len(scopes) < 20, "invalid_parent")
-        scopes.append(("ticket:" + parent, {**LIMITS, **p.get("budget", {})}))
+        scopes.append(("ticket:" + parent, most(p)))
         parent = p.get("parent")
     left = policy["ceilings"][0].copy()
     ledger = c.all("reservation")
