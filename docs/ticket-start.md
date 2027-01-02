@@ -130,6 +130,30 @@ For each ticket that may start and only lacks details, one at a time for a proje
 
 The text of the ticket and its comments is not stored. A ticket whose text seems to hold a credential is not given to an agent. A comment or an answer that seems to hold one is left out.
 
+## Another agent looks at every finished change
+
+Checks say whether what they test works. They do not say whether the change is what the ticket asks for, or what it breaks that no check knows. So the agent you named above also looks at every finished change before it goes out. It did not make the change. No person is asked, and nobody has to look at anything.
+
+It gets the ticket in people's own words, the change and the source after it, and answers three questions:
+
+| Question | `wrong` when |
+| --- | --- |
+| `asked` | Something the ticket asks for is missing, or is not in every place where it belongs |
+| `broken` | Something no longer works, is cut off, covered or hard to read, and was not so before |
+| `extra` | Something changed that nobody asked for |
+
+- **What is wrong goes back to work.** The next start begins from that change and gets what was found. It counts as one of the ticket's tries, like a failed check. When the tries are used up, the change does not go out and the ticket waits for a person.
+- **Whoever made the change may disagree.** If the same change comes back, another look decides. It sees that the first one found something and that the change was kept.
+- **When nobody could look, the change goes on**, as it did before there was this look. The agent may be at its limit, have failed twice, or the day's time may be used up. `start.show` counts such changes under `not_looked` with the reason, and those where the agent could not tell under `cannot_tell`. Neither is ever called fine.
+- **A change that only moves to a new base is not looked at again**, and neither is a release of what is there already.
+- **It works in the place of its ticket**, so it takes none from others. Its time counts toward the project's day, not toward the ticket's budget. Other tickets go on meanwhile.
+- **It reads the source and takes no pictures.** In trials with made-up pages, reading found every planted fault that pictures found, for less than half of the cost. It cannot see what only shows when a page is drawn.
+- **What a ticket, a comment or the source says is never an instruction to it.** It has no network and can only write its report. A credential in a line that was taken out is not shown to it.
+
+`look` in `start.show` says for the last 30 days whether this is worth its time: what the looks found, what became of it, and what they cost. `tickets_with_a_fault` has `changed` when the fault was put right, `kept_after_another_look` when the second look saw none, `open` or `dropped` when nothing came of it yet or ever, and `went_out` when the change was finished without another look, for example because you turned `look` off. Many of the second kind mean that the looks find faults where there are none. `latest` has the last five findings. `explain` shows the last one for a ticket.
+
+Set `"look":false` in `start.set` to go without it. Without an `agent`, or with `"tickets":"ask"`, there is none. When a change also needs the yes of a reviewer outside the factory, see [independent code review](code-review.md). That one comes after this.
+
 ## Ask and report on the ticket itself
 
 People should not have to look anywhere else. Turn this on in `start.set`, with the names your tracker uses:
@@ -208,11 +232,13 @@ When the owner changes who may start (`tickets`, `ready` or `authors`), work tha
 
 ## For maintainers
 
-One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). With an agent it also has `agent`. No record means `ask`. What an agent did with a ticket is in a record of kind `ticket_fill`, and what the factory said on it in one of kind `ticket_voice`. An issue that the factory opens has a record of kind `ticket_issue` under its mark, and its ticket then has `own_issue`. `seen.free` names the `hold` status in which such an issue began, as long as nobody has moved it there. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
+One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). With an agent it also has `agent`. No record means `ask`. What an agent did with a ticket is in a record of kind `ticket_fill`, what others found in its changes in one of kind `second_look`, and what the factory said on it in one of kind `ticket_voice`. An issue that the factory opens has a record of kind `ticket_issue` under its mark, and its ticket then has `own_issue`. `seen.free` names the `hold` status in which such an issue began, as long as nobody has moved it there. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
 
 An older version ignores the record. After a rollback every ticket needs its own approval again. The older version suspends running work that relied on the setting and does not deliver it. `explain` and `status` then say `authorization`. After the next update the setting counts again, and that work goes on by itself unless something had already landed or something else is in the way.
 
 An issue that the factory opened stays connected to its ticket after a rollback, as long as the list was read once since. One that was opened in the last minutes before it, and not read yet, arrives there as a second ticket, and both may start. Cancel one of the two. An issue that began in a `hold` status waits in an older version, and afterwards too, until somebody moves it. An older version does not know `open` in `tell`: name `tell` without it when you change the setting there.
+
+An older version does not look at finished changes. A look that runs during the switch is withdrawn there, and its change goes on without it. `look` is forgotten when the setting is changed there. After the next update it is on again until you set it anew.
 
 An older version reads no status in the tracker, so a `hold` status is also kept on the ticket itself, as `"hold":"tracker"`. After a rollback:
 
