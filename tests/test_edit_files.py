@@ -50,7 +50,8 @@ class EditFiles(unittest.TestCase):
         self.assertEqual(done["state"], "verifying", done)
         commit = self.f("record", kind="candidate", id=done["candidate"])["pins"]["site"]
         mirror = self.project["mirrors"]["site"]
-        self.assertEqual(git(mirror, "show", f"{commit}:big.txt"), text)
+        # git() strips what git prints.
+        self.assertEqual(git(mirror, "show", f"{commit}:big.txt"), text.rstrip("\n"))
 
     def test_a_small_change_is_the_same_from_a_file(self):
         edit = patch("readme", "one\n", "two\n")
@@ -58,7 +59,7 @@ class EditFiles(unittest.TestCase):
         done = self.f("run", ticket=t["id"], until="commit")
         self.assertEqual(done["state"], "verifying", done)
         commit = self.f("record", kind="candidate", id=done["candidate"])["pins"]["site"]
-        self.assertEqual(git(self.project["mirrors"]["site"], "show", f"{commit}:readme"), "two\n")
+        self.assertEqual(git(self.project["mirrors"]["site"], "show", f"{commit}:readme"), "two")
 
     def test_a_file_that_is_not_the_one_named_is_refused(self):
         edit = self.write("small.patch", patch("readme", "one\n", "two\n"))

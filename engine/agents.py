@@ -189,8 +189,11 @@ def edit_file(ref):
         fd = os.open(ref["file"], os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | getattr(os, "O_NONBLOCK", 0))
     except OSError:
         raise Error("invalid_edit_file", "The file of an edit cannot be read: " + ref["file"]) from None
+    # Checked on the descriptor before Python wraps it: open() refuses a folder with its own error.
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise Error("invalid_edit_file", "The file of an edit is no regular file")
     with os.fdopen(fd, "rb") as f:
-        require(stat.S_ISREG(os.fstat(f.fileno()).st_mode), "invalid_edit_file", "The file of an edit is no regular file")
         data = f.read(EDIT_FILE + 1)
     require(len(data) <= EDIT_FILE, "invalid_edit_file", f"The file of an edit is over {EDIT_FILE >> 20} MiB")
     require(digest(data) == ref["sha256"], "edit_file_changed", "The file of an edit is not the one that was named")
