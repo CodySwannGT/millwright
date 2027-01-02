@@ -210,7 +210,9 @@ In a connected project, a ticket that runs by itself stops with `not_sent` once 
 
 If nobody sends it before the time of the run is over, or somebody holds the ticket meanwhile, it waits again and nothing is lost.
 
-**After that, leave the ticket alone until the pull request is merged, and then fetch.** If you go on with it by `run` with `--continue`, it also lands in the factory's copy. Then merge its pull request with a merge commit. After a squash or a rebase, the next fetch fails and needs the steps below. To land a change only in the factory's copy on purpose, use `run` with `--until land`. Every later fetch then needs the steps below first.
+When no connection to the repository has the right to publish, `next` says so. Give the right back to send the change. If the project lives only in the factory from now on, `millwright git disconnect --id garden-web --expected REMOTE_REVISION` ends the connection, and what waited lands here by itself.
+
+**After you have sent it, leave the ticket alone until the pull request is merged, and then fetch.** If you go on with it by `run` with `--continue`, it also lands in the factory's copy, and `health` lists it with the state `sent_and_here` until a fetch has seen it merged. Merge its pull request with a merge commit. After a squash or a rebase, the next fetch fails and needs the steps below. To land a change only in the factory's copy on purpose, use `run` with `--until land`. Every later fetch then needs the steps below first.
 
 ### When the copy has changes of its own
 

@@ -10,16 +10,25 @@ from core import Error, digest
 CAUSE = "not_sent"
 NEXT = ("somebody has to send it. The change is finished and checked, and the factory does not send it by itself. Use run with "
         "until verify, which starts no agent again, and then git.publish")
+SHUT = ("nothing may send it now, because no connection to this repository has the right to publish. Give that right back, and it can "
+        "be sent. If the project lives only in the factory from now on, end the connection with git.disconnect, and it lands here")
+HERE = "its connection has ended, so it lands here by itself as soon as it may go on"
+BOTH = ("these changes were sent and have landed in the factory's copy as well. Merge their pull requests with a merge commit, and then "
+        "fetch. After a squash or a rebase a fetch fails, and docs/factory-github.md says how to bring both together")
 APART = ("these changes are only in the factory's own copy. A fetch fails until they are in the project's repository as well. "
          "docs/factory-github.md says how to bring them there")
 
 
 def connected(c, project):
-    """The project's repositories that live elsewhere. One that is switched off for now still does, and restoring a
-    backup switches all of them off. A GitHub App that may do less than before changes nothing about where the project
-    lives either. A connection that the owner left without any action with git.connect has ended."""
-    return {r["repo"] for r in c.all("git_remote") if r["project"] == project
-            and (r["actions"] or r.get("enabled") is False or r.get("github_app"))}
+    """The project's repositories that live elsewhere. A connection that may do nothing for now changes nothing about
+    that. Only git.disconnect ends it."""
+    return {r["repo"] for r in c.all("git_remote") if r["project"] == project and not r.get("ended")}
+
+
+def then(c, project, repos):
+    """What somebody has to do with a change that waits for these repositories."""
+    open_ = {r["repo"] for r in c.all("git_remote") if r["project"] == project and "publish" in r["actions"] and r.get("enabled", True)}
+    return HERE if not repos else NEXT if open_.issuperset(repos) else SHUT
 
 
 def sent(c):
@@ -60,7 +69,7 @@ def resume(c):
     import work
 
     for t in c.all("ticket"):
-        if waiting(t) and not t.get("attempt"):
+        if waiting(t):
             with faults.apart(c, "ticket", t["id"]):
                 cand = c.need("candidate", t["candidate"])
                 if not connected(c, t["project"]).intersection(cand["changed"]) and not work.blockers(c, t, False):
@@ -75,9 +84,12 @@ def report(c):
         held = [t for t in c.all("ticket") if t["project"] == p["id"] and waiting(t) and not t.get("external_closed")] if away else []
         for repo in sorted(away):
             kept = [t["id"] for t in held if repo in c.need("candidate", t["candidate"])["changed"]]
-            only = _only_here(c, p, repo, [x for x in changes if x["project"] == p["id"] and (x["id"], repo) not in there])
-            rows += [dict(project=p["id"], repository=repo, state=state, tickets=sorted(found), next=then)
-                     for state, found, then in (("waiting", kept, NEXT), ("only_here", only, APART)) if found]
+            mine = [x for x in changes if x["project"] == p["id"]]
+            only = _only_here(c, p, repo, [x for x in mine if (x["id"], repo) not in there])
+            both = _only_here(c, p, repo, [x for x in mine if (x["id"], repo) in there])
+            rows += [dict(project=p["id"], repository=repo, state=state, tickets=sorted(found), next=what)
+                     for state, found, what in (("waiting", kept, then(c, p["id"], [repo])), ("only_here", only, APART),
+                                                ("sent_and_here", both, BOTH)) if found]
     return rows
 
 

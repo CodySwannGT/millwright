@@ -28,6 +28,17 @@ class NotSent(shared.Case):
         return self.c.call("git.connect", dict(id="origin", project="docs", repo="site", actions=list(actions), url=str(self.away),
                                                zero_charge=True, expected=old, **fields))
 
+    def end(self, name="origin"):
+        return self.c.call("git.disconnect", dict(id=name, expected=self.c.need("git_remote", name)["rev"]))
+
+    def shop(self):
+        """The project gets a second repository, and that one is connected as well."""
+        root = self.c.home / "second"
+        shared.repo(root, {"price.txt": "Ask us\n"})
+        asked = dict(project="docs", expected=self.c.need("project", "docs")["rev"], name="shop", path=str(root))
+        self.c.call("project.extend", dict(asked, approve=self.c.call("project.extend", asked)["approve"]))
+        self.c.call("git.connect", dict(id="shop", project="docs", repo="shop", actions=["fetch", "publish"], url=str(self.away), zero_charge=True, expected=0))
+
     def fetch(self):
         return self.c.call("git.fetch", dict(id="origin", expected=self.c.need("git_remote", "origin")["rev"]))
 
@@ -92,21 +103,40 @@ class NotSent(shared.Case):
         self.work_on("1")
         self.send("1")
         done = self.c.call("run", {"ticket": self.of("1")["id"], "continue": self.c.need("attempt", self.of("1")["attempt"])["fence"]})
-        self.assertEqual((done["state"], self.starts, self.health()), ("completed", ["1"], []))
+        self.assertEqual((done["state"], self.starts), ("completed", ["1"]))
+        # Now both sides have it, and that goes well only until somebody squashes it there.
+        self.assertEqual(self.health(), [("docs", "site", "sent_and_here", self.ids("1"))])
+        self.assertIn("with a merge commit", self.c.call("health", {})["not_sent"][0]["next"])
+        ref = "refs/heads/agent/" + self.of("1")["id"]
+        git(self.source, "fetch", "-q", str(self.away), ref)
+        git(self.source, "merge", "-q", "--squash", "FETCH_HEAD")
+        git(self.source, "commit", "-qm", "squashed")
+        git(self.source, "push", "-q", str(self.away), "HEAD:main")
+        with self.assertRaises(core.Error):
+            self.fetch()
+        self.assertEqual(self.health(), [("docs", "site", "sent_and_here", self.ids("1"))])
+        git(self.source, "fetch", "-q", str(self.away), ref)
+        git(self.source, "merge", "-q", "--no-ff", "-m", "both together", "FETCH_HEAD")
+        git(self.source, "push", "-q", str(self.away), "HEAD:main")
+        self.fetch()
+        self.assertEqual(self.health(), [])
 
     def test_only_a_project_that_lives_elsewhere_waits(self):
-        for actions, fields, waits in (((), {}, False), (("fetch",), {}, True), (("publish",), {}, True)):
+        for actions, waits in ((("fetch",), True), (("publish",), True), ((), True), (None, False)):
             with self.subTest(actions=actions):
-                self.connect(*actions, **fields)
-                self.assertEqual(upstream.connected(self.c, "docs"), {"site"} if waits else set())
+                self.end() if actions is None else self.connect(*actions)
+                self.assertEqual((upstream.connected(self.c, "docs"), upstream.connected(self.c, "shop")), ({"site"} if waits else set(), set()))
                 plan = self.c.call("start.set", dict(project="docs", tickets="everything", expected=0))
                 self.assertEqual("waits until somebody sends it" in plan["effect"], waits)
                 self.assertNotIn("somebody sends it", self.c.call("start.set", dict(project="docs", tickets="ask", expected=0))["effect"])
-        self.assertEqual(upstream.connected(self.c, "shop"), set())
-        # Restoring a backup switches every connection off. The project still lives where it lived.
+        # Restoring a backup switches every connection off. That neither ends one nor brings back one that has ended.
+        self.c.put("git_remote", "origin", dict(self.c.need("git_remote", "origin"), enabled=False, actions=[]))
+        self.assertEqual(upstream.connected(self.c, "docs"), set())
+        self.connect("fetch")
         self.c.put("git_remote", "origin", dict(self.c.need("git_remote", "origin"), enabled=False, actions=[]))
         self.assertEqual(upstream.connected(self.c, "docs"), {"site"})
-        self.connect()
+        ended = self.end()
+        self.assertFalse(ended["actions"] or "enabled" in ended)  # That is how the version before this one knows it.
         self.work_on("1")
         self.assertEqual((self.of("1")["state"], self.health()), ("completed", []))
         self.assertNotEqual(git(self.mirror, "rev-parse", "main"), self.before)
@@ -166,15 +196,73 @@ class NotSent(shared.Case):
         self.tick(3, later=60)
         self.assertEqual((self.of("1")["state"], self.starts), ("completed", ["1"]))
 
+    def test_a_hold_before_the_check_has_passed_lifts_no_limit(self):
+        """What has not been checked yet is not finished. It goes on only within the attempts that the ticket has."""
+        for key, until in (("1", "commit"), ("2", "verify")):
+            with self.subTest(until=until):
+                self.limited(key)
+                self.spent = False
+                t = self.of(key)
+                self.c.put("ticket", t["id"], dict(t, max_attempts=1))
+                self.c.call("run", dict(ticket=t["id"], until=until))
+                self.hold(key, True)
+                self.tick(2)
+                t = self.of(key)
+                self.assertEqual((t["state"], t["cause"], bool(t["checkpoint"])), ("suspended", "ineligible", True))
+                self.assertEqual("attempt_limit" in work.explain(self.c, t)["reasons"], until == "commit")
+                self.assertEqual(bool(t.get("drafted")), until == "verify")
+
+    def test_a_hold_while_it_lands_does_not_start_it_over(self):
+        self.limited("1")
+        self.spent = False
+        found = self.c.call("run", dict(ticket=self.of("1")["id"], until="verify"))
+        self.c.put("pr", found["candidate"], dict(project="docs", state="landing"))
+        self.hold("1", True)
+        self.tick(2)
+        self.assertEqual((self.of("1")["state"], self.of("1").get("drafted")), ("suspended", None))
+
+    def test_a_pause_in_sending_lets_nothing_land_here(self):
+        self.connect("fetch", "publish")
+        self.work_on("1")
+        for actions in (["fetch"], []):
+            self.connect(*actions)
+            self.tick(4, later=60)
+            self.assertTrue(self.waits("1"), self.of("1"))
+            for said in (self.c.call("health", {})["not_sent"][0]["next"], work.explain(self.c, self.of("1"))["next"]):
+                self.assertIn("git.disconnect", said)
+                self.assertNotIn("until verify", said)
+        self.assertEqual(git(self.mirror, "rev-parse", "main"), self.before)
+        self.connect("fetch", "publish")
+        self.assertIn("until verify", work.explain(self.c, self.of("1"))["next"])
+        self.send("1")
+        self.assertEqual(self.starts, ["1"])
+
+    def test_it_lands_here_when_the_connection_of_its_own_repository_has_ended(self):
+        self.connect("fetch", "publish")
+        self.shop()
+        self.work_on("1")
+        self.end("shop")
+        self.tick(4, later=60)
+        self.assertTrue(self.waits("1"), self.of("1"))
+        self.c.call("git.connect", dict(id="shop", project="docs", repo="shop", actions=["fetch", "publish"], url=str(self.away), zero_charge=True,
+                                        expected=self.c.need("git_remote", "shop")["rev"]))
+        self.end()
+        self.assertEqual(upstream.connected(self.c, "docs"), {"shop"})
+        self.tick(4, later=60)
+        self.assertEqual((self.of("1")["state"], self.starts), ("completed", ["1"]))
+
     def test_it_lands_here_once_the_owner_has_ended_the_connection(self):
         self.connect("fetch", "publish")
         self.work_on("1", "2")
         self.hold("2", True)
-        self.connect()
+        with self.assertRaises(core.Error):  # Somebody else has changed it in the meantime.
+            self.c.call("git.disconnect", dict(id="origin", expected=self.c.need("git_remote", "origin")["rev"] + 1))
+        self.assertEqual(self.end()["actions"], [])
         self.tick(4, later=60)
         self.assertEqual((self.of("1")["state"], self.starts), ("completed", ["1", "2"]))
         self.assertEqual(git(self.mirror, "show", "main:room1.html"), "Room 1 is open")
         self.assertTrue(self.waits("2"))
+        self.assertIn("lands here by itself", work.explain(self.c, self.of("2"))["next"])
         self.hold("2", False)
         self.tick(4, later=60)
         self.assertEqual((self.of("2")["state"], self.starts), ("completed", ["1", "2"]))
@@ -226,11 +314,7 @@ class NotSent(shared.Case):
 
     def test_health_names_only_what_somebody_still_has_to_send_and_where(self):
         self.connect("fetch", "publish")
-        root = self.c.home / "second"
-        shared.repo(root, {"price.txt": "Ask us\n"})
-        asked = dict(project="docs", expected=self.c.need("project", "docs")["rev"], name="shop", path=str(root))
-        self.c.call("project.extend", dict(asked, approve=self.c.call("project.extend", asked)["approve"]))
-        self.c.call("git.connect", dict(id="shop", project="docs", repo="shop", actions=["fetch", "publish"], url=str(self.away), zero_charge=True, expected=0))
+        self.shop()
         self.work_on("1", "2")
         self.assertEqual(self.health(), [("docs", "site", "waiting", self.ids("1", "2"))])  # Nothing changed in the shop.
         self.c.put("ticket", self.of("2")["id"], dict(self.of("2"), external_closed=True))

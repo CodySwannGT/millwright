@@ -245,6 +245,10 @@ def handle(c, op, a):
             a.get("expected", 0),
         )
     r = c.need("git_remote", ident)
+    if op == "git.disconnect":
+        require(r["rev"] == a["expected"], "stale_revision")
+        # An older version sees from the missing actions that this has ended.
+        return c.put("git_remote", ident, dict({k: v for k, v in r.items() if k != "enabled"}, actions=[], ended=True))
     require(r["rev"] == a["expected"] and op.split(".")[1] in r["actions"], "denied")
     p = c.need("project", r["project"])
     repo = r["repo"]

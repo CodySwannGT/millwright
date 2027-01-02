@@ -680,7 +680,7 @@ def explain(c, t, preview=False, *, reads=None):
         elif reason == "suspended" and t["cause"] == blind_checks.CAUSE:
             wake.append(blind_checks.wake(c, t))
         elif reason == "suspended" and t["cause"] == upstream.CAUSE:
-            wake.append(upstream.NEXT)
+            wake.append(upstream.then(c, t["project"], upstream.missing(c, c.need("candidate", t["candidate"]))))
         elif reason == "suspended" and cut_off.ending(c, t):
             wake.append("its earlier run has to end first")
         else:
@@ -1341,8 +1341,9 @@ def set_aside(c, t, slot, code, **fields):
             except (Error, OSError):
                 pass
         return finish(c, slot, "ready", code, spared=spare(c, t, slot["id"]), **fields)
-    if code == "ineligible" and fields.get("checkpoint") and movable(c, t, dict(slot, automatic=True)):
-        # Somebody holds it back, and the work is finished. When it goes on, nobody pays for it again.
+    if (code == "ineligible" and t["state"] == "integrating" and fields.get("checkpoint")
+            and movable(c, t, dict(slot, automatic=True))):
+        # Somebody holds it back, and the work is finished and checked. When it goes on, nobody pays for it again.
         fields["drafted"] = fields["checkpoint"]
     return finish(c, slot, "suspended", code, **fields)
 
