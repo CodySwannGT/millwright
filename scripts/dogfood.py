@@ -95,13 +95,16 @@ print("controller operations and canonical ordering verified")
         dict(id="promotion", cwd="factory", argv=["python3", "-m", "unittest", "-v"],
              cases=["test_trusted_run", "test_merge_identity"]),
     ])
-    operations = rpc("help")["operations"]
+    described = rpc("help")
+    operations = described["operations"]
     if "quality.scan" in operations:
         policy["quality"] = dict(packs=["python", "react"], protected=["py.dynamic-shell", "py.sql-value"])
     project = rpc("project.adopt", id="millwright", repos=dict(factory=str(seed)), policy=policy)
-    # One request holds 16 MiB at most. A controller that takes a change from a file gets it so.
+    # One request holds 16 MiB at most. A controller that says, typed, that it takes a change from a file gets it so.
     change = patch
-    if "{file,sha256}" in operations["ticket.submit"]:
+    if feature := described.get("features", {}).get("edit_file"):
+        if len(patch.encode()) > feature["max_bytes"]:
+            raise SystemExit(f"The change is {len(patch.encode())} bytes; the controller takes {feature['max_bytes']} from a file")
         handed = out / "change.patch"
         handed.write_text(patch)
         change = dict(file=str(handed), sha256=hashlib.sha256(patch.encode()).hexdigest())

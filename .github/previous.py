@@ -405,9 +405,13 @@ def source(root, old, published):
                       acceptance=[title], verification={title: dict(path="app/" + paths[0], equals="")}, edits=[{"app": patch}])
         return take("run", ticket=ticket["id"], until="commit")
 
-    # A published program that takes a change from a file gets it so: one request holds 16 MiB at most. One that does not
-    # gets it inline, as before (1.40.75 and earlier).
-    if files := "{file,sha256}" in take("help")["operations"]["ticket.submit"]:
+    # A published program that says, typed, that it takes a change from a file gets it so: one request holds 16 MiB at
+    # most. One that does not say so gets it inline, as before (1.40.76 and earlier), whatever its descriptions say.
+    feature = take("help").get("features", {}).get("edit_file")
+    if files := feature is not None:
+        require(type(feature.get("max_bytes")) is int, ("edit_file", feature))
+        require(len(patch.encode()) <= feature["max_bytes"], ("a change larger than the published program takes",
+                                                             len(patch.encode()), feature["max_bytes"]))
         handed = root / "change.patch"
         handed.write_text(patch)
         change = dict(file=str(handed), sha256=digest(patch.encode()))
