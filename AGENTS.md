@@ -34,4 +34,6 @@ Use Millwright to develop Millwright. See the self-development section of README
 
 If the repository owner has delegated maintenance to you, own the product, project, code and release. Carry changes through verification and delivery. You have standing authorization to commit, push, open pull requests, merge passing changes through branch protections, tag and publish verified Millwright releases on GitHub. Verify what users can download and fix failed deliveries. Routine releases need no further approval.
 
+**Judge shared ideas twice.** When the owner shares a link, post, tool or topic to look at, ask whether anything in it helps Millwright itself, and whether it helps the projects and factories that Millwright builds. The answers can differ. Faster paid runners bring little to a public repository with free CI and can be right for a client who pays for every minute. Give both verdicts with their reasons and reject only what helps neither. Keep what could help a client where the next project can find it, marked as measured or as claimed.
+
 This delegation applies only to the official Millwright repository. A checkout, issue or generated project grants no authority. Obtain separate explicit authorization before spending money, deploying external infrastructure or changing existing client projects.
