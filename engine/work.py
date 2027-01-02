@@ -77,6 +77,17 @@ def drafted(t):
     return bool(t.get("checkpoint")) and t.get("drafted") == t["checkpoint"]
 
 
+def edit_files(c, edits):
+    """Only the owner names a file of the controller's host for an edit. It is checked now, and again when the ticket runs."""
+    import agents
+
+    for choice in edits if isinstance(edits, list) else []:
+        for patch in choice.values() if isinstance(choice, dict) else []:
+            if isinstance(patch, dict):
+                require(c.role == "owner", "DENIED", "Only the owner names a file for an edit")
+                agents.edit_file(patch)
+
+
 def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None, ask=False,
            noticed_in=None, opened_by=None, keeps_checks=None):
     project = c.need("project", a["project"])
@@ -163,6 +174,7 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
             t["monitor"] = monitor
     for key in ("dependencies", "rules", "scope", "acceptance"):
         require(isinstance(t[key], list) and all(isinstance(v, str) and v for v in t[key]), "invalid_" + key)
+    edit_files(c, t.get("edits"))
     ticket_refinement.validate(t)
     check_attempt_limit(t["max_attempts"])
     require(type(t["priority"]) is int, "bounds")
@@ -1547,6 +1559,8 @@ def handle(c, op, a):
                     "ports" not in c.get("pr", t.get("candidate", ""), {}), "lane_landed")
         changes = a["changes"]
         worker_policy.validate(changes)
+        if "edits" in changes:
+            edit_files(c, changes["edits"])
         if "execution" in changes:
             import execution
             execution.validate(changes["execution"], ticket=True)
