@@ -107,7 +107,7 @@ def _time(c, t, last):
     spent = sum(x["debit"]["seconds"] for x in ledger if "ticket:" + t["id"] in x["scopes"])
     budget["seconds"] = min(int(spent) + ticket_start.USUAL, rule["limits"]["ticket_seconds"])
     if budget.get("compute") == own.get("compute"):
-        budget["compute"] = economy.most(dict(budget=dict(seconds=budget["seconds"])))["compute"]  # An older version needs it.
+        budget["compute"] = max(economy.LIMITS["compute"], budget["seconds"])
     left = economy._available(c, dict(t, budget=budget), policy)[0]
     return (None, budget) if min(left["seconds"], left["compute"]) >= need else ("no_time_left", None)
 

@@ -147,6 +147,8 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
             t[key] = a[key]
     if "budget" not in a:
         t["usual"] = dict(seconds=ticket_start.USUAL)  # Nobody chose it, so it may grow. See cut_off._time.
+    elif t["role"] not in ("foreman", "evaluation"):  # Those run once, and their budget is compared with what was agreed.
+        t["budget"] = economy.whole(t["budget"])
     if embedded_refresh is not None:
         t["embedded_refresh"] = embedded_refresh
     if instrument:

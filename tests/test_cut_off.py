@@ -22,6 +22,7 @@ sys.path.insert(0, str(shared.Path(__file__).resolve().parents[1] / "engine"))
 try:
     import cut_off
     import delivery
+    import economy
     import ticket_prepare
     import ticket_voice
     import worker_io
@@ -715,11 +716,43 @@ class Trying(Case):
                                        delta=40 * (state == "ready"))
                 self.c.db.execute("ROLLBACK TO one")
                 self.c.db.execute("RELEASE one")
-        # Enough of a time that somebody chose is used without being changed.
-        self.c.put("ticket", t["id"], dict(t, budget=dict(cash=0, seconds=1300)))
-        now = self.again(t)
-        self.assertEqual((now["state"], now["budget"]), ("ready", dict(cash=0, seconds=1300)))
-        self.assertAlmostEqual(self.reserved()["limits"]["seconds"], 400, delta=40)
+        # A time from before this version stays at the limit that it had. An update starts nothing that had stopped there.
+        for state in ("suspended", "repair"):
+            self.c.put("ticket", t["id"], dict(t, state=state, budget=dict(cash=0, seconds=1300)))
+            with self.assertRaises(core.Error) as caught:
+                self.again(t)
+                work.claim(self.c, dict(ticket=t["id"]))
+            self.assertEqual((caught.exception.code, self.of("1")["state"]), ("budget_exhausted" if state == "repair" else "ineligible", state))
+        # Once somebody gives it a budget again, all of it is used without being changed.
+        kept = dict(self.of("1"), state="suspended")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=kept["rev"], changes=dict(budget=dict(cash=0, seconds=1300))))
+        self.assertEqual(self.of("1")["budget"], dict(cash=0, seconds=1300, compute=1300))
+        slot = work.claim(self.c, dict(ticket=t["id"]))
+        self.assertAlmostEqual(self.c.need("reservation", slot["id"])["limits"]["seconds"], 400, delta=40)
+
+    def test_all_of_a_time_that_somebody_chooses_counts(self):
+        """`compute` counts the same seconds again, and nobody has to know that."""
+        asked = dict(project="docs", title="Clean the sign", authorized=True)
+        for n, (given, kept, usual) in enumerate((
+                (None, dict(cash=0, seconds=900), dict(seconds=900)), (dict(cash=0, seconds=900), ..., None),
+                (dict(cash=0, seconds=901), dict(cash=0, seconds=901, compute=901), None), (dict(cash=0, seconds=1800, compute=1000), ..., None),
+                (dict(cash=0), ..., None))):
+            with self.subTest(given):
+                t = self.c.call("ticket.submit", dict(asked, title=f"Clean sign {n}", **({"budget": given} if given else {})))
+                self.assertEqual((t["budget"], t.get("usual")), (given if kept is ... else kept, usual))
+        # A feature's own budget counts for all its parts as well.
+        whole = self.c.call("ticket.submit", dict(asked, title="Clean all signs", budget=dict(cash=0, seconds=1800)))
+        part = self.c.call("ticket.submit", dict(asked, title="Clean the first", parent=whole["id"], budget=dict(cash=0, seconds=1500)))
+        left = lambda: economy._available(self.c, self.c.need("ticket", part["id"]), economy._policy(self.c, "docs"))[0]
+        self.assertEqual((left()["seconds"], left()["compute"]), (1500, 1500))
+        self.c.put("ticket", whole["id"], dict(whole, budget=dict(cash=0, seconds=1800)))  # As an older version leaves it.
+        self.assertEqual((left()["seconds"], left()["compute"]), (1500, 900))
+        for odd in ("much", dict(seconds="many")):
+            self.assertEqual(economy.whole(odd), odd)  # Whatever it is, the check of the ticket refuses it.
+        # Advice is one run, and its budget is compared word for word with what was agreed.
+        with patch.object(self.c, "consultation", dict(tickets=[]), create=True):
+            advice = work.submit(self.c, dict(asked, title="What next", role="foreman", budget=dict(cash=0, seconds=1800)))
+        self.assertEqual(advice["budget"], dict(cash=0, seconds=1800))
 
     def test_whoever_names_only_the_money_chose_no_time(self):
         t = self.of("1")

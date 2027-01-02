@@ -138,11 +138,14 @@ def forecast(c, ticket, selected=None):
     )
 
 
-def most(t):
-    """What a ticket may use. `compute` counts the same seconds a second time. Whoever chose only `seconds` can use all of them."""
-    budget = t.get("budget", {})
-    seconds = budget.get("seconds", LIMITS["seconds"])
-    return {**LIMITS, "compute": max(LIMITS["compute"], seconds) if numeric(seconds) else LIMITS["compute"], **budget}
+def whole(budget):
+    """A budget as it is kept. `compute` counts the same seconds a second time, so whoever chooses only `seconds` means both.
+
+    It is written down here and not worked out later: a ticket from before this keeps its limit until somebody gives it a
+    budget again. Otherwise an update would start what had stopped there."""
+    seconds = budget.get("seconds") if isinstance(budget, dict) else None
+    more = numeric(seconds) and seconds > LIMITS["compute"] and "compute" not in budget
+    return dict(budget, compute=seconds) if more else budget
 
 
 def _available(c, t, policy):
@@ -150,13 +153,13 @@ def _available(c, t, policy):
     scopes = [
         ("factory", policy["ceilings"][0]),
         ("project:" + t["project"], policy["ceilings"][1]),
-        ("ticket:" + tid, most(t)),
+        ("ticket:" + tid, {**LIMITS, **t.get("budget", {})}),
     ]
     parent = t.get("parent")
     while parent:
         p = c.need("ticket", parent)
         require(p["project"] == t["project"] and len(scopes) < 20, "invalid_parent")
-        scopes.append(("ticket:" + parent, most(p)))
+        scopes.append(("ticket:" + parent, {**LIMITS, **p.get("budget", {})}))
         parent = p.get("parent")
     left = policy["ceilings"][0].copy()
     ledger = c.all("reservation")
