@@ -3,8 +3,16 @@
 Usage:
   python3 -I -B engine-rs/tools/stages.py list
       The stages this tree carries, as JSON: every group of engine-rs/landing.json up to engine-rs/stage.
+  python3 -I -B engine-rs/tools/stages.py matrix BRANCH
+      The stage jobs for a branch or pull request, as JSON. On a landing branch the tree is a release, so each
+      stage runs on it. Elsewhere each stage runs on its release's tree as landing.py cuts it, which is what
+      ships, and the last stage runs on the branch's own tree as well.
   python3 -I -B engine-rs/tools/stages.py published FOLDER
-      Install the published release into FOLDER, as .github/previous.py does, and print its binary.
+      Install the published release into FOLDER, as .github/previous.py does, and print its binary. FOLDER/revision
+      is the commit it was built from.
+  python3 -I -B engine-rs/tools/stages.py cut STAGE PUBLISHED FOLDER
+      Check out into FOLDER the tree of STAGE's release over the commit PUBLISHED, as landing.py cuts it, with main
+      as HEAD last merged it (origin/main), and print FOLDER.
   python3 -I -B engine-rs/tools/stages.py run STAGE [--published BINARY]
       Build STAGE (MW_LANDING_STAGE) and run, against that build: every shadow fixture (engine-rs/shadow), the
       binary's engine_switch and preview_tunnel tests, and the Python differentials of the commands it has. With
@@ -32,6 +40,27 @@ GROUPS = [g["name"] for g in PLAN["groups"]]
 def stages():
     last = (ROOT / "engine-rs/stage").read_text().strip()
     return GROUPS[:GROUPS.index(last) + 1]
+
+
+def matrix(branch):
+    found = stages()
+    if branch.startswith("landing/"):
+        return [dict(stage=s, tree="release") for s in found]
+    return [dict(stage=s, tree="cut") for s in found] + [dict(stage=found[-1], tree="branch")]
+
+
+def cut(stage, published, folder):
+    def git(*args):
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+    merged = git("merge-base", "HEAD", "origin/main")
+    with tempfile.TemporaryDirectory() as tmp:
+        table = Path(tmp) / "releases.json"
+        step("Cut the releases", [sys.executable, "-I", "-B", str(ROOT / "engine-rs/tools/landing.py"), published,
+                                  merged, "HEAD", "--json", str(table)], check=True)
+        commit = next(row["commit"] for row in json.loads(table.read_text()) if row["group"] == stage)
+    git("worktree", "add", "--detach", str(folder), commit)
+    print(folder)
 
 
 def entries(stage):
@@ -334,12 +363,19 @@ def install_published(folder):
         sys.path.pop(0)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    print(previous.previous(folder, previous.selected()))
+    selection = previous.selected()
+    binary = previous.previous(folder, selection)
+    (folder / "revision").write_text(selection[1]["revision"] + "\n")
+    print(binary)
 
 
 def main(args):
     if args == ["list"]:
         print(json.dumps(stages()))
+    elif len(args) == 2 and args[0] == "matrix":
+        print(json.dumps(matrix(args[1])))
+    elif len(args) == 4 and args[0] == "cut" and args[1] in GROUPS:
+        cut(args[1], args[2], Path(args[3]))
     elif len(args) == 2 and args[0] == "published":
         install_published(args[1])
     elif len(args) in (2, 4) and args[0] == "run" and args[1] in GROUPS:

@@ -117,6 +117,7 @@ jobs:
     outputs:
       run: ${{ steps.list.outputs.run }}
       stages: ${{ steps.list.outputs.stages }}
+      matrix: ${{ steps.list.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,14 +130,18 @@ jobs:
             ${{ startsWith(github.head_ref, 'rust/') || startsWith(github.head_ref, 'landing/') ||
             startsWith(github.ref_name, 'rust/') || startsWith(github.ref_name, 'landing/') ||
             startsWith(github.ref_name, 'all-tests/rust-') }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           case "$RUN" in true|false) ;; *) exit 1 ;; esac
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
           echo "stages=$(python3 -IB engine-rs/tools/stages.py list)" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(python3 -IB engine-rs/tools/stages.py matrix "$BRANCH")" >> "$GITHUB_OUTPUT"
   stages:
     # Every shadow fixture, the binary's engine tests and the Python differentials, against the build of each stage,
-    # and each entry point the stage leaves off against the published binary (engine-rs/tools/stages.py).
-    name: Landing stage ${{ matrix.stage }}
+    # and each entry point the stage leaves off against the published binary (engine-rs/tools/stages.py). Outside the
+    # landing pull requests each stage runs on its release's tree as landing.py cuts it, which is what ships, after
+    # that tree's clippy; the last stage runs on the branch's own tree as well.
+    name: Landing stage ${{ matrix.stage }} (${{ matrix.tree }})
     needs: stage-list
     if: needs.stage-list.outputs.run == 'true'
     runs-on: ubuntu-24.04
@@ -144,11 +149,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stage: ${{ fromJSON(needs.stage-list.outputs.stages) }}
+        include: ${{ fromJSON(needs.stage-list.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A cut is built over the published release's commit, with main as the branch last merged it.
+          fetch-depth: ${{ matrix.tree == 'cut' && 0 || 1 }}
       # The Rust engine reproduces CPython 3.14, and its tests compare it with a live python3.
       - name: Install the Python the Rust engine reproduces, for its tests only
         id: python314
@@ -162,6 +169,14 @@ jobs:
       - name: Install the published release, as the upgrade check does
         id: published
         run: echo "binary=$(python3 -IB engine-rs/tools/stages.py published "$RUNNER_TEMP/published" | tail -n 1)" >> "$GITHUB_OUTPUT"
+      # What ships is the release's tree, not the branch's: a cut leaves out the tests and files of later groups.
+      - name: Cut the release of stage ${{ matrix.stage }}, and lint it
+        if: matrix.tree == 'cut'
+        run: |
+          python3 -IB engine-rs/tools/stages.py cut "${{ matrix.stage }}" "$(cat "$RUNNER_TEMP/published/revision")" "$RUNNER_TEMP/cut"
+          cd "$RUNNER_TEMP/cut"
+          npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
+          cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test the build of stage ${{ matrix.stage }}
         env:
           PYTHON314: ${{ steps.python314.outputs.python-path }}
@@ -177,6 +192,7 @@ jobs:
           PATH="$tools/usr/bin:$(dirname "$PYTHON314"):$PATH"
           export PATH
           test "$(python3 -c 'import platform; print(platform.python_version())')" = 3.14.3
+          if [ "${{ matrix.tree }}" = cut ]; then cd "$RUNNER_TEMP/cut"; fi
           python3 -IB engine-rs/tools/stages.py run "${{ matrix.stage }}" --published "${{ steps.published.outputs.binary }}"
   package:
     # Built once. Every part of the tests installs these files, as people install a release.
