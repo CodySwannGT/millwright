@@ -1,0 +1,77 @@
+# A trial, only on this branch (#121): do the tests of a release run on GitHub's Mac, on the same package, and how fast?
+# It builds the released commit of 1.40.77 and compares the package with the one that was released. It decides nothing.
+name: Mac tests (trial)
+on:
+  push:
+    branches: ["trial/mac-suite"]
+permissions:
+  contents: read
+concurrency:
+  group: mac-trial
+  cancel-in-progress: true
+jobs:
+  mac:
+    name: Mac tests, part ${{ matrix.part }} of 4
+    runs-on: xcode-27
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env:
+      RELEASED: 45354d3cc18009894132bf0176238972bd50be6f
+      PACKAGE: 76dc710f9a0eff00796073ca1fa6b422088ca1d0b8abef9b70a629fac57d7be7
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ env.RELEASED }}", path: source, persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: trial, persist-credentials: false}
+      - name: The machine
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; id -un; uptime
+          for t in python3 node npm git age docker openssl jq gh; do printf '%s: ' $t; { command -v $t && $t --version 2>&1 | head -1; } || echo none; done
+      - name: The same Rust, Python and Node as the release
+        run: |
+          root="$RUNNER_TEMP/toolchain"; mkdir -p "$root"
+          { echo "BUILD_ROOT=$root"; echo "CARGO_HOME=$root/.cargo"; echo "RUSTUP_HOME=$root/.rustup"; } >> "$GITHUB_ENV"
+          export CARGO_HOME="$root/.cargo" RUSTUP_HOME="$root/.rustup"
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain 1.99.1 --no-modify-path
+          echo "$root/.cargo/bin" >> "$GITHUB_PATH"
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet uv age
+          uv python install 3.14.3 && ln -sf "$(uv python find 3.14.3)" "$root/python3" && echo "$root" >> "$GITHUB_PATH"
+          mkdir "$root/node" && curl -fsSL https://nodejs.org/dist/v22.22.0/node-v22.22.0-darwin-arm64.tar.gz | tar -xz --strip-components 1 -C "$root/node"
+          echo "$root/node/bin" >> "$GITHUB_PATH"
+      - name: What single tests need
+        run: |
+          mkdir "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
+          get() { curl --fail --silent --show-error --location --retry 2 --max-time 60 "$1" -o "$2"; }
+          get https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-aarch64-apple-darwin-2.1.0.zip bws.zip
+          get https://github.com/paddo-tech/ushr/releases/download/v0.2.18/ushr_0.2.18_linux_amd64.tar.gz ushr.tgz
+          printf '%s\n' '9cb1c1c6e6164d83b2e339883ba02b4cbb37188ce9a484b1ce8249443163e066  bws.zip' \
+            '6e48454db3bc0be7f948c0c455cc262a4ece1d34eec63bfaec53d86453a1d9ab  ushr.tgz' | shasum -a 256 --check -
+          mkdir bin && unzip -q bws.zip bws -d bin && echo "$PWD/bin" >> "$GITHUB_PATH"
+          echo "USHR_TEST_RELEASE=$PWD/ushr.tgz" >> "$GITHUB_ENV"
+      - name: Build, compare with what was released, install
+        working-directory: source
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=$BUILD_ROOT=/builder"
+          python3 -V; node -v; rustc -V
+          cargo fetch --locked && npm ci --ignore-scripts --no-audit --no-fund && ./node_modules/.bin/playwright install chromium --only-shell
+          cargo build --release --frozen
+          python3 -B scripts/release.py build --out dist
+          mine=$(python3 -c 'import json; print(json.load(open("dist/stable.json"))["sha256"])')
+          if [ "$mine" = "$PACKAGE" ]; then echo "SAME PACKAGE $mine"; else echo "OTHER PACKAGE $mine"; fi
+          python3 -B scripts/release.py install --prefix "$RUNNER_TEMP/platform" --feed "$PWD/dist" --trust "$PWD/dist/trust.pem"
+      - name: Run this part
+        working-directory: ${{ runner.temp }}/platform/current
+        env:
+          MW_SMOKE_PART: ${{ matrix.part }}/4
+          MW_SMOKE_TIMES: ${{ github.workspace }}/trial/.github/mac_times.json
+        run: |
+          export MW_SOURCE="$GITHUB_WORKSPACE/source" MW_BIN="$PWD/bin/millwright" PYTHONPATH="$PWD/tests"
+          date -u; uptime
+          python3 -B "$GITHUB_WORKSPACE/source/.github/smoke.py" --cache $(cd tests && ls test_*.py | sed 's/\.py$//')
+      - name: The load at the end
+        if: always()
+        run: date -u; uptime
