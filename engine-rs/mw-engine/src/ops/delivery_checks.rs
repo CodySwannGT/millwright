@@ -2074,6 +2074,13 @@ pub fn test_command(
         "passed"
     };
     let mut out = preparation;
+    // Shadow builds pin the elapsed time to 0.0, as engine-rs/shadow/python_entry.py does for
+    // this module's `time.monotonic`: it is never reproducible.
+    let elapsed = if mw_store::shadow_clock().is_some() {
+        0.0
+    } else {
+        start.elapsed().as_secs_f64()
+    };
     let fields = [
         ("rule", py::item(spec, "id")?.clone()),
         ("argv", argv.clone()),
@@ -2087,7 +2094,7 @@ pub fn test_command(
         ("missing", Value::Array(missing)),
         ("state", json!(state)),
         ("rc", json!(rc)),
-        ("elapsed", json!(start.elapsed().as_secs_f64())),
+        ("elapsed", json!(elapsed)),
         ("log", json!(text)),
     ];
     for (k, v) in fields {
