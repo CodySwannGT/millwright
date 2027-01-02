@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.72", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-433", "title": "A reported error no longer waits until tomorrow because other work used up the day", "body": "A fifth of each day's tickets, time and money stays free for errors that a tool reports, and at least the time one of them usually needs. It is part of the owner's limits and never comes on top, and errors themselves can use the whole day. Nothing is kept where no tool can report errors."}
+      ]
+    },
+    {
       "version":"1.40.71", "date":"2027-01-02",
       "audience":"operators",
       "changes":[
