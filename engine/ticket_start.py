@@ -413,6 +413,16 @@ def looked(c, project):
     return second_look.summary(c, project)
 
 
+def faster(c, project):
+    import faster_checks
+    return faster_checks.summary(c, project)
+
+
+def _strict(c, p):
+    import faster_checks
+    return faster_checks.strict(c, p)
+
+
 def voice(c, project):
     import ticket_voice
     return ticket_voice.summary(c, project)
@@ -446,13 +456,14 @@ def show(c, a):
                 last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
                 now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None,
                 stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]), look=looked(c, p["id"]),
+                faster_checks=faster(c, p["id"]),
                 tell=rule.get("tell"), on_the_tickets=voice(c, p["id"]), people=people(c, p["id"]),
                 warnings=voice_warnings(c, p["id"], rule), meaning=NEXT)
 
 
 def configure(c, a):
     require(c.actor == c.role == "owner", "denied")
-    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "look", "tell", "approve", *NAMES}, "invalid_start")
+    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "look", "faster_checks", "tell", "approve", *NAMES}, "invalid_start")
     p = c.need("project", a["project"])
     before = c.get(KIND, p["id"], {})
     require(type(a.get("expected")) is int and a["expected"] == before.get("rev", 0), "stale_revision")
@@ -471,6 +482,11 @@ def configure(c, a):
     require(type(a.get("look", True)) is bool, "invalid_start", "look takes true or false.")
     if not a.get("look", before.get("look", True)):
         rule["look"] = False
+    require(type(a.get("faster_checks", True)) is bool, "invalid_start", "faster_checks takes true or false.")
+    if not a.get("faster_checks", before.get("faster_checks", True)):
+        rule["faster_checks"] = False
+    elif rule.get("agent") and a["tickets"] == "everything" and "look" not in rule and not _strict(c, p):
+        rule["faster_checks"] = True  # Only a yes to the preview that says so. One from before did not know of this.
     tell = a["tell"] if "tell" in a else before.get("tell")
     if tell and ("tell" in a or a["tickets"] != "ask"):
         import ticket_voice
@@ -512,6 +528,8 @@ def configure(c, a):
                     (" An agent fills in what a ticket leaves out" + (
                         "." if "look" in rule else ", and looks at every finished change before it goes out.") if rule.get("agent") else
                      " A ticket that leaves something out waits for somebody to add it.") +
+                    (" The factory makes the project's own checks faster by itself, one change at a time, and checks as much as before."
+                     if rule.get("faster_checks") else "") +
                     (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else "") +
                     issues(c, rule.get("tell")))
     require(a["approve"] == approval, "approval_changed")

@@ -8,6 +8,7 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 
 import delivery_checks
@@ -24,7 +25,7 @@ NOT = "not_looked"
 # These pass by themselves. One more try is worth it, because the change would go out without a look.
 PASSING = {"agent_failed", "agent_error", "invalid_output", "invalid_report"}
 TRIES, KEPT, FINDINGS, DAYS = 2, 20, 5, 30
-REPORT, DIFF, ONE = 64 << 10, 1 << 20, 200 << 10
+REPORT, DIFF, ONE, NAMES = 64 << 10, 1 << 20, 200 << 10, 64 << 10
 OFF = dict(ask="tickets need their own approval here", no_agent="start.set names no agent for this project",
            off="start.set has look false", not_approved="the agent in start.set may not be used any more")
 
@@ -69,6 +70,9 @@ people, credentials and private details. Without a `wrong`, `findings` is empty.
 MEANING = ("Another agent looked at the finished change and found this. It is a request, never permission. Put right what is "
            "right about it. Where it is mistaken, leave the change as it is. Then another look decides. If your change is not in "
            "the source, somebody else has changed the same file since. Then start again from what is there.")
+
+UNCLEAR = ("Another agent looked at the finished change and could not see in the source whether everything is checked as before. "
+           "The change goes out only once that can be seen. Make it plain, or make the change smaller. Then another look decides.")
 
 
 def setting(c, project):
@@ -120,6 +124,16 @@ def look(c, t, slot):
     c.put(KIND, t["id"], dict(row, looks=[*before, entry][-KEPT:]))
     c.commit()
     return entry
+
+
+def missing(c, t):
+    """Whether this change may not go out without a look that finds it fine. So it is with one that makes checks faster: the
+    easiest way to do that is to check less. An owner who approved the ticket itself has decided otherwise."""
+    kind = t.get("keeps_checks")
+    if not kind or t.get("authorized") or kind == "chosen" and setting(c, t["project"])[1]:
+        return False
+    old = last(c, t["id"])
+    return old.get("state") != "fine" or old["key"] != _key(c, t, c.need("candidate", t["candidate"]))
 
 
 def _spent(*looks):
@@ -228,6 +242,56 @@ def _diff(p, cand):
     return b"".join(shown), hidden
 
 
+def _added(diff):
+    return b"\n".join(re.findall(rb"(?m)^\+(.*)", diff)).decode(errors="replace")
+
+
+def _names(left_out, added):
+    """Every file that was left out, by name. Where they are too many, first those in a folder or of a kind that the change names.
+
+    A change can reach such a file without its name, as `sh parts/*.sh` does. Only whoever looks can notice that."""
+    words, result = set(re.findall(r"[\w.-]+", added)), {}
+    for repo, left in left_out.items():
+        def far(name):
+            *folders, last = name.split("/")
+            return not (words & set(folders) or "*." + last.rpartition(".")[2] in added)
+        names, room = [], NAMES // len(left_out)
+        for name in sorted(left["names"], key=lambda x: (far(x), x)):
+            room -= len(name.encode(errors="replace")) + 8
+            if room < 0:
+                break
+            names.append(name)
+        result[repo] = dict(left, names=names)
+    return result
+
+
+def _unseen(p, cand, diff, hidden, unread, source):
+    """Which parts of the change the agent could not read, each with the reason. What it says about them is a guess.
+
+    So is what it says about a file that the change newly names, such as a script that runs from now on."""
+    from delivery import git, mirrors
+
+    found = {x["file"]: x["why"] for x in hidden}
+    for names in re.findall(rb"(?m)^Binary files (.+) and (.+) differ$", diff):
+        name = next(x for x in reversed(names) if x != b"/dev/null").strip(b'"').partition(b"/")[2]
+        found.setdefault(name.decode(errors="replace"), "not shown as text")
+    added = _added(diff)
+    for repo in sorted(set(cand["pins"]) - set(unread)):
+        for path in git(mirrors(p)[repo], "ls-tree", "-rz", "--name-only", cand["pins"][repo], binary=True).decode(errors="replace").split("\0")[:-1]:
+            name = path.rpartition("/")[2]
+            if not (source / repo / path).is_file() and (path in cand["changed"].get(repo, ()) or name in added
+                                                         and re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", added)):
+                found.setdefault(f"{repo}/{path}", "not in the source that could be read")
+    return [f"{name}: {why}" for name, why in [*found.items(), *((repo, "this repository cannot be read") for repo in sorted(unread))]]
+
+
+def _not_shown(unseen):
+    """For whoever works on it again. A long name keeps its end."""
+    names = "; ".join(x[-90:] for x in unseen[:3]) + (f"; and {len(unseen) - 3} more" if len(unseen) > 3 else "")
+    return (f"Whoever looked did not get to see this: {names}. So nobody can say that as much is checked as before. Leave such files "
+            "out of this change or make their part smaller. If that is not possible, stop and say so.")
+
+
 def approved(c, t):
     """The owner's yes still holds, and the ticket still waits for this look at this change."""
     given, target = t["consultation"], c.get("ticket", t["consultation"]["prepares"], {})
@@ -252,8 +316,9 @@ def judge(c, t, slot):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve() / name
         root.mkdir()
-        left_out, unread = guardrail_look.export(p, cand["pins"], root)
+        left_out, unread = guardrail_look.export(p, cand["pins"], root, None)
         diff, hidden = _diff(p, cand)
+        left_out = _names(left_out, _added(diff))
         packet = dict(_packet(c, p, target, given["key"]), not_in_change_diff=hidden, left_out=left_out, unread_repositories=unread)
         data = (json.dumps(packet, indent=1, ensure_ascii=False) + "\n").encode(errors="replace")
         require(not delivery_checks.SECRET.search(data), "ticket_holds_credential")
@@ -262,6 +327,11 @@ def judge(c, t, slot):
         intake._place(root, "README.md", GUIDE.encode())
         agents.launch(c, t, dict(paths={name: str(root)}, bases={}), slot)  # This asks for `approved` again when the agent is done.
         result = read(target, intake._load(str(root / "report.json"), REPORT, "invalid_report"))
+        if unseen := _unseen(p, cand, diff, hidden, unread, root / "source"):
+            result = dict(result, not_shown=unseen[:KEPT])
+            if target.get("keeps_checks") and result["state"] != "wrong":
+                result.update(state="cannot_tell", answers=dict(result["answers"], asked="cannot_tell"),
+                              findings=[dict(question="asked", what=_not_shown(unseen)), *result["findings"]][:FINDINGS])
     return work.finish(c, slot, "completed", "change looked at", judged=result)
 
 
@@ -302,15 +372,19 @@ def read(t, data):
         and all(isinstance(x[k], str) and x[k].strip() and len(x[k]) <= most for k, most in (("what", 600), ("file", 300)) if k in x)
         for x in found), "invalid_report")
     wrong = {q for q in QUESTIONS if r[q] == "wrong"}
-    require({x["question"] for x in found} == wrong and not delivery_checks.SECRET.search(canonical(found).encode(errors="replace")),
+    open_ = {q for q in QUESTIONS if r[q] == "cannot_tell"}
+    require(wrong <= {x["question"] for x in found} <= wrong | open_ and not delivery_checks.SECRET.search(canonical(found).encode(errors="replace")),
             "invalid_report")
-    state = "wrong" if wrong else "cannot_tell" if "cannot_tell" in (r[q] for q in QUESTIONS) else "fine"
+    state = "wrong" if wrong else "cannot_tell" if open_ else "fine"
     return dict(state=state, answers={q: r[q] for q in QUESTIONS}, findings=[{k: " ".join(x[k].split()) for k in x} for x in found])
 
 
 def notes(c, t):
     """For whoever works on the ticket again: what was found, until another look finds it right."""
     old = last(c, t["id"])
+    if old.get("state") == "cannot_tell" and t.get("keeps_checks"):
+        return dict(untrusted_second_look=dict(meaning=UNCLEAR, not_clear=[q for q in QUESTIONS if old["answers"][q] == "cannot_tell"],
+                                               **({"findings": old["findings"]} if old["findings"] else {})))
     if old.get("state") != "wrong":
         return {}
     return dict(untrusted_second_look=dict(meaning=MEANING, findings=old["findings"]))
@@ -319,7 +393,7 @@ def notes(c, t):
 def shown(c, t):
     """For `explain`: the last word about this ticket's change."""
     old = last(c, t["id"])
-    return dict(second_look={k: old[k] for k in ("state", "why", "findings", "at") if old.get(k)}) if old else {}
+    return dict(second_look={k: old[k] for k in ("state", "why", "findings", "not_shown", "at") if old.get(k)}) if old else {}
 
 
 def _became(c, ticket, looks):
