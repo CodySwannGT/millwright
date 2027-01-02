@@ -223,6 +223,100 @@ class Alone(Reports):
                 self.assertEqual(self.report(**fields)["ticket"], signal["ticket"])
                 self.sync()
 
+    def why(self, key):
+        return work.blockers(self.c, self.of(key))
+
+    def wanted(self, *keys):
+        """Tickets that the team wrote, each ready to start."""
+        for key in keys:
+            self.complete(key, scope=[f"site/page-{key}.html"], verification={"The page shows Saturday": dict(
+                path=f"site/page-{key}.html", contains="Saturday 9-13")})
+
+    def begin(self, key):
+        self.assertEqual(self.why(key), [])
+        attempt = self.c.call("claim", dict(ticket=self.of(key)["id"]))
+        self.offset += 5
+        work.finish(self.c, self.c.need("attempt", attempt["id"]), "superseded", "done")
+
+    def test_a_day_full_of_other_work_still_has_room_for_an_error(self):
+        full = ["authorization", "start_day"]
+        self.assertIn("A fifth of that is kept for errors", self.set(limits=dict(day_tickets=3))["effect"])
+        self.wanted("1", "2", "3")
+        self.begin("1")
+        self.begin("2")
+        self.assertEqual(self.why("3"), full)
+        error, other = self.report(), self.report(data=dict(issue=dict(id="888")))
+        self.assertEqual(self.waits(error), [])
+        self.assertEqual(self.c.need("attempt", self.finish(error)["last_attempt"])["start"]["origin"], "alert")
+        # What the owner allowed for the day holds for errors as well.
+        self.assertEqual((self.why("3"), self.waits(other)), (full, full))
+        self.offset += 90000
+        self.sync()
+        self.assertEqual((self.why("3"), self.waits(other)), ([], []))
+        # An error has had its part of this day. The rest is for everybody.
+        self.finish(other)
+        self.begin("3")
+        self.wanted("4")
+        self.begin("4")
+
+    def test_a_place_can_be_kept_free_for_an_error_which_goes_first(self):
+        self.wanted("1", "2")
+        self.c.call("claim", dict(ticket=self.of("1")["id"]))
+        system = self.c.need("system", "instance")
+        self.c.call("configure", dict(expected=system["rev"], slots=2, incident_reserve=1))
+        error = self.report()
+        self.assertEqual((self.why("2"), self.waits(error)), (["capacity"], []))
+        self.assertEqual(work.order(self.c)[0]["id"], error["ticket"])
+
+    def test_what_is_kept_of_a_day(self):
+        nothing = dict(tickets=0, seconds=0, cash=0)
+        large = dict(day_tickets=20, day_seconds=28800, day_cash=10)
+        error, other = self.one(self.report()), dict(self.wanted("1") or self.of("1"))
+
+        def full(ticket, limits, used, errors=nothing, seconds=900, cash=0, again=False):
+            usage = ticket_start.Usage(self.c)
+            names = [f"error-{n}" for n in range(errors["tickets"])]
+            others = [*([ticket["id"]] if again else []), *(f"other-{n}" for n in range(used["tickets"]))][:used["tickets"] - len(names)]
+            usage.projects = {"docs": dict(used, tickets={*names, *others})}
+            usage.errors = {"docs": dict(errors, tickets=set(names))}
+            return usage.full(ticket, limits, seconds, cash)
+
+        for what, limits, used, more, stops in (
+                ("sixteen of twenty tickets are for everybody", large, dict(tickets=15), {}, False),
+                ("four are kept", large, dict(tickets=16), {}, True),
+                ("one of them is used", large, dict(tickets=16), dict(errors=dict(nothing, tickets=1)), False),
+                ("more than four are used", large, dict(tickets=19), dict(errors=dict(nothing, tickets=6)), False),
+                ("a ticket that began today is no further one", large, dict(tickets=16), dict(again=True), False),
+                ("a fifth of the time", large, dict(tickets=1, seconds=22140), {}, False),
+                ("no second more", large, dict(tickets=1, seconds=22141), {}, True),
+                ("errors worked already", large, dict(tickets=1, seconds=22141), dict(errors=dict(nothing, seconds=1)), False),
+                ("a fifth of the money", large, dict(tickets=1, cash=7), dict(cash=1), False),
+                ("no more of it", large, dict(tickets=1, cash=7.5), dict(cash=1), True),
+                ("errors cost something already", large, dict(tickets=1, cash=7.5), dict(cash=1, errors=dict(nothing, cash=0.5)), False),
+                ("what costs nothing takes none of it", large, dict(tickets=1, cash=9), {}, False),
+                ("in a short day there is time for one error", dict(large, day_seconds=3600), dict(tickets=1, seconds=1801), {}, True),
+                ("and for others until then", dict(large, day_seconds=3600), dict(tickets=1, seconds=1800), {}, False),
+                ("one of two tickets", dict(large, day_tickets=2), dict(tickets=1), {}, True),
+                ("the first one always starts", dict(large, day_tickets=1), {}, {}, False),
+                ("also when it needs the whole day", dict(large, day_seconds=900), {}, {}, False),
+                ("also after an error", dict(large, day_seconds=3600), dict(tickets=1, seconds=100),
+                 dict(errors=dict(nothing, tickets=1, seconds=100), seconds=3400), False),
+                ("also when it goes on", dict(large, day_seconds=1200), dict(tickets=1, seconds=300), dict(again=True), False)):
+            with self.subTest(what):
+                used = dict(nothing, **used)
+                self.assertEqual(full(other, limits, used, **more), stops)
+                self.assertFalse(full(error, limits, used, **{k: v for k, v in more.items() if k != "again"}))
+        # However much errors have used, nothing goes beyond what the owner allowed for the day.
+        for used, errors, more in ((dict(tickets=20), dict(tickets=6), {}), (dict(tickets=8, seconds=28000), dict(tickets=7, seconds=9000), {}),
+                                   (dict(tickets=8, cash=10), dict(tickets=7, cash=5), dict(cash=1))):
+            for ticket in (other, error):
+                self.assertTrue(full(ticket, large, dict(nothing, **used), dict(nothing, **errors), **more), (used, ticket["id"]))
+        # Nobody can report an error here any more, so nothing is kept.
+        route = self.c.need("route", "errors")
+        self.c.call("integrations.remove", dict(id="errors", expected=route["rev"]))
+        self.assertFalse(full(other, large, dict(nothing, tickets=19)))
+        self.assertNotIn("is kept", self.set()["effect"])
+
 
 def load_tests(*_):
     return unittest.TestSuite(Alone(name) for name in vars(Alone) if name.startswith("test_"))
