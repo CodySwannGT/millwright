@@ -60,6 +60,9 @@ assert login.read_text().startswith("login"), "no login"
 (home / ".claude/history").write_text(given["work"]["title"])
 (root / "began").write_text(given["work"]["title"])
 if does == "slow": time.sleep(60)
+if does == "half":
+    pathlib.Path("site/f1").write_text("half\n")
+    time.sleep(60)
 if does == "quota": sys.exit("usage limit reached")
 if does == "signed out": sys.exit("authentication failed")
 if does == "fail": sys.exit("no idea")
@@ -361,6 +364,30 @@ class Out(Sending):
                 t = self.c.need("ticket", f"one-{n}")
                 self.assertEqual((t["state"], work.counted(t), self.row()["away"]), ("suspended", 1, 0))
                 self.nothing_left()
+
+    def test_a_machine_that_is_gone_in_the_middle_loses_only_the_last_moments(self):
+        """The script comes from the factory, so the other machine needs no newer version for it."""
+        import worker_io
+        self.ticket()
+        self.does("half")
+        saved = self.root / "home/saved"
+
+        def stop():
+            until = time.monotonic() + 30
+            while not list(saved.glob("*[!w]")) and time.monotonic() < until:
+                time.sleep(.05)
+            self.does("edit")
+            for name in (self.far / "names").iterdir():
+                os.killpg(int(name.read_text()), signal.SIGKILL)
+        other = threading.Thread(target=stop)
+        other.start()
+        with mock.object(worker_io, "EVERY", 1):
+            self.lost("worker_lost")
+        other.join()
+        t = self.c.need("ticket", "one-1")
+        draft = self.c.need("checkpoint", t["checkpoint"])
+        self.assertEqual((self.c.read(draft["files"]["site/f1"][0]), t["sent_back"]), (b"half\n", True))
+        self.assertEqual(list(saved.iterdir()), [])
 
     def resting(self, *names):
         """These agents used up their limit here a moment ago."""
