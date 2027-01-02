@@ -24,6 +24,7 @@ WEEKS = 8
 KEEP = 30 * DAY
 LIMIT = 64 << 10
 CHECKS = 40
+FEWER = 8  # As many kinds of checks and steps are named as holding up a change or being done again.
 # Fewer than this in a week says more about those few changes than about the week.
 FEW = 3
 FAILED = {"failure", "timed_out", "startup_failure", "error"}
@@ -151,16 +152,19 @@ def read(source, ask, rest=None, at=None, spread=map):
             missing.append("older_weeks")
             break
         weeks.append(found)
-    scheduled = waits = None
+    scheduled = waits = again = None
     try:
         require(rest, "no_access")
-        scheduled, waits = _scheduled(rest, source["branch"]), _waits(rest, spread)
+        scheduled = _scheduled(rest, source["branch"])
+        runs = _runs(rest, spread)
+        waits, again = _waits(runs), _again(runs)
     except (Error, KeyError, TypeError, AttributeError, ValueError):
         missing += [name for name, value in (("scheduled_runs", scheduled), ("machine_wait", waits)) if value is None]
     if not all(week["whole"] for week in weeks):
         missing.append("some_checks")
     _rename(weeks, scheduled, waits)
-    return dict(summarize(weeks, scheduled, waits, at), not_read=missing)
+    found = dict(summarize(weeks, scheduled, waits, at), not_read=missing)
+    return found if again is None else dict(found, repeated_steps=again)
 
 
 def _scheduled(rest, branch):
@@ -170,13 +174,46 @@ def _scheduled(rest, branch):
     return [dict(check=row["name"], result=row["conclusion"], at=_stamp(row["created_at"])) for row in rows]
 
 
-def _waits(rest, spread):
-    """How long recent jobs waited for a machine once nothing else held them back."""
-    found = []
+def _runs(rest, spread):
+    """The jobs of a few recent runs, each with the branch and the person it ran for."""
     runs = rest("/actions/runs?status=success&exclude_pull_requests=true&per_page=10")["workflow_runs"]
     paths = [f"/actions/runs/{int(run['id'])}/attempts/{int(run['run_attempt'])}/jobs?per_page=100" for run in runs]
-    for page in spread(rest, paths):
-        for job in page["jobs"]:
+    return [(page["jobs"], {x for x in (run.get("head_branch"), _login(run.get("actor"))) if x})
+            for run, page in zip(runs, spread(rest, paths))]
+
+
+def _again(runs):
+    """Steps that several jobs of one run have under the same name, such as an installation. Whether they really do the
+    same is for whoever reads it: parts of one test run have a step of the same name too."""
+    found, seen = defaultdict(list), {}
+    for jobs, hide in runs:
+        steps = defaultdict(list)
+        for job in jobs:
+            for step in job.get("steps") or ():
+                start, end = _stamp(step.get("started_at")), _stamp(step.get("completed_at"))
+                name = str(step.get("name"))
+                # GitHub adds these to every job.
+                if (step.get("conclusion") == "success" and start and end and end > start
+                        and not re.match(r"(Set up|Complete) job$|(Initialize|Stop) containers$|(Pre|Post) ", name)):
+                    steps[name].append(end - start)
+        for name, times in steps.items():
+            seen[name] = seen.get(name, hide) & hide
+            if len(times) > 1:
+                found[name].append(times)
+    rows = []
+    for name, each in found.items():
+        seconds = median(x for times in each for x in times)
+        if seconds >= 10 and len(each) * 2 >= sum(any(s.get("name") == name for j in jobs for s in j.get("steps") or ())
+                                                  for jobs, _ in runs):
+            rows.append(dict(step=_clean(name, seen[name]), jobs=round(median(map(len, each))), minutes_each=_minutes(seconds)))
+    return sorted(rows, key=lambda r: (-r["jobs"] * r["minutes_each"], r["step"]))[:FEWER]
+
+
+def _waits(runs):
+    """How long recent jobs waited for a machine once nothing else held them back."""
+    found = []
+    for jobs, _ in runs:
+        for job in jobs:
             created, start, end = (_stamp(job.get(k)) for k in ("created_at", "started_at", "completed_at"))
             times = [t and datetime.fromtimestamp(t, timezone.utc) for t in (created, start, end)]
             if (job.get("conclusion") not in (None, "skipped") and created and start and start >= created
@@ -184,6 +221,16 @@ def _waits(rest, spread):
                 found.append(dict(check=_label(job.get("workflow_name"), job["name"]), wait=start - created))
     require(found, "unavailable")
     return found
+
+
+def _clean(name, hide=()):
+    text = " ".join(str(name).split())
+    for word in sorted(hide, key=len, reverse=True):
+        text = text.replace(word, "…")
+    text = re.sub(r"[^\s@]+@[^\s@]+\.[^\s@]+|(?<!\w)@[\w-]+|#\d+", "…", text)
+    if not text.isprintable() or delivery_checks.SECRET.search(text.encode(errors="replace")):
+        return "check " + digest(text)[:8]
+    return text[:120]
 
 
 def _rename(weeks, scheduled, waits):
@@ -198,13 +245,7 @@ def _rename(weeks, scheduled, waits):
             with_[row["check"]] = with_.get(row["check"], place["hide"]) & place["hide"]
 
     def clean(name):
-        text = " ".join(str(name).split())
-        for word in sorted(with_.get(name, ()), key=len, reverse=True):
-            text = text.replace(word, "…")
-        text = re.sub(r"[^\s@]+@[^\s@]+\.[^\s@]+|(?<!\w)@[\w-]+|#\d+", "…", text)
-        if not text.isprintable() or delivery_checks.SECRET.search(text.encode(errors="replace")):
-            return "check " + digest(text)[:8]
-        return text[:120]
+        return _clean(name, with_.get(name, ()))
 
     for place in places:
         for row in (row for rows in place.get("commits", [place.get("results")]) for row in rows):
@@ -228,6 +269,49 @@ def _wait(results):
             break
         last = max(last, end)
     return last - first
+
+
+def _kind(name):
+    """Parts of one run, or one test on several versions, are one kind of check. Faster parts only help together."""
+    return re.sub(r"(?<![A-Za-z\d])\d[\d.]*(?:\s*(?:/|of)\s*\d+)?", "…", name)
+
+
+def _held(results, until=None):
+    """What a commit waited for: how long each kind of check was the only one that ran, and how long nothing ran.
+
+    Only that time is saved when this kind takes no time at all. Beside a longer one it can be as fast as it likes."""
+    wait = _wait(results)
+    if not wait:
+        return None
+    first = min(r["created"] or r["start"] for r in results if r["start"] and r["end"])
+    end = first + wait if until is None else min(first + wait, until)
+    rows = [(_kind(r["check"]), r["start"], min(r["end"], end)) for r in results if r["start"] and r["end"] and r["start"] < end]
+    marks = sorted({first, end, *(t for _, *both in rows for t in both if first <= t <= end)})
+    alone, half = defaultdict(int), first + (end - first) / 2
+    for a, b in zip(marks, marks[1:]):
+        on = {kind for kind, start, stop in rows if start <= a and stop >= b}
+        if len(on) < 2:
+            alone[next(iter(on), None)] += b - a
+    spans = {kind: max(e for k, _, e in rows if k == kind) - min(s for k, s, _ in rows if k == kind) for kind in {k for k, *_ in rows}}
+    return dict(wait=end - first, alone=alone, spans=spans, late={kind for kind, _, stop in rows if stop > half})
+
+
+def _holding(commits, names):
+    """Sum up the recent commits. One that waited very much longer than usual, as for a person's yes, says nothing here."""
+    usual = median(c["wait"] for c in commits)
+    commits = [c for c in commits if c["wait"] <= 3 * usual]
+    n, rows = len(commits), []
+    for kind in {k for c in commits for k in c["spans"]}:
+        saves = sum(c["alone"].get(kind, 0) for c in commits) / n
+        late = sum(kind in c["late"] for c in commits) / n
+        if saves >= 6 or late >= .5:
+            members = names[kind]
+            rows.append(dict(check=kind if len(members) > 1 else next(iter(members)), parts=len(members), saves_minutes=_minutes(saves),
+                             minutes=_minutes(median(c["spans"][kind] for c in commits if kind in c["spans"])),
+                             runs_past_half=round(late, 2)))
+    rows.sort(key=lambda r: (-r["saves_minutes"], -r["runs_past_half"], -r["minutes"], r["check"]))
+    return dict(commits=n, wait_minutes=_minutes(sum(c["wait"] for c in commits) / n), checks=rows[:FEWER],
+                nothing_ran_minutes=_minutes(sum(c["alone"].get(None, 0) for c in commits) / n))
 
 
 def _slower(weeks):
@@ -268,10 +352,18 @@ def summarize(weeks, scheduled, waits, at):
     checks = defaultdict(lambda: dict(ran=0, failed=0, twice=0, merged=0, failing=0, early=0,
                                       times=[[] for _ in weeks]))
     changes, main = [[] for _ in weeks], defaultdict(list)
+    held, after, names = [[] for _ in weeks], [[] for _ in weeks], defaultdict(set)
     for n, week in enumerate(weeks):
         for change in week["changes"]:
-            for rows in change["commits"]:
+            for last, rows in enumerate(change["commits"], 1 - len(change["commits"])):
                 done = [r for r in rows if not r["scheduled"] and r["result"] in RAN]
+                # Nobody waits for what still runs after the merge.
+                if found := _held(done, None if last else change["merged"]):
+                    held[n].append(found)
+                for r in done:
+                    names[_kind(r["check"])].add(r["check"])
+                if not last and (ends := [r["end"] for r in done if r["end"] and r["end"] <= change["merged"]]):
+                    after[n].append(change["merged"] - max(ends))
                 for name, results in _by_check(done).items():
                     row = checks[name]
                     row["ran"] += len(results)
@@ -344,12 +436,15 @@ def summarize(weeks, scheduled, waits, at):
         elif share < .1 and any(row["what"] == "slower" for row in noticed):
             # Otherwise the first idea is to buy machines.
             noticed.append(dict(what="not_waiting_for_machines", check=None, minutes=machines["minutes"]))
+    lately = [n for n, week in enumerate(held) if len(week) >= FEW][-2:] or range(len(weeks))
+    lately = [[x for n in lately for x in rows[n]] for rows in (held, after)]
+    holding = dict(_holding(lately[0], names), after_checks_minutes=_minutes(median(lately[1])) if lately[1] else None) if lately[0] else None
     named = {row["check"] for row in noticed}
     result.sort(key=lambda r: (r["check"] not in named, -r.get("minutes", 0) * r["ran"], r["check"]))
     noticed.sort(key=lambda r: (NOTICED.index(r["what"]), r["check"] or ""))
     return dict(
         state="read", at=at, noticed=noticed[:CHECKS], enough=sum(len(week) >= FEW for week in changes) >= 3,
-        wait_minutes=_minutes(usual), machine_wait=machines, checks=result[:CHECKS],
+        wait_minutes=_minutes(usual), machine_wait=machines, waiting_for=holding, checks=result[:CHECKS],
         checks_left_out=max(0, len(result) - CHECKS),
         weeks=[dict(start=_day(week["start"]), merged=week["merged"], read=len(week["changes"]),
                     wait_minutes=_minutes(median(times)) if len(times) >= FEW else None)
@@ -507,7 +602,7 @@ def current(c, p):
 
 def status(c, p):
     """For the report: what was read, when, and what stood out."""
-    shown = ("state", "at", "why", "enough", "wait_minutes", "machine_wait", "noticed", "not_read")
+    shown = ("state", "at", "why", "enough", "wait_minutes", "machine_wait", "waiting_for", "noticed", "not_read")
     return {name: {k: row[k] for k in shown if row.get(k) is not None} for name, row in current(c, p).items()}
 
 
