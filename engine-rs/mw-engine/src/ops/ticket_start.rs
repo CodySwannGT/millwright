@@ -97,7 +97,7 @@ pub const NEXT: &[(&str, &str)] = &[
     ),
     (
         "start_day",
-        "tomorrow's allowance, or a higher limit with start.set",
+        "tomorrow's allowance, or a higher limit with start.set. Where a tool reports errors, a fifth of each day is kept for them",
     ),
     ("on_hold", "a different status in the tracker"),
     (
@@ -580,7 +580,16 @@ impl Default for Used {
 #[derive(Debug, Default)]
 pub struct Usage {
     projects: Option<HashMap<String, Used>>,
+    /// The part of it that went to reported errors.
+    errors: HashMap<String, Used>,
+    reported: Option<Vec<Value>>,
 }
+
+/// `USUAL`: the seconds a ticket asks for when nobody said otherwise.
+pub const USUAL: i64 = 900;
+/// `KEPT`: one part in five of each day stays free for errors that a tool reports, and at least
+/// enough for one of them.
+const KEPT: i64 = 5;
 
 impl Usage {
     pub fn new() -> Self {
@@ -599,13 +608,28 @@ impl Usage {
                 }
                 let key = py::hashable(at(&start, "project")?)
                     .map(|_| py::str(at(&start, "project").unwrap_or(&Value::Null)))?;
-                let row = found.entry(key).or_default();
+                let alert = is(&get(&start, "origin")?, "alert");
+                found.entry(key.clone()).or_default();
+                if alert {
+                    self.errors.entry(key.clone()).or_default();
+                }
+                let errors = &mut self.errors;
+                let mut rows = |f: &mut dyn FnMut(&mut Used) -> Result<(), Error>| {
+                    f(found.get_mut(&key).expect("made above"))?;
+                    if alert {
+                        f(errors.get_mut(&key).expect("made above"))?;
+                    }
+                    Ok::<(), Error>(())
+                };
                 // Reading a ticket takes time from the day, and is not another ticket.
                 if gt(at(&a, "started")?, &since)? && !py::within(&start, &json!("prepares"))? {
                     let ticket = at(&a, "ticket")?.clone();
-                    if !row.tickets.iter().any(|x| eq(x, &ticket)) {
-                        row.tickets.push(ticket);
-                    }
+                    rows(&mut |row| {
+                        if !row.tickets.iter().any(|x| eq(x, &ticket)) {
+                            row.tickets.push(ticket.clone());
+                        }
+                        Ok(())
+                    })?;
                 }
                 let end = if is(at(&a, "state")?, "active") {
                     work::ends(&a, &when)?
@@ -620,10 +644,13 @@ impl Usage {
                     } else {
                         work::worked(&py::merge(&a, json!({"ended": end})), &since)?
                     };
-                    row.seconds = py::add(&row.seconds, &part)?;
-                    let reservation = record_or(c, "reservation", at(&a, "id")?, json!({}))?;
-                    let debit = get_or(&reservation, "debit", json!({}))?;
-                    row.cash = py::add(&row.cash, &get_or(&debit, "cash", json!(0))?)?;
+                    rows(&mut |row| {
+                        row.seconds = py::add(&row.seconds, &part)?;
+                        let reservation = record_or(c, "reservation", at(&a, "id")?, json!({}))?;
+                        let debit = get_or(&reservation, "debit", json!({}))?;
+                        row.cash = py::add(&row.cash, &get_or(&debit, "cash", json!(0))?)?;
+                        Ok(())
+                    })?;
                 }
             }
             self.projects = Some(found);
@@ -634,6 +661,92 @@ impl Usage {
     pub fn of(&mut self, c: &Store, project: &Value) -> Result<Used, Error> {
         let key = py::str(project);
         Ok(self.projects(c)?.get(&key).cloned().unwrap_or_default())
+    }
+
+    /// `reported`: the projects for which a tool can report errors.
+    pub fn reported(&mut self, c: &Store) -> Result<&[Value], Error> {
+        if self.reported.is_none() {
+            let mut found = Vec::new();
+            for r in c.all("route")? {
+                if truthy(&get(&r, "enabled")?) && py::within(at(&r, "actions")?, &json!("intake"))?
+                {
+                    let project = at(&r, "project")?.clone();
+                    py::hashable(&project)?;
+                    if !found.iter().any(|x| eq(x, &project)) {
+                        found.push(project);
+                    }
+                }
+            }
+            self.reported = Some(found);
+        }
+        Ok(self.reported.as_deref().expect("filled above"))
+    }
+
+    /// `full(t, limits, seconds, cash, starts=True)`: whether the day has no room for this
+    /// ticket. Some of it is kept for reported errors, which cannot wait until tomorrow. The first
+    /// other ticket of a day always finds room, however small the limits are. What is done for a
+    /// ticket that runs already is no other ticket.
+    pub fn full(
+        &mut self,
+        c: &Store,
+        t: &Value,
+        limits: &Value,
+        seconds: &Value,
+        cash: &Value,
+        starts: bool,
+    ) -> Result<bool, Error> {
+        let project = at(t, "project")?;
+        let used = self.of(c, project)?;
+        let errors = self
+            .errors
+            .get(&py::str(project))
+            .cloned()
+            .unwrap_or_default();
+        let id = at(t, "id")?;
+        let others = used
+            .tickets
+            .iter()
+            .any(|x| !errors.tickets.iter().any(|e| eq(e, x)) && !eq(x, id));
+        let keeps = !truthy(&get(t, "episode")?) && others && {
+            let project = project.clone();
+            self.reported(c)?.iter().any(|x| eq(x, &project))
+        };
+        let mine = used.tickets.iter().any(|x| eq(x, id));
+        let rows = [
+            (
+                at(limits, "day_tickets")?,
+                json!(used.tickets.len()),
+                json!(i64::from(starts && !mine)),
+                json!(errors.tickets.len()),
+                json!(0),
+            ),
+            (
+                at(limits, "day_seconds")?,
+                used.seconds.clone(),
+                seconds.clone(),
+                errors.seconds.clone(),
+                json!(USUAL),
+            ),
+            (
+                at(limits, "day_cash")?,
+                used.cash.clone(),
+                cash.clone(),
+                errors.cash.clone(),
+                json!(0),
+            ),
+        ];
+        for (limit, spent, more, gone, least) in rows {
+            let kept = if keeps && truthy(&more) {
+                let part = py::truediv(limit, &json!(KEPT))?;
+                max_of(&json!(0), &py::sub(&max_of(&least, &part)?, &gone)?)?
+            } else {
+                json!(0)
+            };
+            if gt(&py::add(&spent, &more)?, &py::sub(limit, &kept)?)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -798,7 +911,7 @@ pub fn reasons(
     let limits = at(&rule, "limits")?.clone();
     let budget = get(t, "budget")?;
     let budget = if truthy(&budget) { budget } else { json!({}) };
-    let seconds = get_or(&budget, "seconds", json!(900))?;
+    let seconds = get_or(&budget, "seconds", json!(USUAL))?;
     let cash = get_or(&budget, "cash", json!(0))?;
     if !(number(&seconds) && number(&cash)) {
         let mut out = vec!["authorization".to_string()];
@@ -821,16 +934,7 @@ pub fn reasons(
             Some(u) => u,
             None => &mut own,
         };
-        let used = usage.of(c, at(p, "id")?)?;
-        let id = at(t, "id")?;
-        let count = used.tickets.len() + usize::from(!used.tickets.iter().any(|x| eq(x, id)));
-        if gt(&json!(count), at(&limits, "day_tickets")?)?
-            || gt(
-                &py::add(&used.seconds, &seconds)?,
-                at(&limits, "day_seconds")?,
-            )?
-            || gt(&py::add(&used.cash, &cash)?, at(&limits, "day_cash")?)?
-        {
+        if usage.full(c, t, &limits, &seconds, &cash, true)? {
             why.push("start_day".into());
         }
     }
@@ -1432,6 +1536,11 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
         let effect = if is(&tickets, "ask") {
             "Every ticket waits for an approval.".to_string()
         } else {
+            let kept = if Usage::new().reported(c)?.iter().any(|x| eq(x, &pid)) {
+                " A fifth of that is kept for errors that a tool reports."
+            } else {
+                ""
+            };
             let fills = if truthy(&get(&rule, "agent")?) {
                 if rule.get("look").is_some() {
                     " An agent fills in what a ticket leaves out."
@@ -1453,7 +1562,7 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
             };
             let issues = super::ticket_issue::effect(c, &get(&rule, "tell")?)?;
             format!(
-                "Tickets start without another approval: at most {} and {} seconds of work in 24 hours, {} in cash.{fills}{faster}{writes}{issues}",
+                "Tickets start without another approval: at most {} and {} seconds of work in 24 hours, {} in cash.{kept}{fills}{faster}{writes}{issues}",
                 py::str(at(most, "day_tickets")?),
                 py::str(at(most, "day_seconds")?),
                 py::str(at(most, "day_cash")?)
@@ -1526,5 +1635,325 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         show(c, a)
     } else {
         configure(c, a)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! test_error_reports.py's test_what_is_kept_of_a_day, on `Usage::full` alone.
+    use super::*;
+
+    /// `full(ticket, limits, used, errors, seconds, cash, again)` of the Python test: the day's
+    /// use is made up of named tickets, those of errors first.
+    #[allow(clippy::too_many_arguments)]
+    fn full(
+        c: &Store,
+        ticket: &Value,
+        limits: &Value,
+        used: &Value,
+        errors: &Value,
+        seconds: f64,
+        cash: f64,
+        again: bool,
+        reported: bool,
+    ) -> bool {
+        let count = |v: &Value| v["tickets"].as_u64().unwrap() as usize;
+        let names: Vec<Value> = (0..count(errors))
+            .map(|n| json!(format!("error-{n}")))
+            .collect();
+        let mut others: Vec<Value> = Vec::new();
+        if again {
+            others.push(ticket["id"].clone());
+        }
+        others.extend((0..count(used)).map(|n| json!(format!("other-{n}"))));
+        others.truncate(count(used).saturating_sub(names.len()));
+        let number = |v: &Value, k: &str| v[k].clone();
+        let mut projects = HashMap::new();
+        projects.insert(
+            "docs".to_string(),
+            Used {
+                tickets: names.iter().chain(&others).cloned().collect(),
+                seconds: number(used, "seconds"),
+                cash: number(used, "cash"),
+            },
+        );
+        let mut kept = HashMap::new();
+        kept.insert(
+            "docs".to_string(),
+            Used {
+                tickets: names,
+                seconds: number(errors, "seconds"),
+                cash: number(errors, "cash"),
+            },
+        );
+        let mut usage = Usage {
+            projects: Some(projects),
+            errors: kept,
+            reported: Some(if reported {
+                vec![json!("docs")]
+            } else {
+                vec![]
+            }),
+        };
+        let n = |x: f64| {
+            if x.fract() == 0.0 {
+                json!(x as i64)
+            } else {
+                json!(x)
+            }
+        };
+        usage
+            .full(c, ticket, limits, &n(seconds), &n(cash), true)
+            .unwrap()
+    }
+
+    /// What a case says, its limits, the day's use, what errors used of it, the ticket's seconds
+    /// and cash, whether it began today already, and whether the day is full for it.
+    type Case = (&'static str, Value, Value, Value, f64, f64, bool, bool);
+
+    #[test]
+    fn what_is_kept_of_a_day() {
+        let (_home, c) = super::super::testkit::store(&json!([]), &json!([]), &json!([]), 4);
+        let nothing = json!({"tickets": 0, "seconds": 0, "cash": 0});
+        let large = json!({"day_tickets": 20, "day_seconds": 28800, "day_cash": 10});
+        let error = json!({"id": "MW-e", "project": "docs", "episode": "ep-1"});
+        let other = json!({"id": "MW-o", "project": "docs"});
+        let with = |base: &Value, more: Value| py::merge(base, more);
+        let cases: Vec<Case> = vec![
+            (
+                "sixteen of twenty tickets are for everybody",
+                large.clone(),
+                json!({"tickets": 15}),
+                nothing.clone(),
+                900.0,
+                0.0,
+                false,
+                false,
+            ),
+            (
+                "four are kept",
+                large.clone(),
+                json!({"tickets": 16}),
+                nothing.clone(),
+                900.0,
+                0.0,
+                false,
+                true,
+            ),
+            (
+                "one of them is used",
+                large.clone(),
+                json!({"tickets": 16}),
+                with(&nothing, json!({"tickets": 1})),
+                900.0,
+                0.0,
+                false,
+                false,
+            ),
+            (
+                "more than four are used",
+                large.clone(),
+                json!({"tickets": 19}),
+                with(&nothing, json!({"tickets": 6})),
+                900.0,
+                0.0,
+                false,
+                false,
+            ),
+            (
+                "a ticket that began today is no further one",
+                large.clone(),
+                json!({"tickets": 16}),
+                nothing.clone(),
+                900.0,
+                0.0,
+                true,
+                false,
+            ),
+            (
+                "a fifth of the time",
+                large.clone(),
+                json!({"tickets": 1, "seconds": 22140}),
+                nothing.clone(),
+                900.0,
+                0.0,
+                false,
+                false,
+            ),
+            (
+                "no second more",
+                large.clone(),
+                json!({"tickets": 1, "seconds": 22141}),
+                nothing.clone(),
+                900.0,
+                0.0,
+                false,
+                true,
+            ),
+            (
+                "errors worked already",
+                large.clone(),
+                json!({"tickets": 1, "seconds": 22141}),
+                with(&nothing, json!({"seconds": 1})),
+                900.0,
+                0.0,
+                false,
+                false,
+            ),
+            (
+                "a fifth of the money",
+                large.clone(),
+                json!({"tickets": 1, "cash": 7}),
+                nothing.clone(),
+                900.0,
+                1.0,
+                false,
+                false,
+            ),
+            (
+                "no more of it",
+                large.clone(),
+                json!({"tickets": 1, "cash": 7.5}),
+                nothing.clone(),
+                900.0,
+                1.0,
+                false,
+                true,
+            ),
+            (
+                "errors cost something already",
+                large.clone(),
+                json!({"tickets": 1, "cash": 7.5}),
+                with(&nothing, json!({"cash": 0.5})),
+                900.0,
+                1.0,
+                false,
+                false,
+            ),
+            (
+                "what costs nothing takes none of it",
+                large.clone(),
+                json!({"tickets": 1, "cash": 9}),
+                nothing.clone(),
+                900.0,
+                0.0,
+                false,
+                false,
+            ),
+            (
+                "in a short day there is time for one error",
+                with(&large, json!({"day_seconds": 3600})),
+                json!({"tickets": 1, "seconds": 1801}),
+                nothing.clone(),
+                900.0,
+                0.0,
+                false,
+                true,
+            ),
+            (
+                "and for others until then",
+                with(&large, json!({"day_seconds": 3600})),
+                json!({"tickets": 1, "seconds": 1800}),
+                nothing.clone(),
+                900.0,
+                0.0,
+                false,
+                false,
+            ),
+            (
+                "one of two tickets",
+                with(&large, json!({"day_tickets": 2})),
+                json!({"tickets": 1}),
+                nothing.clone(),
+                900.0,
+                0.0,
+                false,
+                true,
+            ),
+            (
+                "the first one always starts",
+                with(&large, json!({"day_tickets": 1})),
+                json!({}),
+                nothing.clone(),
+                900.0,
+                0.0,
+                false,
+                false,
+            ),
+            (
+                "also when it needs the whole day",
+                with(&large, json!({"day_seconds": 900})),
+                json!({}),
+                nothing.clone(),
+                900.0,
+                0.0,
+                false,
+                false,
+            ),
+            (
+                "also after an error",
+                with(&large, json!({"day_seconds": 3600})),
+                json!({"tickets": 1, "seconds": 100}),
+                with(&nothing, json!({"tickets": 1, "seconds": 100})),
+                3400.0,
+                0.0,
+                false,
+                false,
+            ),
+            (
+                "also when it goes on",
+                with(&large, json!({"day_seconds": 1200})),
+                json!({"tickets": 1, "seconds": 300}),
+                nothing.clone(),
+                900.0,
+                0.0,
+                true,
+                false,
+            ),
+        ];
+        for (what, limits, used, errors, seconds, cash, again, stops) in cases {
+            let used = with(&nothing, used);
+            assert_eq!(
+                full(
+                    &c, &other, &limits, &used, &errors, seconds, cash, again, true
+                ),
+                stops,
+                "{what}"
+            );
+            assert!(
+                !full(
+                    &c, &error, &limits, &used, &errors, seconds, cash, false, true
+                ),
+                "{what}: the error"
+            );
+        }
+        // However much errors have used, nothing goes beyond what the owner allowed for the day.
+        for (used, errors, cash) in [
+            (json!({"tickets": 20}), json!({"tickets": 6}), 0.0),
+            (
+                json!({"tickets": 8, "seconds": 28000}),
+                json!({"tickets": 7, "seconds": 9000}),
+                0.0,
+            ),
+            (
+                json!({"tickets": 8, "cash": 10}),
+                json!({"tickets": 7, "cash": 5}),
+                1.0,
+            ),
+        ] {
+            for ticket in [&other, &error] {
+                let (used, errors) = (with(&nothing, used.clone()), with(&nothing, errors.clone()));
+                assert!(
+                    full(&c, ticket, &large, &used, &errors, 900.0, cash, false, true),
+                    "{used} {}",
+                    ticket["id"]
+                );
+            }
+        }
+        // Nobody can report an error here any more, so nothing is kept.
+        let used = with(&nothing, json!({"tickets": 19}));
+        assert!(!full(
+            &c, &other, &large, &used, &nothing, 900.0, 0.0, false, false
+        ));
     }
 }

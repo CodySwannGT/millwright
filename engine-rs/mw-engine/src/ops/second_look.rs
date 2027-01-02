@@ -348,13 +348,8 @@ fn ask(
     agent: &Value,
 ) -> Result<Map<String, Value>, Error> {
     let project = at(t, "project")?.clone();
-    let used = ticket_start::Usage::new().of(c, &project)?.seconds;
-    let most = at(
-        at(&c.need_id(ticket_start::KIND, &project)?, "limits")?,
-        "day_seconds",
-    )?
-    .clone();
-    if py::lt(&most, &py::add(&used, at(agent, "seconds")?)?)? {
+    let limits = at(&c.need_id(ticket_start::KIND, &project)?, "limits")?.clone();
+    if ticket_start::Usage::new().full(c, t, &limits, at(agent, "seconds")?, &json!(0), false)? {
         let mut out = Map::new();
         out.insert("state".into(), s(NOT));
         out.insert("why".into(), s("start_day"));
