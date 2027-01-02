@@ -310,8 +310,9 @@ def bind(c, app):
     base = dict(project=app["project"], github_app=ident, enabled=app["enabled"])
     git = sorted(set(actions) & {"fetch", "publish"}) if app["enabled"] else []
     if git or c.get("git_remote", ident):
+        ended = {} if git or not c.get("git_remote", ident).get("ended") else {"ended": True}  # Only these rights connect it again.
         c.put("git_remote", ident, dict(base, repo=app["repo"], actions=git,
-              url="https://github.com/" + app["repository"] + ".git"))
+              url="https://github.com/" + app["repository"] + ".git", **ended))
     names = {"issues": "issue", "publish": "pr", "sync": "sync"}
     enabled = sorted(names[k] for k in actions if k in names) if app["enabled"] else []
     if enabled or c.get("route", ident):
