@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.76", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-477", "title": "A release no longer fails by chance when its Linux check finishes late", "body": "Nothing changes for factories. A release's Mac tests hold a few modules back until the Linux check has finished, and its proof then requires them to start at least 10 seconds after it. The wait was measured on a different clock than the proof, which could refuse a good build and cost a rebuild. It is now measured on the proof's own terms."},
+        {"id": "pr-476", "title": "Each release's Linux tests also run on GitHub", "body": "Nothing changes for factories. A new workflow builds the release's Linux package in the release's image and runs all of its Linux cases there, without network, keeping the raw transcript. Nothing in the release reads the result yet: it is compared with the release's own Linux check first."}
+      ]
+    },
+    {
       "version":"1.40.75", "date":"2027-01-02",
       "audience":"operators",
       "changes":[
