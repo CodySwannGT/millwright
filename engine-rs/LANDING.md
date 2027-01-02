@@ -123,10 +123,13 @@ run on `rust/scripts` (`Build and smoke test` waits for the slowest stage) and a
 A landing PR carries stages 1 to N, so release N adds the time of its slowest stage, the first.
 
 The jobs run only for branches named `rust/...`, `landing/...` or `all-tests/rust-...` and for pull
-requests from `rust/` and `landing/` branches (`stage-list`'s condition). Main's other pull requests
-skip them, and `Build and smoke test`, one of main's two required checks, accepts the skip only when
-the list itself was skipped. So they never slow an ordinary pull request, and landing PRs are opened
-from `landing/N-GROUP` branches. The jobs go with the Python engine (#234 step 6).
+requests from `rust/` and `landing/` branches. `stage-list` runs for every change, in seconds, and
+says whether they run (`run`); the stage jobs follow it. `Build and smoke test`, one of main's two
+required checks, needs every job, `stage-list` included, to pass. It accepts skipped stage jobs only
+where `stage-list` passed and said they do not run, and on the Rust branches a failed, cancelled or
+skipped stage fails it. `.github/test_verify_needs.py` tests that rule in every Checks run. So the
+stages never slow an ordinary pull request, and landing PRs are opened from `landing/N-GROUP`
+branches. The jobs go with the Python engine (#234 step 6).
 
 ## The releases
 

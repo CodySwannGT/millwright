@@ -46,6 +46,8 @@ jobs:
           persist-credentials: false
       - name: Prove that a lost test is stopped
         run: python3 -IB .github/test_kept_tests.py -v
+      - name: Test the rule that Build and smoke test applies to the jobs it needs
+        run: python3 -IB .github/test_verify_needs.py -v
       - name: Require every test that an earlier version had
         run: python3 -IB .github/kept_tests.py
   source:
@@ -106,26 +108,33 @@ jobs:
     # The landing stages this tree carries (engine-rs/LANDING.md): every group of engine-rs/landing.json up to the
     # one engine-rs/stage names. Each is a configuration that a release of the series ships.
     name: Landing stages
-    # Only for the Rust engine's branch and the landing series' pull requests: main's other pull requests skip it.
-    if: >-
-      startsWith(github.head_ref, 'rust/') || startsWith(github.head_ref, 'landing/') ||
-      startsWith(github.ref_name, 'rust/') || startsWith(github.ref_name, 'landing/') ||
-      startsWith(github.ref_name, 'all-tests/rust-')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      run: ${{ steps.list.outputs.run }}
       stages: ${{ steps.list.outputs.stages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The stages run only for the Rust engine's branches and the landing series' pull requests. Main's other
+      # pull requests skip them, and `verify` requires them exactly when this says they run.
       - id: list
-        run: echo "stages=$(python3 -IB engine-rs/tools/stages.py list)" >> "$GITHUB_OUTPUT"
+        env:
+          RUN: >-
+            ${{ startsWith(github.head_ref, 'rust/') || startsWith(github.head_ref, 'landing/') ||
+            startsWith(github.ref_name, 'rust/') || startsWith(github.ref_name, 'landing/') ||
+            startsWith(github.ref_name, 'all-tests/rust-') }}
+        run: |
+          case "$RUN" in true|false) ;; *) exit 1 ;; esac
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+          echo "stages=$(python3 -IB engine-rs/tools/stages.py list)" >> "$GITHUB_OUTPUT"
   stages:
     # Every shadow fixture, the binary's engine tests and the Python differentials, against the build of each stage,
     # and each entry point the stage leaves off against the published binary (engine-rs/tools/stages.py).
     name: Landing stage ${{ matrix.stage }}
     needs: stage-list
+    if: needs.stage-list.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -365,12 +374,13 @@ jobs:
       - name: Require that every job it needs has passed
         env:
           NEEDS: ${{ toJSON(needs) }}
+          STAGES: ${{ needs.stage-list.outputs.run }}
         run: |
           jq -r 'to_entries[] | .key + ": " + .value.result' <<<"$NEEDS"
-          # Only the landing stages may be skipped, and only when their list was: they run for the Rust engine's
-          # branches alone (stage-list).
-          jq -e '(to_entries | all(.value.result == "success" or ((.key == "stages" or .key == "stage-list") and .value.result == "skipped")))
-                 and (.["stage-list"].result == "skipped" or .stages.result == "success")' <<<"$NEEDS"
+          # Every job must pass. Only the landing stages may be skipped, and only where stage-list, which passed,
+          # says they do not run: on main's other pull requests. tests/test_verify_needs.py tests this rule.
+          jq -e --arg stages "$STAGES" 'to_entries | all(.value.result == "success"
+            or (.key == "stages" and .value.result == "skipped" and $stages == "false"))' <<<"$NEEDS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

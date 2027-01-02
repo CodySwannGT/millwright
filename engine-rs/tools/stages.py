@@ -294,7 +294,8 @@ def backups(stage, current):
             fresh = home_at(tmp / f"{maker}-by-{reader}")
             rpc(binaries[reader], fresh, "setup")
             rpc(binaries[reader], fresh, "restore", file=str(archive), identity=str(key), sha256=made["sha256"])
-            missing = set(rows(source)) - set(rows(fresh))
+            # The backup's own receipt is stored after the archive is sealed, so no archive holds it.
+            missing = set(rows(source)) - set(rows(fresh)) - {("backup", made["id"])}
             if missing or ("profile", "kept") not in rows(fresh):
                 raise AssertionError(f"{maker}'s archive restored by {reader} lacks {sorted(missing)}")
             print(f"An archive of stage {maker} restored with stage {reader}", flush=True)
