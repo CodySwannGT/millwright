@@ -208,47 +208,6 @@ pub fn hex(v: &Value, n: usize) -> bool {
 
 // ---- GitHub requests ------------------------------------------------------------------------
 
-/// Canned replies for unit tests, in place of `github_app.api`, as `vectors/gen_github_actions.py`
-/// gives them to Python: a missing reply is `github_unreachable`.
-#[cfg(test)]
-pub mod fake {
-    use serde_json::Value;
-    use std::cell::RefCell;
-    use std::collections::HashMap;
-
-    thread_local! {
-        pub static REPLIES: RefCell<HashMap<String, Vec<Value>>> = RefCell::new(HashMap::new());
-        pub static CALLS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
-    }
-
-    pub fn reply(
-        method: &str,
-        path: &str,
-        permissions: &Value,
-        body: Option<&Value>,
-    ) -> Option<Value> {
-        CALLS.with(|c| {
-            c.borrow_mut().push(serde_json::json!([
-                method,
-                path,
-                permissions,
-                body.cloned().unwrap_or(Value::Null)
-            ]))
-        });
-        REPLIES.with(|r| {
-            let mut r = r.borrow_mut();
-            let Some(queue) = r.get_mut(&format!("{method} {path}")) else {
-                return Some(serde_json::json!({"error": "github_unreachable"}));
-            };
-            if queue.len() > 1 {
-                Some(queue.remove(0))
-            } else {
-                queue.first().cloned()
-            }
-        })
-    }
-}
-
 /// `github_app.api(c, app, method, path, permissions, body)`.
 pub fn api(
     c: &mut Store,
@@ -1710,6 +1669,47 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         )?;
     }
     reconcile(c, &app, &effect, &changes)
+}
+
+/// Canned replies for unit tests, in place of `github_app.api`, as `vectors/gen_github_actions.py`
+/// gives them to Python: a missing reply is `github_unreachable`.
+#[cfg(test)]
+pub mod fake {
+    use serde_json::Value;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    thread_local! {
+        pub static REPLIES: RefCell<HashMap<String, Vec<Value>>> = RefCell::new(HashMap::new());
+        pub static CALLS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub fn reply(
+        method: &str,
+        path: &str,
+        permissions: &Value,
+        body: Option<&Value>,
+    ) -> Option<Value> {
+        CALLS.with(|c| {
+            c.borrow_mut().push(serde_json::json!([
+                method,
+                path,
+                permissions,
+                body.cloned().unwrap_or(Value::Null)
+            ]))
+        });
+        REPLIES.with(|r| {
+            let mut r = r.borrow_mut();
+            let Some(queue) = r.get_mut(&format!("{method} {path}")) else {
+                return Some(serde_json::json!({"error": "github_unreachable"}));
+            };
+            if queue.len() > 1 {
+                Some(queue.remove(0))
+            } else {
+                queue.first().cloned()
+            }
+        })
+    }
 }
 
 #[cfg(test)]
