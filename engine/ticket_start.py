@@ -218,17 +218,18 @@ class Usage:
     def of(self, project):
         return self.projects.get(project, dict(tickets=set(), seconds=0, cash=0))
 
-    def full(self, t, limits, seconds, cash):
+    def full(self, t, limits, seconds, cash, starts=True):
         """Whether the day has no room for this ticket. Some of it is kept for reported errors, which cannot wait until tomorrow.
 
-        The first other ticket of a day always finds room, however small the limits are.
+        The first other ticket of a day always finds room, however small the limits are. What is done for a ticket that runs
+        already is no other ticket.
         """
         used = self.of(t["project"])
         errors = self.errors.get(t["project"], dict(tickets=set(), seconds=0, cash=0))
         others = used["tickets"] - errors["tickets"] - {t["id"]}
         keeps = not t.get("episode") and others and t["project"] in self.reported
         for limit, spent, more, gone, least in (
-                (limits["day_tickets"], len(used["tickets"]), int(t["id"] not in used["tickets"]), len(errors["tickets"]), 0),
+                (limits["day_tickets"], len(used["tickets"]), int(starts and t["id"] not in used["tickets"]), len(errors["tickets"]), 0),
                 (limits["day_seconds"], used["seconds"], seconds, errors["seconds"], USUAL),
                 (limits["day_cash"], used["cash"], cash, errors["cash"], 0)):
             kept = max(0, max(least, limit / KEPT) - gone) if keeps and more else 0
@@ -323,7 +324,7 @@ def reasons(c, p, t, *, admit=True, usage=None, rule=None):
 def evidence(c, t):
     """Kept with the attempt: whose yes this work relied on."""
     if isinstance(t.get("consultation"), dict) and "prepares" in t["consultation"]:
-        return dict(start=dict(project=t["project"], prepares=t["consultation"]["prepares"]))
+        return dict(start={"project": t["project"], **{k: t["consultation"][k] for k in ("prepares", "judges") if k in t["consultation"]}})
     if t.get("authorized"):
         return {}
     rule = active(c, t["project"])
@@ -436,6 +437,11 @@ def filling(c, project):
     return ticket_prepare.summary(c, project)
 
 
+def looked(c, project):
+    import second_look
+    return second_look.summary(c, project)
+
+
 def voice(c, project):
     import ticket_voice
     return ticket_voice.summary(c, project)
@@ -468,14 +474,14 @@ def show(c, a):
                 **{k: rule[k] for k in NAMES}, agents=crew(c, p),
                 last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
                 now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None,
-                stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]),
+                stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]), look=looked(c, p["id"]),
                 tell=rule.get("tell"), on_the_tickets=voice(c, p["id"]), people=people(c, p["id"]),
                 warnings=voice_warnings(c, p["id"], rule), meaning=NEXT)
 
 
 def configure(c, a):
     require(c.actor == c.role == "owner", "denied")
-    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "tell", "approve", *NAMES}, "invalid_start")
+    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "look", "tell", "approve", *NAMES}, "invalid_start")
     p = c.need("project", a["project"])
     before = c.get(KIND, p["id"], {})
     require(type(a.get("expected")) is int and a["expected"] == before.get("rev", 0), "stale_revision")
@@ -491,6 +497,9 @@ def configure(c, a):
         rule["agent"] = ticket_prepare.validate(c, p["id"], agent)
     elif agent:
         rule["agent"] = agent  # Kept for when tickets may start again. It is checked then.
+    require(type(a.get("look", True)) is bool, "invalid_start", "look takes true or false.")
+    if not a.get("look", before.get("look", True)):
+        rule["look"] = False
     tell = a["tell"] if "tell" in a else before.get("tell")
     if tell and ("tell" in a or a["tickets"] != "ask"):
         import ticket_voice
@@ -530,7 +539,8 @@ def configure(c, a):
                     f"Tickets start without another approval: at most {most['day_tickets']} and "
                     f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash." +
                     (" A fifth of that is kept for errors that a tool reports." if p["id"] in Usage(c).reported else "") +
-                    (" An agent fills in what a ticket leaves out." if rule.get("agent") else
+                    (" An agent fills in what a ticket leaves out" + (
+                        "." if "look" in rule else ", and looks at every finished change before it goes out.") if rule.get("agent") else
                      " A ticket that leaves something out waits for somebody to add it.") +
                     (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else "") +
                     issues(c, rule.get("tell")))

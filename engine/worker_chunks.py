@@ -132,7 +132,7 @@ def checkout(c, a):
     limit = min(maximum, x["route"]["limits"]["storage"])
     w = c.call("git.prepare", dict(ticket=ticket["id"], attempt=x["id"], chunk_limit=limit))
     if ticket.get("checkpoint"):
-        agents.restore(c, ticket, w)
+        work.goes_on(c, ticket, w)
     raw = inventory(w, limit)
     peak = economy.check_storage(c, x["id"], w["paths"])
     require(peak + len(raw) <= x["route"]["limits"]["storage"], "storage_budget")

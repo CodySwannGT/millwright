@@ -563,6 +563,7 @@ def brief(c, t, role):
     import checkpoint_context
     import feedback
     import intake_words
+    import second_look
     import ticket_investigation
     import ticket_prepare
     import ticket_refinement
@@ -615,6 +616,7 @@ def brief(c, t, role):
         pins=current_pins,
         **checkpoint_context.external_wait(c, t, current_pins),
         **ticket_prepare.notes(c, t),
+        **second_look.notes(c, t),
         knowledge=ctx,
         quality=c.get("quality_intake", t["project"]),
         constraints="Only edit permitted project files. No deployment, external requests or privilege changes.",

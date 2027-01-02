@@ -162,7 +162,7 @@ millwright notes draft --project visits
 millwright release stop --project visits
 ```
 
-New tickets wait for the owner's approval, or [start by themselves](docs/ticket-start.md) within limits the owner sets once. See [ticket refinement](docs/ticket-refinement.md) for rough requests. The agent identifies what would prove each outcome before the factory assigns work.
+New tickets wait for the owner's approval, or [start by themselves](docs/ticket-start.md) within limits the owner sets once. Then [another agent looks at every finished change](docs/ticket-start.md#another-agent-looks-at-every-finished-change) before it goes out. See [ticket refinement](docs/ticket-refinement.md) for rough requests. The agent identifies what would prove each outcome before the factory assigns work.
 
 The first change fails the independent decline case. The second preserves the booking and releases. A successful RPC can contain a failed test or a suspended ticket. Read the state. For unattended execution, replace both run commands with `millwright configure --expected 2 --autonomous true` followed by `millwright serve` under supervision. This revision applies to the new example configuration above. Use `millwright status` to find the current revision elsewhere. Stop the service before removing the lab. Use `millwright --help` to discover operations.
 
