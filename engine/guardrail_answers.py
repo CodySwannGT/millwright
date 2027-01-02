@@ -741,7 +741,8 @@ def _pipeline(c, p, offer, checks, alone=False):
                    "itself compares later how long changes wait. It must not cost more: all machines together take about as long "
                    "as before. If it cannot be done that way, stop and say so."
                    + (f" The code host does not let the factory change {shut}. Leave these files as they are. If it cannot be "
-                      "done without them, stop and say so." if shut else "") if alone else
+                      "done without them, stop and say so." if shut else
+                      " Name each file of the pipeline that changes in the scope of the ticket.") if alone else
                    "If the code host does not let the factory change pipeline files, hand the finished change to a person. "
                    "Do not ask for wider access."))
         shows = ["Name every check that ran before a release earlier and say when each one runs now",

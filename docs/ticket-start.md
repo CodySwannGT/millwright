@@ -168,12 +168,29 @@ Every change waits for the project's own checks, and they get slower with time. 
 - **There is one at a time**, within the limits for all tickets. The next one comes when the last one was measured or dropped.
 - **Another agent has to find that as much is checked as before.** The easiest way to make checks faster is to check less. So such a change does not go out when nobody could look at it, when the other agent could not tell, or when a part of the change was not shown to it, for example because it is too long. A file that could not be shown counts as well once the change names it, such as a script that runs from now on. The finding names that part. That also holds for an offer with `"effect":"same"` that you picked, unless you approved its ticket or there is no such look in this project.
 - **One gap is known.** When a change reaches a file through a folder, a wildcard or a name that is put together from pieces, and that file could not be shown, the factory does not notice. Only the other agent can. It gets the names of such files. When they are more than 64 KiB, those in a folder or of a kind that the change names come first, and all of them are in a list that it can search. A [proof with planted faults](https://github.com/CodySwannGT/millwright/issues/458) is to close this.
-- **What would need a person is dropped.** That is so when a question comes up, when an agent says that it may cost money or do harm, when the tries are used up, when another agent twice in a row could not tell whether as much is checked, when nothing came of it in 14 days, and when GitHub does not let the factory change the files. The last one applies to everything under `.github/workflows` in a repository that the factory publishes through [its GitHub App](factory-github.md). `start.show` names what was dropped and why. It is not picked again.
+- **What would need a person is dropped.** That is so when a question comes up, when an agent says that it may cost money or do harm, when the tries are used up, when another agent twice in a row could not tell whether as much is checked, when nothing came of it in 14 days, and when GitHub does not let the factory change the files. The last one applies to everything under `.github/workflows` in a repository that the factory publishes through [its GitHub App](factory-github.md), until you [allow it](#let-agents-change-the-pipeline). `start.show` names what was dropped and why. It is not picked again.
 - **Later it looks whether that was worth it.** It compares how long changes waited in the weeks before and after, as [the code host tells it](guardrails.md#look-report-offer). A change is worth it when it saves more waiting in four weeks than the time agents worked on it. In a private repository it is not worth it when machines now work at least a fifth longer for a change than before, because that can cost money. Then an agent looks at once for what brings it down again. When the last two were not worth it, the factory stops picking until changes wait one and a half times as long as after the last one.
 
 `faster_checks` in `start.show` has all of this: whether it is on and otherwise why not, the last five picks with the minutes `before` and `after`, the same for the machines under `machine_minutes`, and what was left for a person. `not known` there means that the code host did not say. It does not mean that it cost nothing. Another cause can make checks slower or faster in the same weeks. So the numbers say whether to go on, and do not prove what one change did.
 
 Set `"faster_checks":false` in `start.set` to go without it. A pick that nobody works on is then dropped.
+
+## Let agents change the pipeline
+
+Most of what makes slow checks faster is in the files that say how the project is built, checked and released. Whoever changes them can change what is checked and what gets which credentials. So GitHub does not let the factory's App change anything under `.github/workflows` without a right of its own, and the factory does not ask for it. An agent can prepare such a change, and a person has to bring it in.
+
+You can allow it for a project. It is off until you do. It takes two steps, so that neither of the two alone opens it:
+
+1. Add `pipeline` to the `actions` of [the connection](factory-github.md#choose-the-work), and accept the new right of the App on GitHub.
+2. Set `"pipeline":true` in `start.set` and approve the preview. It needs an `agent` and `look`, and does not work with `"tickets":"ask"` or the level `regulated`.
+
+- **Only for a ticket that names such files.** Its scope has to say `web/.github/workflows/ci.yml` or `web/.github/workflows/*`. A wider one, such as `web/*`, is not enough. All other changes are sent without this right.
+- **Never without the look of another agent,** also when you approved the ticket yourself. The agent is told to look whether each check for security, payments and sign-in still runs as early and as often, and whether anything gets a credential or a right that it did not have. When it finds a fault or cannot tell, the change does not go out.
+- **Turning it off works at once.** `"pipeline":false` also stops a change that is already finished or has an open pull request. It is then sent or merged only by a person. When you turn `look` off, this goes off with it and does not come back by itself.
+
+`pipeline` in `start.show` says whether it is on and otherwise why not. `closed` lists the files that the factory cannot send, and `right_missing` the repositories where only the right on GitHub is missing. A change that is held back for one of these reasons ends in `pipeline_closed`, and the answer names the reason.
+
+Only GitHub has this special right. Where the factory publishes through a connection of another kind, that connection decides what it accepts.
 
 ## Ask and report on the ticket itself
 
@@ -269,7 +286,7 @@ An older version ignores the record. After a rollback every ticket needs its own
 
 An issue that the factory opened stays connected to its ticket after a rollback, as long as the list was read once since. One that was opened in the last minutes before it, and not read yet, arrives there as a second ticket, and both may start. Cancel one of the two. An issue that began in a `hold` status waits in an older version, and afterwards too, until somebody moves it. An older version does not know `open` in `tell`: name `tell` without it when you change the setting there.
 
-An older version does not look at finished changes. A look that runs during the switch is withdrawn there, and its change goes on without it. `look` is forgotten when the setting is changed there. After the next update it is on again until you set it anew. `faster_checks` is forgotten in the same way, but then it stays off until you approve `start.set` again.
+An older version does not look at finished changes. A look that runs during the switch is withdrawn there, and its change goes on without it. `look` is forgotten when the setting is changed there. After the next update it is on again until you set it anew. `faster_checks` and `pipeline` are forgotten in the same way, but then they stay off until you approve `start.set` again.
 
 What the factory picked to make checks faster is in a record of kind `faster_checks`, and its ticket has `keeps_checks`. An older version picks nothing and finishes what was picked before. It does not insist on a look at it. After the next update the factory goes on from its record.
 

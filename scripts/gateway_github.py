@@ -15,7 +15,7 @@ from factory_common import Invalid, encode, require, run, unique, valid
 BAD = "invalid_github_app"
 DENIED = "github_app_denied"
 MAXIMUM = dict(contents="write", issues="write", pull_requests="write", checks="read",
-               statuses="read", actions="read")
+               statuses="read", actions="read", workflows="write")
 IDS = {"app_id", "installation_id", "repository_id"}
 
 
@@ -25,8 +25,14 @@ def _subset(requested, maximum):
         k in maximum and v in ("read", maximum[k]) for k, v in requested.items())
 
 
+def _sends(permissions):
+    """The right to change pipeline files is only for a connection that sends changes out anyway."""
+    return "workflows" not in permissions or permissions.get("contents") == permissions.get("pull_requests") == "write"
+
+
 def installation_allows(installation, operations):
-    return _subset(installation, MAXIMUM) and _subset(operations, installation)
+    return (_subset(installation, MAXIMUM) and _subset(operations, installation)
+            and _sends(installation) and _sends(operations))
 
 
 def validate(github):

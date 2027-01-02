@@ -691,8 +691,147 @@ class Worth(Case):
         self.assertEqual(len(self.turn()), 2)
 
 
+class Pipeline(Case):
+    """An owner can let agents change how the project is built, checked and released. Until then GitHub keeps them from it."""
+
+    def setUp(self):
+        super().setUp()
+        self.remote = self.c.put("git_remote", "app", dict(project="docs", repo="site", url="https://github.com/a/b.git", github_app="app",
+                                                           enabled=True, actions=["fetch", "publish"]))
+        self.app()
+        self.set(**self.setting(), pipeline=True)
+
+    def app(self, *more, enabled=True):
+        actions = ["fetch", "publish", *(more or ["pipeline"])]
+        self.c.put("github_app", "app", dict(id="app", project="docs", repo="site", enabled=enabled, actions=actions,
+                                             github=dict(permissions=dict(pull_requests="write"))))
+
+    def done(self):
+        """A pick that went all the way."""
+        self.turn()
+        t = self.work()
+        self.assertEqual((t["state"], self.main()), ("completed", NEW), t["cause"])
+        return t, self.c.need("candidate", t["candidate"])
+
+    def asks(self, t, cand, remote=None):
+        try:
+            return publication.right(self.c, remote or self.remote, t, cand)
+        except core.Error as e:
+            self.assertEqual(e.code, "pipeline_closed")
+            self.assertIn(CI, e.next)
+            return next(k for k, v in publication.WHY.items() if v in e.next)
+
+    def state(self):
+        return self.c.call("start.show", dict(project="docs"))["pipeline"]
+
+    def test_a_pick_goes_from_the_offer_to_main_and_gets_the_right_only_then(self):
+        self.assertEqual((self.state(), publication.closed(self.c, "docs")), (dict(on=True, closed=[]), []))
+        t, cand = self.done()
+        self.assertIn("Name each file of the pipeline", t["instructions"])
+        self.assertEqual(self.asks(t, cand), dict(workflows="write"))
+        self.assertEqual(self.asks(t, cand, dict(self.remote, github_app=None)), {}, "Another connection has its own rights.")
+        self.assertEqual(self.asks(t, dict(cand, changed=dict(site=["hours.html"]))), {})
+
+    def test_every_reason_keeps_the_right_back(self):
+        t, cand = self.done()
+        rule = self.c.need("ticket_start", "docs")
+        for why, change in (("off", dict(pipeline=None)), ("off", dict(pipeline="yes")), ("look_off", dict(look=False)), ("no_agent", dict(agent=None)), ("ask", dict(tickets="ask"))):
+            with self.subTest(why=why):
+                self.c.put("ticket_start", "docs", {**rule, **change})
+                self.assertEqual(self.asks(t, cand), why)
+                self.assertEqual((self.state()["on"], self.state()["why"]), (False, publication.WHY[why]))
+        self.c.put("ticket_start", "docs", rule)
+        for scope, why in ((["site/*"], "not_named"), (["site/.github/*"], "not_named"), (["site/.github/workflows/other.yml"], "not_named"), (["site/.github/workflows/*"], None)):
+            with self.subTest(scope=scope):
+                self.assertEqual(self.asks(dict(t, scope=scope), cand), why or dict(workflows="write"))
+        row = self.c.need("second_look", t["id"])
+        for change in (dict(state="wrong"), dict(state="cannot_tell"), dict(state=second_look.NOT), dict(key="other"), dict(pipeline=None)):
+            with self.subTest(look=change):
+                self.c.put("second_look", t["id"], dict(row, looks=[dict(row["looks"][-1], **change)]))
+                self.assertEqual(self.asks(dict(t, keeps_checks=None, authorized=True), cand), "not_looked", "The owner's yes to the ticket is no look.")
+        self.c.put("second_look", t["id"], row)
+        for field in ("release_request", "lane_source"):
+            self.assertEqual(self.asks(dict(t, **{field: dict(x=1)}), cand), "not_looked")
+        for more, enabled in ((("merge",), True), ((), False)):
+            self.app(*more, enabled=enabled)
+            self.assertEqual(self.asks(t, cand), "no_right")
+            self.assertEqual((self.state()["on"], self.state()["right_missing"], self.state()["closed"]), (True, ["site"], ["site/.github/workflows/*"]))
+
+    def test_without_the_setting_all_is_as_before(self):
+        self.set(**self.setting(), pipeline=False)
+        self.assertEqual(self.state()["closed"], ["site/.github/workflows/*"])
+        self.answer(offer(), offer("browser"))
+        self.turn()
+        self.assertIn("does not let the factory change site/.github/workflows/*.", self.ticket()["instructions"])
+        self.refused("pipeline_closed", dict(fill=self.fill("lint: {}")))
+
+    def test_a_ticket_of_a_person_waits_for_the_look_too(self):
+        """The approval of the ticket does not stand in for it: nobody has seen the change then."""
+        self.turn()
+        t = self.c.put("ticket", self.ticket()["id"], dict(self.ticket(), keeps_checks=None, **self.fill("lint: {}"), profile="writer", authorized=True))
+        hidden = dict(asked="cannot_tell")
+        self.plan(looks=["fail", "fail", hidden])
+        for _ in range(2):
+            t = self.run_it()
+            self.assertEqual((t["state"], t["cause"], self.main()), ("repair", "look_required", OLD))
+            self.offset += 400
+        self.assertEqual((self.run_it()["state"], self.main()), ("completed", NEW))
+        self.assertEqual(self.read("worked")[2]["untrusted_second_look"]["not_clear"], ["asked"])
+
+    def test_a_look_from_before_the_yes_is_made_again(self):
+        """Nobody had told that agent to look at credentials and at checks for security."""
+        rule = self.c.need("ticket_start", "docs")
+        self.c.put("git_remote", "app", dict(self.remote, enabled=False))
+        self.turn()
+        self.plan(looks=[dict(asked="cannot_tell")])
+        self.assertEqual(self.work()["cause"], "look_required")
+        t = self.ticket()
+        row = self.c.need("second_look", t["id"])
+        self.c.put("second_look", t["id"], dict(row, looks=[dict(row["looks"][-1], state="fine")]))
+        self.c.put("git_remote", "app", self.remote)
+        self.assertEqual(self.c.need("ticket_start", "docs"), rule)
+        self.offset += 400
+        self.assertEqual(self.run_it()["state"], "completed")
+        looks = self.c.need("second_look", t["id"])["looks"]
+        self.assertEqual([(x["state"], x.get("pipeline")) for x in looks], [("fine", None), ("fine", True)])
+
+    def guide(self):
+        """What the agent that looks at it was told."""
+        guides, real = [], looked.intake._place
+
+        def keep(root, name, data, *more):
+            if name == "README.md":
+                guides.append(data.decode())
+            return real(root, name, data, *more)
+
+        with patch.object(looked.intake, "_place", keep):
+            self.done()
+        return guides[-1]
+
+    def test_the_agent_is_told_what_to_look_for_in_such_a_change(self):
+        self.assertEqual(self.guide(), second_look.GUIDE + second_look.PIPELINE)
+
+    def test_for_any_other_change_it_is_told_the_same_as_before(self):
+        self.c.put("git_remote", "app", dict(self.remote, enabled=False))
+        self.assertEqual(self.guide(), second_look.GUIDE)
+
+    def test_it_needs_its_own_yes_and_an_agent_that_looks(self):
+        self.set(**self.setting())
+        self.assertTrue(self.state()["on"], "Another change of the setting keeps it.")
+        for bad in (dict(look=False), dict(agent=None), dict(tickets="ask"), dict(pipeline="yes")):
+            with self.subTest(bad=bad), self.assertRaises(core.Error) as e:
+                self.c.call("start.set", {**dict(project="docs", expected=self.c.need("ticket_start", "docs")["rev"], tickets="everything", pipeline=True), **self.setting(), **bad})
+            self.assertEqual(e.exception.code, "invalid_start")
+        self.set(**self.setting(), look=False)
+        self.set(**self.setting(), look=True)
+        self.assertEqual(self.state()["why"], publication.WHY["off"], "It does not come back by itself.")
+        ask = dict(project="docs", expected=self.c.need("ticket_start", "docs")["rev"], tickets="everything", **self.setting())
+        self.assertNotIn("what gets which credentials", self.c.call("start.set", ask)["effect"])
+        self.assertIn("what gets which credentials", self.c.call("start.set", dict(ask, pipeline=True))["effect"])
+
+
 def load_tests(*_):
-    return unittest.TestSuite(case(name) for case in (Picks, Guards, Worth) for name in vars(case) if name.startswith("test_"))
+    return unittest.TestSuite(case(name) for case in (Picks, Guards, Worth, Pipeline) for name in vars(case) if name.startswith("test_"))
 
 
 if __name__ == "__main__":

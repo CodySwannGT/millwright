@@ -11,7 +11,7 @@ from core import ROOT, Error, canonical, digest, now, require, safe
 from operations import GITHUB_APP as OPS
 
 ORIGIN = "https://api.github.com"
-ACTIONS = {"sync", "issues", "reports", "fetch", "publish", "checks", "merge", "attempts"}
+ACTIONS = {"sync", "issues", "reports", "fetch", "publish", "checks", "merge", "attempts", "pipeline"}
 
 
 def permissions(actions):
@@ -19,6 +19,7 @@ def permissions(actions):
             and len(actions) == len(set(actions)) and set(actions) <= ACTIONS
             and (not {"issues", "reports"}.intersection(actions) or "sync" in actions)
             and ("publish" not in actions or "fetch" in actions)
+            and ("pipeline" not in actions or "publish" in actions)
             and ("merge" not in actions or {"publish", "checks"} <= set(actions)), "invalid_github_actions")
     result = {}
     if "checks" in actions:
@@ -31,6 +32,8 @@ def permissions(actions):
         result.update(contents="read", actions="read")
     if "publish" in actions:
         result.update(contents="write", pull_requests="write")
+    if "pipeline" in actions:  # Only together with the owner's setting, and only for a change that needs it. See publication.right.
+        result["workflows"] = "write"
     return result
 
 
