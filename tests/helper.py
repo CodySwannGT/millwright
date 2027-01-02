@@ -17,6 +17,28 @@ BIN = os.getenv("MW_BIN") or str(
 )
 
 
+def reproduced_python():
+    """The directory of the Python 3.14 the ports reproduce, or None. A differential runs the scripts
+    on it: older versions differ in ways the ports need not follow (nesting limits, argparse text)."""
+    exe = os.environ.get("MW_PYTHON314") or shutil.which("python3")
+    if not exe:
+        return None
+    p = subprocess.run([exe, "-I", "-c", "import sys; print(sys.version_info[:2] == (3, 14))"],
+                       capture_output=True, text=True, timeout=60)
+    return str(Path(exe).parent) if p.stdout.strip() == "True" else None
+
+
+@functools.cache
+def entries_on():
+    """The entry points outside dispatch that the binary under test runs in Rust (engine-rs/landing.json), as
+    `millwright engine` reports them. Before its landing stage an entry point hands each command to its Python
+    script unchanged, with nothing recorded (engine-rs/LANDING.md)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        p = subprocess.run([BIN, "engine"], capture_output=True, text=True, timeout=60,
+                           env=dict(PATH=os.environ["PATH"], HOME=tmp, MW_HOME=str(Path(tmp) / "home")))
+    return frozenset(json.loads(p.stdout)["result"]["entries"])
+
+
 def needs(what, there):
     """For a test that cannot run without an optional tool. `there` says whether it is there.
 

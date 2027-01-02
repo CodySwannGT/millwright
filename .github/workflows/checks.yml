@@ -46,6 +46,8 @@ jobs:
           persist-credentials: false
       - name: Prove that a lost test is stopped
         run: python3 -IB .github/test_kept_tests.py -v
+      - name: Test the rule that Build and smoke test applies to the jobs it needs
+        run: python3 -IB .github/test_verify_needs.py -v
       - name: Require every test that an earlier version had
         run: python3 -IB .github/kept_tests.py
       - name: Prove that Homebrew is kept off a version that is not published
@@ -62,9 +64,14 @@ jobs:
           persist-credentials: false
       - name: Check source and locked dependencies
         run: |
-          cargo fmt --check
+          cargo fmt --all --check
           cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked -p mw-core -p mw-oracle -p mw-store -p mw-engine -p mw-shadow --all-targets -- -D warnings
           python3 -m compileall -q engine scripts tests examples
+      - name: Require the notices of every package the binary links
+        run: |
+          cargo fetch --locked # Every target's packages, for their license files.
+          python3 -IB engine-rs/tools/notices.py --check
       - name: Verify optional infrastructure template offline after dependency installation
         working-directory: scripts/aws
         run: |
@@ -87,8 +94,110 @@ jobs:
           persist-credentials: false
       - name: Prove that a failed test program is noticed
         run: python3 -IB .github/test_rust_tests.py -v
-      - name: Run the tests of every Rust package, side by side
-        run: python3 -IB .github/rust_tests.py
+      # The Rust engine reproduces CPython 3.14, and its tests compare it with a live python3.
+      # So they run against that exact version. This step only installs it: update-environment is
+      # off, and only the steps that name it use it. Every other step keeps the runner's own
+      # Python (3.12) as the supported floor.
+      - name: Install the Python the Rust engine reproduces, for its tests only
+        id: python314
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.3"
+          update-environment: false
+      - name: Run the tests of every Rust package, side by side, and compare them with Python 3.14.3
+        env:
+          PYTHON314: ${{ steps.python314.outputs.python-path }}
+        run: |
+          PATH="$(dirname "$PYTHON314"):$PATH"
+          export PATH
+          test "$(python3 -c 'import platform; print(platform.python_version())')" = 3.14.3
+          python3 -IB .github/rust_tests.py
+  stage-list:
+    # The landing stages this tree carries (engine-rs/LANDING.md): every group of engine-rs/landing.json up to the
+    # one engine-rs/stage names. Each is a configuration that a release of the series ships.
+    name: Landing stages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.list.outputs.run }}
+      stages: ${{ steps.list.outputs.stages }}
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The stages run only for the Rust engine's branches and the landing series' pull requests. Main's other
+      # pull requests skip them, and `verify` requires them exactly when this says they run.
+      - id: list
+        env:
+          RUN: >-
+            ${{ startsWith(github.head_ref, 'rust/') || startsWith(github.head_ref, 'landing/') ||
+            startsWith(github.ref_name, 'rust/') || startsWith(github.ref_name, 'landing/') ||
+            startsWith(github.ref_name, 'all-tests/rust-') }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          case "$RUN" in true|false) ;; *) exit 1 ;; esac
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+          echo "stages=$(python3 -IB engine-rs/tools/stages.py list)" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(python3 -IB engine-rs/tools/stages.py matrix "$BRANCH")" >> "$GITHUB_OUTPUT"
+  stages:
+    # Every shadow fixture, the binary's engine tests and the Python differentials, against the build of each stage,
+    # and each entry point the stage leaves off against the published binary (engine-rs/tools/stages.py). Outside the
+    # landing pull requests each stage runs on its release's tree as landing.py cuts it, which is what ships, after
+    # that tree's clippy; the last stage runs on the branch's own tree as well.
+    name: Landing stage ${{ matrix.stage }} (${{ matrix.tree }})
+    needs: stage-list
+    if: needs.stage-list.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.stage-list.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A cut is built over the published release's commit, with main as the branch last merged it.
+          fetch-depth: ${{ matrix.tree == 'cut' && 0 || 1 }}
+      # The Rust engine reproduces CPython 3.14, and its tests compare it with a live python3.
+      - name: Install the Python the Rust engine reproduces, for its tests only
+        id: python314
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.3"
+          update-environment: false
+      # The quality gate parses JavaScript with the locked Babel parser, which an installed copy has (make build).
+      - name: Install the locked parser the quality gate uses
+        run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
+      - name: Install the published release, as the upgrade check does
+        id: published
+        run: echo "binary=$(python3 -IB engine-rs/tools/stages.py published "$RUNNER_TEMP/published" | tail -n 1)" >> "$GITHUB_OUTPUT"
+      # What ships is the release's tree, not the branch's: a cut leaves out the tests and files of later groups.
+      - name: Cut the release of stage ${{ matrix.stage }}, and lint it
+        if: matrix.tree == 'cut'
+        run: |
+          python3 -IB engine-rs/tools/stages.py cut "${{ matrix.stage }}" "$(cat "$RUNNER_TEMP/published/revision")" "$RUNNER_TEMP/cut"
+          cd "$RUNNER_TEMP/cut"
+          npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test the build of stage ${{ matrix.stage }}
+        env:
+          PYTHON314: ${{ steps.python314.outputs.python-path }}
+          MW_PYTHON314: ${{ steps.python314.outputs.python-path }}
+          MW_STAGE_JOBS: 2
+        run: |
+          # Backups across stages need the same age tools as installed Linux acceptance, without a system install.
+          tools="$(mktemp -d "$RUNNER_TEMP/age.XXXXXXXX")"
+          curl --fail --silent --show-error --retry 2 --max-time 30 \
+            https://deb.debian.org/debian/pool/main/a/age/age_1.1.1-1+b3_amd64.deb -o "$tools/age.deb"
+          echo "574664c44f1c69ec9cb8f6f25ae3eaba647c923f62b65cca5086c899c1c26e09  $tools/age.deb" | sha256sum -c -
+          dpkg-deb --extract "$tools/age.deb" "$tools"
+          PATH="$tools/usr/bin:$(dirname "$PYTHON314"):$PATH"
+          export PATH
+          test "$(python3 -c 'import platform; print(platform.python_version())')" = 3.14.3
+          if [ "${{ matrix.tree }}" = cut ]; then cd "$RUNNER_TEMP/cut"; fi
+          python3 -IB engine-rs/tools/stages.py run "${{ matrix.stage }}" --published "${{ steps.published.outputs.binary }}"
   package:
     # Built once. Every part of the tests installs these files, as people install a release.
     name: Package
@@ -131,6 +240,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The Rust engine reproduces CPython 3.14, and its tests compare it with a live python3.
+      # So they run against that exact version. This step only installs it: update-environment is
+      # off, and only the steps that name it use it. Every other step keeps the runner's own
+      # Python (3.12) as the supported floor.
+      - name: Install the Python the Rust engine reproduces, for its tests only
+        id: python314
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.3"
+          update-environment: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: package
@@ -153,7 +272,7 @@ jobs:
         working-directory: ${{ runner.temp }}/platform/current
         run: |
           cmp LICENSE "$GITHUB_WORKSPACE/LICENSE"
-          python3 -IB scripts/quality_gate.py "$GITHUB_WORKSPACE"
+          bin/millwright quality-gate "$GITHUB_WORKSPACE"
           python3 -IB "$GITHUB_WORKSPACE/.github/test_smoke.py"
           python3 -IB "$GITHUB_WORKSPACE/.github/previous.py"
       - name: Exercise the installed CLI and loopback transports
@@ -163,6 +282,8 @@ jobs:
           MW_SMOKE_TIMES: ${{ github.workspace }}/.github/smoke_times.json
           MW_SMOKE_EXTRA: 70 # Seconds that only part 1 needs, for the steps that run once.
           MW_SMOKE_REPORT: ${{ runner.temp }}/smoke-part-${{ matrix.part }}.json
+          # The engine differentials read it, to run the ported scripts on the Python the port reproduces.
+          MW_PYTHON314: ${{ steps.python314.outputs.python-path }}
         working-directory: ${{ runner.temp }}/platform/current
         run: |
           # Use the same age tools as installed Linux acceptance, without a system install.
@@ -189,7 +310,7 @@ jobs:
             test_factory_login test_factory_access test_factory_console test_factory_recovery test_factory_update test_update_windows test_update_holds test_update_reasons test_infrastructure \
             test_gateway_oidc test_gateway_link test_gateway_cloud test_gateway_github test_gateway_aws test_checkpoint_layout \
             test_credential_gateway.Gateway.test_remote_identity_and_pinning test_ci_baseline \
-            test_replay_outcomes test_ci_outcomes test_standing_outcomes test_standing_advisor test_outcome_samples test_discovery \
+            test_replay_outcomes test_ci_outcomes test_ci_engines checkout_ci_collect_engines test_session_engines test_gateway_engines test_gateway_remote_engines test_operator_engines test_evidence_engines test_review_engines test_quality_gate_engines test_enroll_engines test_standing_outcomes test_standing_advisor test_outcome_samples test_discovery \
             test_ushr_host.UshrHost.test_source_and_scope test_ushr_host.UshrHost.test_binding_and_authority \
             test_ushr_host.UshrHost.test_private_session_observations test_operator_agent test_embedded \
             test_checkpoint_context test_verification_browser test_replay_evidence test_history_ui test_transfer test_worker_capacity test_worker test_embedded_context test_work_evidence.WorkEvidence.test_nested_outcome_and_timeline \
@@ -269,7 +390,7 @@ jobs:
     # main requires this name. It must also run, and fail, when a job it needs failed, was cancelled or never ran:
     # GitHub counts a required check that was skipped as passed.
     name: Build and smoke test
-    needs: [kept, source, rust, package, tests]
+    needs: [kept, source, rust, stage-list, stages, package, tests]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -277,9 +398,13 @@ jobs:
       - name: Require that every job it needs has passed
         env:
           NEEDS: ${{ toJSON(needs) }}
+          STAGES: ${{ needs.stage-list.outputs.run }}
         run: |
           jq -r 'to_entries[] | .key + ": " + .value.result' <<<"$NEEDS"
-          jq -e 'all(.[]; .result == "success")' <<<"$NEEDS"
+          # Every job must pass. Only the landing stages may be skipped, and only where stage-list, which passed,
+          # says they do not run: on main's other pull requests. tests/test_verify_needs.py tests this rule.
+          jq -e --arg stages "$STAGES" 'to_entries | all(.value.result == "success"
+            or (.key == "stages" and .value.result == "skipped" and $stages == "false"))' <<<"$NEEDS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

@@ -7,3 +7,25 @@ repository="https://github.com/CodySwannGT/millwright"
 publish=false
 [dependencies]
 serde_json={version="=1.0.151",features=["float_roundtrip"]}
+# The engine, served in-process; Python stays the fallback (issue #234). Never with mw-store's
+# `shadow` feature: release builds select only this package.
+mw-engine={path="engine-rs/mw-engine"}
+mw-core={path="crates/mw-core"}
+libc="=0.2.192"
+# `ci baseline` and `ci observe` (src/ci.rs): the engine's error classes and the cache checksum.
+mw-store={path="engine-rs/mw-store"}
+sha2="=0.10.9"
+[dev-dependencies]
+# tests/engine_switch.rs compares the stored rows of twin homes.
+rusqlite={version="0.44.0",features=["bundled"]}
+[workspace]
+# One workspace and one Cargo.lock: the shipped binary links engine-rs/mw-engine, and the engine's
+# own tests and shadow tool resolve the same dependency versions (issue #234).
+members = [
+    ".",
+    "crates/mw-core",
+    "crates/mw-oracle",
+    "engine-rs/mw-store",
+    "engine-rs/mw-engine",
+    "engine-rs/mw-shadow",
+]

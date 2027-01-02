@@ -32,6 +32,8 @@ Millwright builds, runs and improves software factories, each shaped around your
 
 **[Work directly in your editor or terminal](docs/embedded.md).** Start `claude`, `codex` or `agy` in this checkout or a newly created project. The local Millwright skill and project instructions travel with Git. No daemon or Millwright installation is needed for ordinary coding. For an existing project, preview the integration with `millwright embed plan`.
 
+**[Choose the engine](docs/engine.md).** Millwright's engine is moving from Python to Rust, with the same answers and stored bytes. `millwright engine --set python` sends a factory back to Python at once, with no update or restart.
+
 **[Run continuous delivery](docs/continuous-delivery.md).** Use `millwright cd` with a trusted operator driver to verify a main-branch candidate, reconcile a lost publication receipt and roll back unhealthy deployments.
 
 **[Improve the factory](docs/metrics.md).** Start with `millwright improvement next --project NAME`. Inspect missed defects, human rescues, verified deliveries, delays and cost coverage. Test how many checks it takes to uncover distinct failures. [Compare methods](docs/improvement.md) in a protected local trial. Local measurement needs no external service. [Signed observations](docs/feedback.md#observe-independent-releases-and-paired-decisions) connect isolated releases and paired decisions to the same project.
@@ -131,7 +133,7 @@ Build and sign the final package independently from a clean, reviewed checkout o
 cargo test --frozen
 python3 -IB scripts/accept.py accept --prepared "$prepared" --feed "$feed" \
     --prefix "$results/install" --evidence "$results/accept"
-python3 -IB "$results/install/current/scripts/quality_gate.py" .
+"$results/install/current/bin/millwright" quality-gate .
 ```
 
 The comparison requires the reviewed tree and single parent, matching archive digests and an intact original archive. A rebase may change the commit ID. If any input differs, investigate and prepare the reviewed change again. Keep both directories under operator control. The final package still undergoes signature and integrity checks, fresh installation and full acceptance. To run only some installed tests, pass `--only FILE` with a JSON list of whole test modules (`test_x`) or single cases (`test_x.Class.test_y`). The run accounts for exactly those names and records `scope: selected` with the list and its digest in `run.json`. Every name must run at least one test: a module with no tests or a missing case fails the run, and `unmatched` lists the names that ran nothing. Only a full `accept` run records `scope: full`; other modes record their name. It never claims the whole suite. A release that reuses earlier results for the rest must prove them separately. Inspect the exit code, compared build, manifest, elapsed time and child CPU seconds in `run.json`. Python 3.12+ also lists the ten slowest tests in `tests.log`. Keep the installation and the evidence outside the checkout.
