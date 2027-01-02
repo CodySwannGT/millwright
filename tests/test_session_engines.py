@@ -7,6 +7,9 @@ controller keeps each `effort.*` request's ID and fingerprint, and those must be
 must the effort records. Only times the controller writes, which read the clock, may differ.
 A watch lasts 3 seconds, so that on a busy machine both sides still read the record again before
 they stop (which one they print depends on that).
+After each step every record must be the same but for those times, and the Rust side then goes on
+from a copy of Python's home: a digest of records, such as the handoff packet a resume names, holds
+the times, so a second that passed between the two sides would change it.
 Command lines the port leaves to the script must be left to it, with a line in the private
 fallback record and nothing else.
 """
@@ -91,6 +94,19 @@ class SessionEngines(unittest.TestCase):
             db.close()
         return requests, efforts
 
+    def records(self, engine):
+        db = sqlite3.connect(self.sides[engine] / "home" / "state.db")
+        try:
+            return [[k, i, json.loads(d)] for k, i, d in db.execute("select kind, id, data from records order by kind, id")]
+        finally:
+            db.close()
+
+    def same_home(self):
+        """The Rust side goes on from Python's home, so both read the same times."""
+        home = self.sides["rust"] / "home"
+        shutil.rmtree(home)
+        shutil.copytree(self.sides["python"] / "home", home, symlinks=True)
+
     def fallbacks(self, engine):
         path = self.sides[engine] / "home.engine-fallbacks.jsonl"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
@@ -109,6 +125,8 @@ class SessionEngines(unittest.TestCase):
         (py_requests, py_efforts), (rs_requests, rs_efforts) = self.state("python"), self.state("rust")
         self.assertEqual(rs_requests, py_requests, argv)
         self.assertEqual(clocked(rs_efforts, now), clocked(py_efforts, now), argv)
+        self.assertEqual(clocked(self.records("rust"), now), clocked(self.records("python"), now), argv)
+        self.same_home()
         added = self.fallbacks("rust")[before:]
         self.assertEqual([r["op"] for r in added], ["session"] if declined else [], (argv, added))
         self.assertEqual(self.fallbacks("python")[py_before:], [])
