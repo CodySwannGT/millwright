@@ -95,7 +95,7 @@ OUTSIDE = {
 }
 
 WORK = {
-    "ticket.submit": "Capture {project,title,scope?,acceptance?,verification?,authorized?,edits?,rules?,dependencies?,risk?,budget?,execution?}",
+    "ticket.submit": "Capture {project,title,scope?,acceptance?,verification?,authorized?,edits?,rules?,dependencies?,risk?,budget?,execution?} • an edit is a patch, or {file,sha256} of one that is too large for a request",
     "ticket.refine": "Inspect local investigation, implementation readiness and proof gaps without writing {ticket,project?,changes?,baseline?}",
     "ticket.revise": "Refine {ticket,expected,changes,prd_revision?}",
     "ticket.hold": "Set persistent {ticket,expected,hold}",
