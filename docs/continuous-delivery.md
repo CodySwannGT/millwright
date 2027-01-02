@@ -29,7 +29,7 @@ millwright cd run --directory "$release"
 millwright cd status --directory "$release"
 ```
 
-Use launchd or systemd to invoke the pinned supervisor periodically with `python3 -IB /trusted/promotion.py run --directory "$release"`. Serialize releases per product. Run processes lock the individual directory. A second worker receives busy. Use `tick` to advance one step. Status can be read during an operation. Use `hold` to stop before the next action and `resume --digest "$reviewed_digest"` to clear that hold. In-flight calls can finish. Inspect a pending action before retiring a grant. Rollback and inspection remain possible after expiry. Never delete a journal to retry an uncertain effect.
+Use launchd or systemd to invoke the pinned supervisor periodically with `python3 -IB /trusted/promotion.py run --directory "$release"`. On a Mac set `ProcessType` to `Interactive` in the launchd agent, or macOS runs the release and its tests at about half speed. Serialize releases per product. Run processes lock the individual directory. A second worker receives busy. Use `tick` to advance one step. Status can be read during an operation. Use `hold` to stop before the next action and `resume --digest "$reviewed_digest"` to clear that hold. In-flight calls can finish. Inspect a pending action before retiring a grant. Rollback and inspection remain possible after expiry. Never delete a journal to retry an uncertain effect.
 
 ## Implement the trusted adapter
 
