@@ -121,7 +121,8 @@ class Cap(shared.Case):
             with self.subTest(fields):
                 home = self.c
                 t = self.moving(**fields)
-                self.assertEqual((work.blockers(self.c, t), work.explain(self.c, t)["next_reason"]), ([], "finished_draft"))
+                said = work.explain(self.c, t, True)
+                self.assertEqual((said["reasons"], said["next_reason"], said["route"]["profile"]), ([], "finished_draft", "paid"))
                 self.assertEqual(self.by_itself(), "worked")
                 self.assertEqual((self.of("1")["state"], self.started.exists()), ("completed", False))
                 self.assertEqual(sorted(x["debit"]["cash"] for x in self.c.all("reservation")), [0, 2])
@@ -165,6 +166,58 @@ class Cap(shared.Case):
                 self.tearDown()
                 self.doCleanups()
                 self.setUp()
+
+    def test_taking_a_finished_change_up_by_hand_books_the_money_for_an_agent(self):
+        """Whoever claims it gets an agent and no move, so that is no way around the limit."""
+        for cash in (2, 4):
+            with self.subTest(cash), patch.object(ops, "secret", lambda *_: "-"), self.answered():
+                t = self.moving(provider="claude")
+                t = self.c.put("ticket", t["id"], dict(t, budget=dict(t["budget"], cash=cash)))
+                if cash == 2:
+                    with self.assertRaises(core.Error):
+                        self.c.call("claim", dict(ticket=t["id"]))
+                    self.c.db.rollback()
+                    self.c.lock()
+                    self.assertEqual((len(self.c.all("reservation")), self.of("1")["drafted"]), (1, t["drafted"]))
+                else:
+                    slot = self.c.call("claim", dict(ticket=t["id"]))
+                    self.assertEqual(self.c.need("reservation", slot["id"])["debit"]["cash"], 2)
+                    self.c.call("run", {"ticket": t["id"], "continue": slot["fence"]})
+                    self.assertTrue(self.started.exists())
+                self.tearDown()
+                self.doCleanups()
+                self.setUp()
+
+    def test_no_agent_starts_on_money_that_is_not_booked(self):
+        """Whatever led to it. The last look is where it starts."""
+        t = self.moving(provider="claude")
+        t = self.c.put("ticket", t["id"], dict(t, budget=dict(t["budget"], cash=4)))
+        slot = self.c.call("claim", dict(ticket=t["id"]))
+        booked = self.c.need("reservation", slot["id"])
+        less = dict(debit=dict(booked["debit"], cash=1), limits=dict(booked["limits"], cash=1))
+        self.c.put("reservation", slot["id"], dict(booked, **less))
+        self.c.put("attempt", slot["id"], dict(self.c.need("attempt", slot["id"]), route=dict(slot["route"], **less)))
+        with patch.object(ops, "secret", lambda *_: "-"), self.answered(), self.assertRaises(core.Error) as caught:
+            self.c.call("run", {"ticket": t["id"], "continue": slot["fence"]})
+        self.assertEqual((caught.exception.code, self.of("1")["state"], self.started.exists()), ("budget_exhausted", "suspended", False))
+
+    def test_a_finished_change_goes_to_an_agent_that_could_also_work_on_it(self):
+        """The paid one is cheaper on paper, and its money is used up."""
+        t = self.moving(provider="claude", authorized=True, profiles=["paid", "writer"])
+        self.stored(provider="claude", expected_cost=0, expected_seconds=1)
+        self.agent("writer", expected_cost=1, expected_seconds=900)
+        self.assertEqual(work.explain(self.c, t, True)["route"]["profile"], "writer")
+        self.c.put("ticket", t["id"], dict(t, version=t.get("version", 0) + 1))
+        self.by_itself()
+        self.assertEqual((self.of("1")["state"], self.c.all("attempt")[-1]["route"]["profile"], self.started.exists()), ("completed", "writer", True))
+
+    def test_booking_itself_refuses_an_agent_without_a_cap(self):
+        """The queue leaves such an agent out before. Whoever books without asking there gets the same answer."""
+        self.stored()
+        t = self.begin(authorized=True, profile="paid")
+        with self.assertRaises(core.Error) as caught:
+            work.economy.reserve(self.c, t, core.uid())
+        self.assertEqual(caught.exception.code, spend_cap.CAUSE)
 
     def test_a_cost_that_nobody_knows_stays_booked(self):
         self.stored()

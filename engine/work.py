@@ -638,7 +638,7 @@ def explain(c, t, preview=False, *, reads=None):
         # Evaluate the same admission transaction without retaining a reservation or learning updates.
         c.db.execute("SAVEPOINT explain_route")
         try:
-            booked = economy.reserve(c, staffed(c, t, place), uid())
+            booked = economy.reserve(c, staffed(c, t, place), uid(), **({"moves": True} if drafted(t) else {}))
             route = {k: booked[k] for k in ("profile", "limits", "policy", "routing")}
         except Error as e:
             reasons.append(e.code)
@@ -742,7 +742,7 @@ def claim(c, a, *, comparison=False, moves=False):
     id = uid()
     place = placement(c, c.need("project", t["project"]), t, worker, moves=moves)[1]
     # The route of a worker on another machine is the offline one: it was checked above.
-    route = economy.reserve(c, staffed(c, t, place) if worker == "local" else t, id)
+    route = economy.reserve(c, staffed(c, t, place) if worker == "local" else t, id, **({"moves": True} if moves and drafted(t) else {}))
     # Anchor to the reservation, not a fresh allowance after checkout. An expiring
     # client authorization can shorten the lease but never extends its ceiling.
     start = route["at"]

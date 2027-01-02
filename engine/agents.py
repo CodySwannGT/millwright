@@ -366,6 +366,8 @@ def launch_budget(c, x, spec):
     require(booked["status"] == "reserved" and booked["limits"] == route["limits"], "stale_reservation")
     profile = c.need("profile", route["profile"])
     require(profile["rev"] == route["profile_revision"], "profile_changed")
+    # Every agent passes here before it starts. Whatever led to it, nobody spends money that is not booked.
+    require(not profile.get("metered") or booked["debit"]["cash"] >= profile["enforced_cash"], "budget_exhausted")
     # Include attempts persisted by earlier versions, whose leases did not account for profile expiry.
     expires = min(x["expires"], profile.get("expires", x["expires"]))
     stamp = time.time()
