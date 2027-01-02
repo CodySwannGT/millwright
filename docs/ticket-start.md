@@ -121,11 +121,12 @@ For each ticket that may start and only lacks details, one at a time for a proje
 3. The factory checks the report, fills in the ticket, and the ticket starts like any other.
 
 - **What a person wrote stays.** The agent fills only empty fields and what an agent filled in before.
-- **It cannot widen the request.** Whole repositories, files outside `allowed_scope`, more budget and an approval are refused. It can raise the risk to `high`, and then the ticket waits for the owner.
-- **What it wrote is marked.** `explain` and the brief of whoever does the work list the fields and its assumptions under `filled_in_by_agent`. It never counts as a person's answer.
+- **It cannot widen the request.** Whole repositories, files outside `allowed_scope`, more budget and an approval are refused. An agent that asked for a whole repository may name the files instead, once. The rest goes to a person at once. It can raise the risk to `high`, and then the ticket waits for the owner.
+- **What it wrote is marked.** `explain` and the brief of whoever does the work list the fields and its assumptions under `filled_in_by_agent`. The brief also names the exact texts that the factory looks for, under `looked_for`, if an agent wrote them. What a person wrote there stays out of it. It never counts as a person's answer.
 - **A person can correct it at any time** with `ticket.revise`, and nobody has to. A corrected field belongs to that person from then on, and no agent changes it without asking. Who corrects `verification` also keeps the results it names in `acceptance`. If the work already runs, use `ticket.hold` first.
 - **What only a person can decide becomes a question**, at most three for each ticket, each with a recommended answer. It reaches the project's chat like every other question. After the answer the agent looks again and finishes the ticket.
 - **A changed text is read again.** Only what an agent wrote is replaced. If what a person wrote does not fit the new text any more, the factory shows what would stand there instead and asks. A plain yes puts in exactly that, once, unless somebody wrote on the ticket or approved it in the meantime. After any other answer the person's words stay, and the agent reads the answer. The question does not repeat the old words.
+- **A badly made report goes back once.** The agent hears what was wrong with it, for example that an entry was too long, that it asked for a whole repository, that everything it named is true of the source already, so that the finished work could not be told from today's, or that it named only what has to be gone from a file, which is also true when somebody deletes too much. Nobody else hears of it unless the next one is badly made as well. Everything else that is refused goes to a person at once: what looks like a credential, a file that the project does not allow, or a change to what a person wrote.
 - **The time counts toward the project's day.** After three tries on the same text, or a report that does not hold up, the ticket waits for a person. That also holds when three answers settled nothing. `start.show` lists those under `filling`, and a `problem` there when the factory could not give out such work at all. When the agent reaches its [subscription limit](#when-an-agent-reaches-its-limit), the ticket waits for it, and that costs no try.
 
 The text of the ticket and its comments is not stored. A ticket whose text seems to hold a credential is not given to an agent. A comment or an answer that seems to hold one is left out.
@@ -229,6 +230,16 @@ When few tickets finish by themselves, `now` says what the open ones wait for. A
 Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on the standing yes is not delivered. It stops when its current step ends, and goes on by itself when the setting comes back. Finished steps are kept. If an agent was in the middle of writing, that step is done again. Such a stop does not count as a failed try. The same happens when a ticket gets a `hold` status and later leaves it.
 
 When the owner changes who may start (`tickets`, `ready` or `authors`), work that has begun is checked again as if it were new. If it no longer fits, it stops in the same way. `start.show` and `status` then list it under `stopped`, with what was allowed before and what is allowed now. Limits for one ticket are checked again every time.
+
+## Before you go back to an older version
+
+Versions up to 1.40.70 do not know the check `lacks`, which says that a text has to be gone. Agents use it often when they get a ticket ready. There, such a ticket fails even when the work is right. It goes to `repair` with `acceptance_mismatch`, and each run uses up one of its tries, until `explain` says `attempt_limit`. Nothing wrong lands. Nobody can change the ticket there either, not even its priority, unless the same `ticket.revise` replaces that check. Otherwise it is refused with `invalid_verification`.
+
+1. **Before you go back,** find the open tickets with `"lacks"` in their `verification` in `millwright list --kind ticket`, and put each on hold with `ticket.hold`. If you have gone back already, do it there. It works in both versions.
+2. **After the next update,** lift each hold with `ticket.hold`. The ticket goes on, and a held one has lost no try.
+3. **If its tries are used up,** allow more with `ticket.revise` and a higher `max_attempts`.
+
+If a ticket cannot wait that long, replace its check in the older version with `contains` and the new text.
 
 ## For maintainers
 
