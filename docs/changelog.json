@@ -2,6 +2,28 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.67", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-422", "title": "The published version has to accept a change before it is merged", "body": "Each release is built with the version before it. If that version refused a file of the new source, it came up only during the release. Now the checks of every pull request to Millwright let the newest published version take in the whole change, and a refused file is named. The factory itself works as before."},
+        {"id": "pr-421", "title": "A released test cannot get lost unnoticed", "body": "A release refuses a version that has lost or renamed a test of an earlier one. Until now that came up at the end of a release. Now each pull request to Millwright asks the same in a few seconds, and python3 .github/kept_tests.py does so on your own machine. The factory itself works as before."},
+        {"id": "pr-426", "title": "Millwright's own checks finish sooner", "body": "The package is built once and handed to all parts of the tests, and the source check and the Rust tests run beside them. Every test still runs exactly once. On main this saves about 20 to 90 seconds a run. The factory itself works as before."},
+        {"id": "pr-428", "title": "The checks pass when they run again at a published version", "body": "There is no change to look at then. Until now such a run failed with the message same build twice, although nothing was wrong. The factory itself works as before."}
+      ]
+    },
+    {
+      "version":"1.40.66", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-410", "title": "A reported error is fixed to the end", "body": "Where the owner lets every ticket start and the project says what its alert means, an error that a tool reports is fixed with nobody touching it. Many reports are one ticket, and it is worked on. An alert that stops or comes and goes no longer stops its ticket. An error that is still reported a day after its fix gets another ticket that names the first; after three the owner is asked. Tickets that waited because their alert had stopped may start by themselves after this update. Those that already had more than 8 reports still wait."},
+        {"id": "pr-416", "title": "A check that can never pass is named at once", "body": "A project's check that names no cases, or whose command shows none, such as npm test, used to hold up every ticket of the project, and nobody said so. Now project.adopt and project.policy answer with it under never_pass and say what to do, and the readiness report and health name it. A ticket spends one try on it at most when nothing else is wrong, waits with check_never_passes and keeps its finished change. Once the check is corrected it goes on. Workers need a fresh qualification."},
+        {"id": "pr-423", "title": "The readiness report asks whether a change helped users", "body": "A new question asks whether anyone would notice that a change made things better or worse for users. The agent looks at what the project measures already. If something is missing it proposes one to three measures, each with what must not get worse. The owner only picks one with guardrail.choose; with today's value known it becomes an objective, otherwise a ticket finds that value first. Nobody gets permission to read a client's numbers or to add tracking. Projects that were already examined get one more look; their answers stay."},
+        {"id": "pr-418", "title": "The factory says whether its machine has enough room", "body": "health and the console say when the factory's machine is short of processor time, memory or disk speed, on how many of the last seven days, and what can help. In a virtual machine, time that its host gives to others counts too. It is no alert and blocks nothing. What a system does not show is said; a Mac shows neither memory nor the disk. The guide and the plan for an existing machine say where a factory belongs."},
+        {"id": "pr-425", "title": "A bad day keeps a machine from being called ready", "body": "When something was measured on fewer than three days, the machine could still be called ready although those days were bad. Now the answer is unknown until there are three days with room or three bad days."},
+        {"id": "pr-402", "title": "Commits from outside are compared with the serving release", "body": "Before the owner accepts commits that nobody checked, release history looks at what they brought in. A leftover merge mark or a file nobody can read stops it with broken_source, file and line, unless the owner names the file with accept. Also, a Python file nobody can read stops every ticket if it lies in a folder that forbidden_imports names, and when a ticket copies an old line, the copy is named and not the original. Workers need a fresh qualification."}
+      ]
+    },
+    {
       "version":"1.40.65", "date":"2027-01-01",
       "audience":"operators",
       "changes":[
