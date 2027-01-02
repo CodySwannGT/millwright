@@ -148,7 +148,7 @@
  "scripts/agent_usage.py": "sha256:102c798c2411535ff99b4b8656e197a7d7f82cccf319e7aa6fc7d9ea6fd42176",
  "scripts/ci_baseline.py": "sha256:e389e52ffa21cd1e7bf2967504d2fd98fb1ee91736737f6241f5ecc681bbed6e",
  "scripts/ci_collect.py": "sha256:ddd1adbb2f717c507fafd1522e3f7f4155ef86a1f3459cbab2a0d3361d293728",
- "scripts/ci_outcomes.py": "sha256:054f8cdd3b2aac31c4c571f2a4f96da1c609192d7110052b2e573485189d1986",
+ "scripts/ci_outcomes.py": "sha256:683b3f4edcb49fe9638f60042e22c796b47c8c140e7d84f967242fb9f9fbd72b",
  "scripts/enroll.py": "sha256:8097b3d8dcd3734ba8bfee7a22f304a1da24d427102191c0b51f861ad8a65ee0",
  "scripts/enroll_github.py": "sha256:7213dfe47f578ab9e1f77fc9e389a8e21eb7ff7586065a4a3cce2c145e923895",
  "scripts/enroll_placement.py": "sha256:b5d2123e3e95dfc6a56b929ae866cdcb52476af3f6f66588660f08156249134a",

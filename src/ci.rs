@@ -26,11 +26,18 @@ mod collect;
 pub use collect::main as collect_main;
 pub(crate) use collect::same;
 
+/// What GitHub returns at once.
 const MAX_RUNS: i128 = 100;
-const RUN: &str = "id,run_attempt,status,conclusion,path,updated_at,repository_id:.repository.id,repo:.repository.full_name";
+/// What GitHub lists of completed runs at all.
+const MAX_LOOKBACK: i128 = 1000;
+const RUN: &str = "id,run_attempt,status,conclusion,path,created_at,updated_at,repository_id:.repository.id,repo:.repository.full_name";
 const JOB: &str = "id,run_id,run_attempt,status,conclusion,created_at,started_at,completed_at";
 const TIMED: [&str; 4] = ["success", "neutral", "failure", "timed_out"];
 const EXCLUDED: [&str; 2] = ["skipped", "cancelled"];
+/// Nobody allowed it, or nobody took it.
+const NEVER_RAN: [&str; 2] = ["action_required", "stale"];
+/// Without any job the run could not start, mostly for its workflow file.
+const BROKEN: [&str; 2] = ["startup_failure", "failure"];
 const BASELINE_RUN: &str = "id,run_attempt,conclusion";
 const BASELINE_JOB: &str = concat!(
     "labels,created_at,started_at,completed_at,conclusion,status,run_attempt,",
@@ -44,8 +51,6 @@ const BASELINE_JOB: &str = concat!(
 pub(crate) enum Fail {
     /// `factory_common.Invalid(reason)`.
     Invalid(String),
-    /// `ci_outcomes.CoverageGap`.
-    Gap(Value),
     /// `ci_baseline.Unavailable`.
     Unavailable,
     /// A built-in exception, by class name.
@@ -715,7 +720,7 @@ fn binding(root: &Path, a: &Args) -> R<(String, Value)> {
     )?;
     if let Some(lookback) = a.lookback {
         require(
-            a.limit <= lookback && lookback <= MAX_RUNS,
+            a.limit <= lookback && lookback <= MAX_LOOKBACK,
             "invalid_ci_lookback",
         )?;
         require(!a.allow_gap, "lookback_cannot_allow_gap")?;
@@ -797,9 +802,14 @@ fn jobs(base: &str, run: &Value) -> R<Vec<Value>> {
         Some(JOB),
     )?;
     require(omitted == 0, "incomplete_job_page")?;
-    // GitHub can cancel a queued run before it creates any job. Only that run may have none.
+    // GitHub can cancel a queued run before it creates any job, or never start one. Only such a
+    // run may have none.
+    let conclusion = get(run, "conclusion")?;
     require(
-        !rows.is_empty() || py::eq(get(run, "conclusion")?, &json!("cancelled")),
+        !rows.is_empty()
+            || py::eq(conclusion, &json!("cancelled"))
+            || in_set(conclusion, &NEVER_RAN)?
+            || in_set(conclusion, &BROKEN)?,
         "run_without_jobs",
     )?;
     let mut minimized = Vec::new();
@@ -834,29 +844,95 @@ fn jobs(base: &str, run: &Value) -> R<Vec<Value>> {
     Ok(minimized)
 }
 
-/// `ci_outcomes.run_window(a, endpoint, cache, fetch)`.
-fn run_window(a: &Args, endpoint: &str, cache: &Value) -> R<(Vec<Value>, i128, Value)> {
-    // One page keeps the head and the overlap in the same GitHub response.
+/// `ci_outcomes.reached(runs, anchor, created)`: where the last recorded run is, or the first one
+/// from before it when it is gone or was started again.
+fn reached(runs: &[Value], anchor: &Value, created: &Value) -> R<Option<usize>> {
+    for (i, r) in runs.iter().enumerate() {
+        if py::eq(get(r, "id")?, anchor) {
+            return Ok(Some(i));
+        }
+        let made = get(r, "created_at")?;
+        if py::truthy(created) && py::truthy(made) && py::lt(&json!(timestamp(made)?), created)? {
+            return Ok(Some(i));
+        }
+    }
+    Ok(None)
+}
+
+/// `ci_outcomes.listing(endpoint, bound, done, fetch)`: completed runs, the newest first, until
+/// `done`. None when they changed from one page to the next.
+fn listing(
+    endpoint: &str,
+    bound: i128,
+    done: &dyn Fn(&[Value]) -> R<bool>,
+) -> R<Option<(Vec<Value>, i128)>> {
+    let size = bound.min(MAX_RUNS);
+    let mut runs: Vec<Value> = Vec::new();
+    let mut total = 0;
+    for number in 1..=((bound + size - 1) / size) {
+        let more_pages = if number > 1 {
+            format!("&page={number}")
+        } else {
+            String::new()
+        };
+        let (part, more) = page(
+            &format!("{endpoint}?status=completed&exclude_pull_requests=true{more_pages}"),
+            "workflow_runs",
+            size,
+            Some(RUN),
+        )?;
+        let n = part.len() as i128;
+        runs.extend(part);
+        total = n + more;
+        if number == 1 {
+            require(
+                0 < n && n <= size && (n == size || more == 0),
+                "missing_or_incomplete_runs",
+            )?;
+        } else if n != size && runs.len() as i128 != total {
+            return Ok(None);
+        }
+        if runs.len() as i128 >= bound.min(total) || done(&runs)? {
+            break;
+        }
+    }
+    runs.truncate(usize::try_from(bound).unwrap_or(usize::MAX));
+    Ok(Some((runs, total)))
+}
+
+type Window = (Vec<Value>, i128, Value, bool);
+
+/// `ci_outcomes.run_window(a, endpoint, cache, fetch)`: the runs, how many were left out, the
+/// coverage and whether some are missing since the last recorded one.
+fn run_window(a: &Args, endpoint: &str, cache: &Value) -> R<Window> {
     let anchor = get(cache, "recorded_head")?.clone();
+    let created = get(cache, "recorded_created")?.clone();
     require(
-        anchor.is_null() || positive(Some(&anchor)),
+        (anchor.is_null() || positive(Some(&anchor))) && (created.is_null() || created.is_number()),
         "invalid_ci_cache",
     )?;
     let bound = match (anchor.is_null(), a.lookback) {
         (false, Some(l)) => l,
         _ => a.limit,
     };
-    let (runs, omitted) = page(
-        &format!("{endpoint}?status=completed&exclude_pull_requests=true"),
-        "workflow_runs",
-        bound,
-        Some(RUN),
-    )?;
+    let done = |runs: &[Value]| -> R<bool> { Ok(reached(runs, &anchor, &created)?.is_some()) };
+    let mut before: Option<Option<(Vec<Value>, i128)>> = None;
+    let mut settled = None;
+    for _ in 0..5 {
+        let found = listing(endpoint, bound, &done)?;
+        // One page comes from one moment. Several count only when a second look shows the same.
+        if let Some((runs, _)) = &found
+            && (runs.len() as i128 <= MAX_RUNS || before.as_ref() == Some(&found))
+        {
+            settled = found;
+            break;
+        }
+        before = Some(found);
+    }
+    let Some((runs, total)) = settled else {
+        return Err(Fail::Invalid("ci_runs_changed_while_reading".into()));
+    };
     let n = runs.len() as i128;
-    require(
-        0 < n && n <= bound && (n == bound || omitted == 0),
-        "missing_or_incomplete_runs",
-    )?;
     let repo_id = get(&runs[0], "repository_id")?.clone();
     require(
         positive(Some(&repo_id))
@@ -878,7 +954,19 @@ fn run_window(a: &Args, endpoint: &str, cache: &Value) -> R<(Vec<Value>, i128, V
         .iter()
         .position(|i| py::eq(i, &anchor))
         .map(|p| p as i128 + 1);
-    let count = n.min(a.limit.max(position.unwrap_or(0))) as usize;
+    let at = reached(&runs, &anchor, &created)?;
+    let gap = !anchor.is_null() && at.is_none();
+    // With a gap every run that can still be seen counts, so that as little as possible is
+    // missing.
+    let count = if gap && a.lookback.is_some() {
+        runs.len()
+    } else {
+        let reach = match position {
+            Some(p) if p != 0 => p,
+            _ => at.map_or(0, |i| i as i128),
+        };
+        n.min(a.limit.max(reach)) as usize
+    };
     let workflow_path = a
         .workflow
         .as_ref()
@@ -899,7 +987,10 @@ fn run_window(a: &Args, endpoint: &str, cache: &Value) -> R<(Vec<Value>, i128, V
                 && py::eq(get(run, "status")?, &json!("completed"));
             if ok {
                 let c = get(run, "conclusion")?;
-                ok = in_set(c, &TIMED)? || in_set(c, &EXCLUDED)?;
+                ok = in_set(c, &TIMED)?
+                    || in_set(c, &EXCLUDED)?
+                    || in_set(c, &NEVER_RAN)?
+                    || in_set(c, &BROKEN)?;
             }
         }
         require(ok, "invalid_or_unexpected_run")?;
@@ -912,33 +1003,37 @@ fn run_window(a: &Args, endpoint: &str, cache: &Value) -> R<(Vec<Value>, i128, V
     coverage.insert("lookback".into(), a.lookback.map_or(Value::Null, num));
     Ok((
         runs[..count].to_vec(),
-        omitted + n - count as i128,
+        total - count as i128,
         Value::Object(coverage),
+        gap,
     ))
 }
 
-type Sample = (Map<String, Value>, Vec<Value>, Map<String, Value>, Value);
+type Sample = (
+    Map<String, Value>,
+    Vec<Value>,
+    Map<String, Value>,
+    Vec<Value>,
+);
 
-/// `ci_outcomes.sample(a, o, cache, fetch)`: the report, the events, the new cache and the head.
-fn sample(a: &Args, o: &Value, cache: &Value) -> R<Sample> {
+/// `ci_outcomes.sample(a, o, cache, fetch, attempts)`: the report, the events, the new cache and
+/// the runs. Whoever passes `attempts` keeps what was read before a failure.
+fn sample(a: &Args, o: &Value, cache: &Value, attempts: &mut Map<String, Value>) -> R<Sample> {
     let base = format!("/repos/{}/actions", a.repository);
     let endpoint = match &a.workflow {
         Some(w) => format!("{base}/workflows/{w}/runs"),
         None => format!("{base}/runs"),
     };
-    let (runs, omitted, coverage) = run_window(a, &endpoint, cache)?;
+    let (runs, omitted, coverage, gap) = run_window(a, &endpoint, cache)?;
     let anchor = coverage["previous_head"].clone();
-    let gap = !anchor.is_null() && coverage["position"].is_null();
-    if gap && a.lookback.is_some() && a.record {
-        return Err(Fail::Gap(coverage));
-    }
     let seconds = py::at(py::at(o, "standing")?, "seconds")?;
     let cutoff = now().trunc() as i128 - int_of(seconds);
     let repo_id = py::at(&runs[0], "repository_id")?.clone();
     let mut counts: HashMap<String, i128> = HashMap::new();
     let mut seen: Vec<Value> = Vec::new();
     let (mut durations, mut events) = (Vec::new(), Vec::new());
-    let mut attempts = Map::new();
+    // The newest run that says whether runs can start, and whether it did.
+    let mut newest: Option<(Value, bool)> = None;
     let source = py::at(o, "source")?.clone();
     for run in &runs {
         let (rid, attempt) = (py::at(run, "id")?, py::at(run, "run_attempt")?);
@@ -960,7 +1055,7 @@ fn sample(a: &Args, o: &Value, cache: &Value) -> R<Sample> {
                 *counts.entry("cached_attempts".into()).or_default() += 1;
                 r.clone()
             }
-            // A jobless cancelled attempt is read again every time and never cached.
+            // An attempt without jobs is read again every time and never cached.
             _ => Value::Array(jobs(&base, run)?),
         };
         if py::truthy(&rows) {
@@ -974,23 +1069,30 @@ fn sample(a: &Args, o: &Value, cache: &Value) -> R<Sample> {
                 break;
             }
         }
-        let mut ok = timed;
+        let mut ok = items.is_empty() || timed || in_set(conclusion, &NEVER_RAN)?;
         if !ok && py::eq(conclusion, &json!("cancelled")) {
-            ok = items.is_empty();
-            if !ok {
-                for row in &items {
-                    if py::eq(&second(row)?, &json!("cancelled")) {
-                        ok = true;
-                        break;
-                    }
+            for row in &items {
+                if py::eq(&second(row)?, &json!("cancelled")) {
+                    ok = true;
+                    break;
                 }
             }
         }
         require(ok, "run_without_timed_jobs")?;
-        if items.is_empty() {
-            *counts.entry("cancelled_before_jobs".into()).or_default() += 1;
+        let broken = items.is_empty() && in_set(conclusion, &BROKEN)?;
+        if (!items.is_empty() || broken) && newest.is_none() {
+            newest = Some((rid.clone(), broken));
         }
-        if py::eq(conclusion, &json!("failure")) || py::eq(conclusion, &json!("timed_out")) {
+        if items.is_empty() {
+            let name = if broken {
+                "could_not_start"
+            } else if py::eq(conclusion, &json!("cancelled")) {
+                "cancelled_before_jobs"
+            } else {
+                "never_ran"
+            };
+            *counts.entry(name.into()).or_default() += 1;
+        } else if py::eq(conclusion, &json!("failure")) || py::eq(conclusion, &json!("timed_out")) {
             let mut failed = false;
             for row in &items {
                 let c = second(row)?;
@@ -1079,7 +1181,12 @@ fn sample(a: &Args, o: &Value, cache: &Value) -> R<Sample> {
     if a.lookback.is_some() {
         report.insert("coverage".into(), coverage);
     }
-    for k in ["cancelled_before_jobs", "carried"] {
+    for k in [
+        "cancelled_before_jobs",
+        "never_ran",
+        "could_not_start",
+        "carried",
+    ] {
         if counts.get(k).copied().unwrap_or(0) != 0 {
             report["excluded"]
                 .as_object_mut()
@@ -1087,11 +1194,42 @@ fn sample(a: &Args, o: &Value, cache: &Value) -> R<Sample> {
                 .insert(k.into(), c(k));
         }
     }
-    let mut updated = Map::new();
+    if let Some((rid, true)) = &newest {
+        report.insert("newest_could_not_start".into(), rid.clone());
+    }
+    let mut updated = match cache {
+        Value::Object(m) => m.clone(),
+        _ => Map::new(),
+    };
     updated.insert("repository_id".into(), repo_id);
-    updated.insert("attempts".into(), Value::Object(attempts));
+    updated.insert("attempts".into(), Value::Object(attempts.clone()));
     updated.insert("recorded_head".into(), anchor);
-    Ok((report, events, updated, py::at(&runs[0], "id")?.clone()))
+    Ok((report, events, updated, runs))
+}
+
+/// `isinstance(exc, ERRORS)`.
+fn caught(exc: &Fail) -> bool {
+    match exc {
+        Fail::Invalid(_) | Fail::Unavailable => true,
+        Fail::Raised(cls) => matches!(
+            *cls,
+            "ValueError"
+                | "TypeError"
+                | "KeyError"
+                | "OSError"
+                | "SubprocessError"
+                | "AttributeError"
+        ),
+    }
+}
+
+/// `ci_outcomes.reason(exc)`.
+fn reason(exc: &Fail) -> String {
+    match exc {
+        Fail::Invalid(reason) => reason.clone(),
+        Fail::Unavailable => "github_actions_unavailable".into(),
+        Fail::Raised(_) => "invalid_ci_inputs_or_transport_failure".into(),
+    }
 }
 
 /// `factory_common.directory()`: the private operator home.
@@ -1265,20 +1403,79 @@ fn observe(root: &Path, a: &Args) -> R<Value> {
         let expected = sha(&encode(&cache));
         require(py::eq(&checksum, &json!(expected)), "invalid_ci_cache")?;
     }
-    let (mut report, events, mut updated, head) = sample(a, &objective, &cache)?;
-    require(!events.is_empty(), "no_timed_jobs_in_standing_window")?;
-    if a.record {
+    let write = json!({"id": a.objective, "revision": py::at(&objective, "rev")?});
+    let mut attempts = Map::new();
+    let sampled = sample(a, &objective, &cache, &mut attempts).and_then(|found| {
+        require(!found.1.is_empty(), "no_timed_jobs_in_standing_window")?;
         require(
-            !py::truthy(&report["gap"]) || a.allow_gap,
+            !a.record || !py::truthy(&found.0["gap"]) || a.allow_gap || a.lookback.is_some(),
             "ci_gap_increase_limit_or_explicitly_allow_gap",
         )?;
+        Ok(found)
+    });
+    let (mut report, events, mut updated, runs) = match sampled {
+        Ok(found) => found,
+        Err(exc) if caught(&exc) => {
+            if !attempts.is_empty() {
+                let mut known = match &cache {
+                    Value::Object(m) => m.clone(),
+                    _ => Map::new(),
+                };
+                let mut all = match py::get_default(&cache, "attempts", &json!({}))? {
+                    Value::Object(m) => m.clone(),
+                    _ => return Err(raised("TypeError")),
+                };
+                all.extend(attempts);
+                known.insert("attempts".into(), Value::Object(all));
+                let checksum = sha(&encode(&Value::Object(known.clone())));
+                known.insert("checksum".into(), json!(checksum));
+                save(&path, &encode(&Value::Object(known)))?;
+            }
+            if a.record {
+                // Whoever runs this on a schedule may not read its output. The factory shows it
+                // instead.
+                let args = py::merge(
+                    &write,
+                    json!({"events": [], "observation": {"state": "failed", "reason": reason(&exc)}}),
+                );
+                if let Err(e) = rpc(root, "objective.record", Some(&instance), args)
+                    && !caught(&e)
+                {
+                    return Err(e);
+                }
+            }
+            return Err(exc);
+        }
+        Err(exc) => return Err(exc),
+    };
+    if a.record {
+        // A gap is written down and ends here. Otherwise it would stop every later observation
+        // too.
+        let mut seen = if py::truthy(&report["gap"]) {
+            let last = runs.last().ok_or_else(|| raised("IndexError"))?;
+            json!({"state": "gap", "after": py::at(&cache, "recorded_head")?,
+                   "before": py::at(last, "id")?})
+        } else {
+            json!({"state": "complete"})
+        };
+        // It has no duration to record, so it would be missing without a word.
+        if let Some(v) = report.get("newest_could_not_start") {
+            seen["newest_could_not_start"] = v.clone();
+        }
         let result = rpc(
             root,
             "objective.record",
             Some(&instance),
-            json!({"id": a.objective, "revision": py::at(&objective, "rev")?, "events": events}),
+            py::merge(&write, json!({"events": events, "observation": seen})),
         )?;
-        updated.insert("recorded_head".into(), head);
+        updated.insert("recorded_head".into(), py::at(&runs[0], "id")?.clone());
+        let made = get(&runs[0], "created_at")?;
+        let created = if py::truthy(made) {
+            json!(timestamp(made)?)
+        } else {
+            Value::Null
+        };
+        updated.insert("recorded_created".into(), created);
         report.insert("recorded".into(), json!(true));
         report.insert("outcome".into(), py::at(&result, "result")?.clone());
     }
@@ -1328,7 +1525,7 @@ fn observe_parser() -> Parser {
                 "LOOKBACK",
                 Kind::Int,
                 false,
-                "extend through the previous recorded head, up to this many runs total (--limit to 100)",
+                "extend through the previous recorded head, up to this many runs total (--limit to 1000)",
             ),
             opt(
                 "workflow",
@@ -1397,19 +1594,8 @@ pub fn observe_main(root: &Path, argv: &[String]) -> bool {
             );
             return true;
         }
-        Err(Fail::Gap(coverage)) => {
-            let out = json!({"schema": 1, "ok": false, "reason": "ci_gap_previous_head_not_found",
-                             "gap": true, "recorded": false, "coverage": coverage});
-            println!("{}", dumps(&out));
-            return false;
-        }
-        Err(Fail::Invalid(reason)) => reason,
-        Err(Fail::Unavailable) => "github_actions_unavailable".into(),
-        Err(Fail::Raised(
-            "ValueError" | "TypeError" | "KeyError" | "OSError" | "SubprocessError"
-            | "AttributeError",
-        )) => "invalid_ci_inputs_or_transport_failure".into(),
-        Err(Fail::Raised(cls)) => return uncaught(cls),
+        Err(Fail::Raised(cls)) if !caught(&Fail::Raised(cls)) => return uncaught(cls),
+        Err(exc) => reason(&exc),
     };
     println!(
         "{}",
