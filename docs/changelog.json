@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.69", "date":"2027-01-02",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-442", "title": "The test of a sleeping agent keeps its own time", "body": "A test of Millwright used the real clock and failed on busy machines, once holding a release back. Time now passes in that test only where the test says so, and it checks the limit exactly at its edge. The factory itself works as before."}
+      ]
+    },
+    {
       "version":"1.40.68", "date":"2027-01-02",
       "audience":"operators",
       "changes":[
