@@ -1,4 +1,5 @@
-"""Checks of different projects run beside each other while the machine has room. Those of one project never do."""
+"""Checks of different projects run beside each other while the machine has room. Those of one project only if the later one
+builds on the earlier one (test_stacked_checks)."""
 import ctypes
 import io
 import os
@@ -19,14 +20,17 @@ from test_control import patch, repo
 import work
 
 # Another process of the same factory. Its check goes on until it has seen a check of every ticket named, or gives up.
+# With "apart" no ticket can be built on top of another one, as when their checks share a place outside.
 CHECK = """
 import sys, time
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
-import agents, controller, delivery_scope, work
+import agents, controller, delivery_scope, delivery_stack, work
 ticket, seen, expected = sys.argv[2], Path(sys.argv[3]), sys.argv[4].split(",")
 work.TURN = .05
+if sys.argv[5] == "apart":
+    delivery_stack.apart = lambda *args: False
 real = delivery_scope.execute
 def execute(c, run, *rest):
     began = time.monotonic_ns()
@@ -131,7 +135,7 @@ class Together(Base):
             self.ticket(project)
         self.assertEqual(self.go(["one-1", "two-1"], "one-1,two-1"), ["completed", "completed"])
 
-    def go(self, tickets, expected):
+    def go(self, tickets, expected, how=""):
         for id in tickets:
             # Hand the finished draft over to the other process, as an automatic run would have it.
             t = self.c.need("ticket", id)
@@ -142,7 +146,7 @@ class Together(Base):
         self.c.unlock()
         seen = self.root / "seen"
         seen.mkdir()
-        lanes = [subprocess.Popen([sys.executable, "-B", "-c", CHECK, str(ROOT / "engine"), id, str(seen), expected],
+        lanes = [subprocess.Popen([sys.executable, "-B", "-c", CHECK, str(ROOT / "engine"), id, str(seen), expected, how],
                                   env=dict(os.environ, MW_HOME=str(self.c.home)), text=True,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) for id in tickets]
         out = [lane.communicate(timeout=120) for lane in lanes]
@@ -207,12 +211,14 @@ class Together(Base):
         self.assertEqual(self.refused(mine, fresh=True), "ci_capacity")
 
     def test_two_tickets_of_one_project_still_go_one_after_the_other(self):
+        """Unless one is built on top of the other: how those two are checked beside each other is in test_stacked_checks."""
         for n in (1, 2):
             self.ticket("one", n)
-        self.assertEqual(self.go(["one-1", "one-2"], ""), ["completed", "completed"])
+        states = self.go(["one-1", "one-2"], "", "apart")
         runs = sorted(tuple(map(int, line.split())) for line in (self.root / "seen/runs").read_text().splitlines())
         self.assertGreaterEqual(len(runs), 2)
         self.assertEqual([], [(a, b) for a, b in zip(runs, runs[1:]) if b[0] < a[1]])
+        self.assertEqual(states, ["completed", "completed"])
 
     def test_a_check_beside_another_needs_another_project_a_slot_and_room(self):
         mine = self.ticket("two")
