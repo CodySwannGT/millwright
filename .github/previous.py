@@ -18,6 +18,7 @@ SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 try:
     from factory_common import SIGNER
+    import handover
     import update_host
 finally:
     sys.path.pop(0)
@@ -400,10 +401,31 @@ def source(root, old, published):
     take("setup")
     take("project.adopt", id="source", repos={"app": str(repo)}, policy={"static_only": True})
 
+    def submission(title, paths, patch):
+        return dict(project="source", title=title, scope=["app/" + path for path in paths], authorized=True,
+                    acceptance=[title], verification={title: dict(path="app/" + paths[0], equals="")}, edits=[{"app": patch}])
+
     def commit(title, paths, patch):
-        ticket = take("ticket.submit", project="source", title=title, scope=["app/" + path for path in paths], authorized=True,
-                      acceptance=[title], verification={title: dict(path="app/" + paths[0], equals="")}, edits=[{"app": patch}])
+        ticket = take("ticket.submit", **submission(title, paths, patch))
         return take("run", ticket=ticket["id"], until="commit")
+
+    # A published program that says, typed, that it takes a change from a file gets it so. One that does not (1.40.77 and
+    # earlier) gets it inline, as before, if one request holds it; if not, this stops before anything is sent.
+    described = take("help")
+    try:
+        change = handover.edit(patch, described, root, lambda edit: dict(
+            schema=1, op="ticket.submit", args=submission("Take in this source", paths, edit)))
+    except handover.TooLarge as error:
+        print(f"::error::{error.code}", flush=True)
+        raise
+    if files := isinstance(change, dict):
+        try:
+            commit("Take in a file that is not the one named", paths, dict(change, sha256=digest(b"another")))
+        except AssertionError as error:
+            require(error.args[0][1:3] == ("ticket.submit", "edit_file_changed"), error.args)
+        else:
+            raise AssertionError("the published program took in a file that is not the one named")
+        print("The published program refused a file that is not the one named", flush=True)
 
     # Built here, so that this file does not hold what the published program refuses.
     planted = "ghp" + "_" + digest(b"planted")[:36]
@@ -416,13 +438,14 @@ def source(root, old, published):
         raise AssertionError("the published program took in a planted credential")
     print("The published program refused a planted credential", flush=True)
     try:
-        commit("Take in this source", paths, patch)
+        commit("Take in this source", paths, change)
     except AssertionError as error:
         _, _, reason, _, message = error.args[0]
         print(f"::error::The published program refuses this source ({reason}): {message}. A release would stop here. Change what "
               "it refuses. A new rule in this source does not help, because the published program does not have it yet.", flush=True)
         raise
-    print("The published program took in the", len(paths), "files that changed since its version", flush=True)
+    print("The published program took in the", len(paths), "files that changed since its version",
+          f"from a file of {len(patch.encode()) / (1 << 20):.2f} MiB" if files else "inline", flush=True)
 
 
 def main():

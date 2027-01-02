@@ -62,6 +62,8 @@ jobs:
           persist-credentials: false
       - name: Prove that the runner of the Linux release tests notices a failed, skipped or missing test
         run: python3 -IB .github/test_linux_suite.py -v
+      - name: Prove that a release never sends a change inline that one request cannot hold
+        run: python3 -IB .github/test_handover.py -v
       - name: Check source and locked dependencies
         run: |
           cargo fmt --check
