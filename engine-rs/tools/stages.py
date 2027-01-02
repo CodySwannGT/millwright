@@ -34,11 +34,12 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 PLAN = json.loads((ROOT / "engine-rs/landing.json").read_text())
+STAGE_FILE = "engine-rs/stage"
 GROUPS = [g["name"] for g in PLAN["groups"]]
 
 
 def stages():
-    last = (ROOT / "engine-rs/stage").read_text().strip()
+    last = (ROOT / STAGE_FILE).read_text().strip()
     return GROUPS[:GROUPS.index(last) + 1]
 
 
@@ -152,6 +153,11 @@ def differentials(stage, env, binary):
     if unknown:
         raise SystemExit(f"Differentials with no entry point in stages.py DIFFERENTIALS: {unknown}")
     names = [n for n in found if DIFFERENTIALS[n] in entries(stage) | NEW]
+    # A release's own tree carries only the differentials of what it switches on: the others assert what the Rust does,
+    # and would fail in the installed suite. An earlier stage's build of a later release's tree leaves some out.
+    early = [n for n in found if n not in names]
+    if early and (ROOT / STAGE_FILE).read_text().strip() == stage:
+        raise SystemExit(f"Differentials in the tree of stage {stage} before their entry point: {early}")
     print(f"Differentials of stage {stage}: {' '.join(names)}", flush=True)
     # Scripts that call the controller look for bin/millwright in their checkout (scripts/ci_outcomes.py), as in an
     # installed copy. Give them this stage's binary for the run, unless the checkout has its own.

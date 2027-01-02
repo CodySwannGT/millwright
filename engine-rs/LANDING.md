@@ -105,7 +105,10 @@ release N it is stages 1 to N. For each stage:
 - the Python differentials (`tests/test_*_engines.py`, `checkout_ci_collect_engines`) of each entry
   point the stage switches on, and in every stage those of `metrics page`, `review` and `quality-gate`:
   before their stage these new commands run the scripts they replace, which is what their
-  differentials compare the binary with (`entries_on` in tests/helper.py asks the binary what is on);
+  differentials compare the binary with (`entries_on` in tests/helper.py asks the binary what is on).
+  A release's own tree carries only the differentials of what it switches on, since the installed
+  suite runs every test file it has: the others assert what the Rust does. stages.py fails a release's
+  tree that carries one early;
 - each entry point the stage leaves off, against the published binary with stub `python3` and `ssh`:
   the same output, the same arguments, input and umask handed to Python, the same files, and no record.
   An older command that is off has no Rust to compare, so this is its check, with real arguments as
@@ -163,7 +166,7 @@ Operations that no release serves in Rust, with the reason (landing.json `unowne
 vectors; the twin kit and the shadow runner; `tools/` with pin-sources, landing and stages;
 `tests/sources.rs`, `ported.json` and `routed.json`; PORTING.md, LANDING.md, landing.json and the stage;
 all engine code, without its tests; all of `src/`; the engine setting and docs/engine.md; the
-differentials; the docs and README that name the new local commands; Checks with
+differentials of `metrics page`, `review` and `quality-gate`; the docs and README that name the new local commands; Checks with
 the stage runs.
 
 **For operators:** nothing changes. Every request, `embed` and `--host ALIAS preview` run on Python
@@ -235,11 +238,11 @@ improvement, intake, intent, missions, the ontology, projects and quality.
 in the same process instead of starting Python. Each hands a command line it cannot reproduce to its
 script, before any effect. `ci history` stays a script until `scripts/ci_history.py` is ported.
 
-This release changes the stage and adds `tests/preview_tunnel.rs`, which runs only against a Rust tunnel: the
-commands' code, their other tests and docs came with the foundation. In
-every stage before it, the new commands' differentials compared the binary with their scripts, and
-each older command's hand-off to its script was compared with the published binary's. Its Checks runs
-every differential against the Rust.
+This release changes the stage and adds the tests that run only against the Rust of these commands:
+`tests/preview_tunnel.rs` and the differentials of `ci`, `ci collect`, `enroll`, `session`, `gateway`
+and `factory agent`. Their code and docs came with the foundation. In every stage before it, the new
+commands' differentials compared the binary with their scripts, and each older command's hand-off to its
+script was compared with the published binary's. Its Checks runs every differential against the Rust.
 
 <!-- landing.py: ops commands -->
 **Operations served:** none.
