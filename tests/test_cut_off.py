@@ -456,12 +456,15 @@ class Ended(Case):
         (seed / "site/a").write_text("old")
         self.agent_runs = """import pathlib, sys, time
 sys.stdin.read()
+def write(text):  # At once, so that nobody sees half of it.
+    pathlib.Path("../new").write_text(text)
+    pathlib.Path("../new").replace("site/a")
 for n in range(2):
-    pathlib.Path("site/a").write_text(str(n))
+    write(str(n))
     while not pathlib.Path(sys.argv[1] + str(n)).exists():
         time.sleep(.05)
 time.sleep(3)
-pathlib.Path("site/a").write_text("end")"""
+write("end")"""
         command, name = self.native(None, None, None, str(seed))
         got, keep = [], self.c.home / "saved/one"
         read = lambda data: worker_io.tarfile.open(fileobj=worker_io.io.BytesIO(bytes(data))).extractfile("work/site/a").read()
@@ -470,8 +473,10 @@ pathlib.Path("site/a").write_text("end")"""
             got.append((path, read(data)))
             Path(str(self.started) + str(len(got) - 1)).touch()
         with patch.object(worker_io, "store", store):
-            raw, failure = worker_io.exchange(command, name, dict(os.environ), str(seed), b"{}", dict(expires=time.time() + 60, remaining_seconds=60), keep=keep)
-        self.assertEqual((got, read(raw), failure), ([(keep, b"0"), (keep, b"1")], b"end", None))
+            raw, failure = worker_io.exchange(command, name, dict(os.environ), str(seed), b"{}", dict(expires=time.time() + 600, remaining_seconds=600), keep=keep)
+        self.assertEqual((read(raw), failure), (b"end", None))
+        # Once more is fine in the moment in which the agent ends.
+        self.assertEqual([x for x in got if x != (keep, b"end")], [(keep, b"0"), (keep, b"1")])
 
     def test_a_draft_gives_way_to_what_somebody_else_has_changed_since(self):
         with late():
@@ -739,6 +744,8 @@ class Waiting(Case):
         recovered, = work.recover(self.c)
         booked = self.c.need("reservation", slot["id"])
         self.assertEqual((recovered["cause"], booked["debit"]["cash"]), ("stale_attempt", 3))
+        paid = self.c.need("profile", booked["profile"])
+        self.c.put("profile", paid["id"], dict(paid, metered=True, enforced_cash=3))
         self.assertAlmostEqual(booked["debit"]["seconds"], slot["reserved_until"] - slot["started"], delta=5)
         # That was all the money of the ticket. More time never means more money.
         self.assertEqual((self.again(recovered)["state"], cut_off.why(self.c, recovered)), ("suspended", "no_money_left"))
@@ -746,6 +753,17 @@ class Waiting(Case):
             self.c.put("allowance", key, dict(limits=dict(cash=9)))
         for cash, state in ((5, "suspended"), (6, "ready")):
             recovered = self.c.put("ticket", t["id"], dict(self.c.need("ticket", t["id"]), budget=dict(t["budget"], cash=cash)))
+            with self.subTest(cash):
+                self.c.db.execute("SAVEPOINT one")
+                self.assertEqual(self.again(recovered)["state"], state)
+                self.c.db.execute("ROLLBACK TO one")
+                self.c.db.execute("RELEASE one")
+        # With 2 left, another agent may do it that costs nothing for each run.
+        self.c.put("profile", "subscribed", {k: v for k, v in paid.items() if k not in ("id", "rev")})
+        recovered = self.c.put("ticket", t["id"], dict(self.c.need("ticket", t["id"]), budget=dict(t["budget"], cash=5)))
+        for enabled, named, state in ((False, None, "suspended"), (False, [paid["id"], "subscribed"], "suspended"), (True, None, "ready")):
+            self.c.put("profile", "subscribed", dict(self.c.need("profile", "subscribed"), enabled=enabled))
+            recovered = self.c.put("ticket", t["id"], dict(self.c.need("ticket", t["id"]), profiles=named))
             self.assertEqual(self.again(recovered)["state"], state)
         # What comes back from there afterwards is turned away.
         with self.assertRaises(core.Error) as e:

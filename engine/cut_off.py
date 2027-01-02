@@ -24,8 +24,7 @@ ENDED = ("agent_timeout", "agent_failed", "agent_error", "invalid_output")  # Th
 LEAD = ("it was cut off", "an agent could not finish it")
 LEAST = 300  # Seconds. With less than this left, another agent is not worth its start.
 NAMES = 100
-NOTE = ("An agent before you did not get to the end. Your copy already holds what it changed in these files. Nobody has "
-        "checked it. Look at it first, then finish the work.")
+NOTE = "An agent before you did not get to the end. These files hold what it changed, and nobody has checked them."
 BEAT = 10  # Seconds between two signs of life.
 HANGS = 3600  # A program that does not end by then no longer holds up its ticket. Its result is refused anyway.
 RECENT = 7 * 86400  # An older version left such work lying. What is older may have been done by hand since.
@@ -65,6 +64,16 @@ def _finished(c, t, last):
                 and last["version"] == t.get("version", 0) and last["intent"] == knowledge.pins(c, t))
 
 
+def _price(c, t):
+    """The most that another run costs, with the cheapest agent that may do it. One with a subscription costs nothing."""
+    import economy
+    import ticket_start
+
+    found = ticket_start.workers(c, c.need("project", t["project"]), t)
+    agents = [c.get("profile", name, {}) for name in (economy._options(t) if found is None else found)]
+    return min((p["enforced_cash"] if p.get("metered") else 0 for p in agents if p.get("enabled")), default=0)
+
+
 def _time(c, t, last):
     """What is missing for another try, and the budget the ticket gets for it when its time is used up.
 
@@ -78,7 +87,7 @@ def _time(c, t, last):
     need = 1 if _finished(c, t, last) else min(LEAST, used["seconds"])
     policy = economy._policy(c, t["project"])
     left, _, ledger = economy._available(c, t, policy)
-    if left["cash"] < used["cash"]:
+    if left["cash"] < _price(c, t):
         return "no_money_left", None
     if min(left["seconds"], left["compute"]) >= need:
         return None, None
