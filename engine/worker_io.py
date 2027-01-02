@@ -12,30 +12,88 @@ import time
 
 from core import Error, require
 import delivery_checks as checks
+from known import NAME as KNOWN
 
 
 # Keep stderr separate so that client diagnostics cannot become product files.
 # Pass argv verbatim. Neither commands nor paths are built from source text.
-WRAPPER = """
+# While the agent works, a second loop hands over what is there, each time with the mark behind it. Only the factory knows
+# when a run ends, and nothing is lost then but the last moments. A command in the background would read nothing, so the
+# agent gets its task by another number.
+SCRIPT = """
 set -eu
 mkdir /tmp/work
 cp -R /seed/. /tmp/work/
 cd /tmp/work
 rc=0
-"$@" >/tmp/answer || rc=$?
+: >/tmp/handed
+exec 3<&0
+"$@" <&3 3<&- >/tmp/answer &
+agent=$!
+exec 3<&-
+(
+  set +e
+  cd /tmp
+  over= pause=EVERY
+  trap 'over=1' TERM
+  while :; do
+    sleep "$pause" >/dev/null 2>&1 &
+    nap=$!
+    [ -n "$over" ] || wait "$nap"
+    if [ -n "$over" ]; then kill "$nap"; exit 0; fi
+    [ -n "$(find work -newer handed | head -n 1)" ] || continue
+    from=$(date +%s)
+    : >next
+    tar -cf - answer work
+    printf '\\n%s\\n' MARK
+    mv next handed
+    took=$(($(date +%s) - from)) pause=EVERY
+    [ "$took" -lt 2 ] || pause=$((EVERY + 9 * took))
+  done
+) 2>/dev/null &
+saver=$!
+wait "$agent" || rc=$?
+kill "$saver" 2>/dev/null || :
+wait "$saver" || :
 cd /tmp
 rm -rf work/_known.md
 tar -cf - answer work
 exit "$rc"
 """
+EVERY = 20  # Seconds between two looks for something new. Handing it over takes about a tenth of the time at most.
+
+
+def wrapper(mark="unused"):
+    """What runs in the container. The mark is the container's name: no file of the project can hold it by chance."""
+    return SCRIPT.replace("MARK", mark).replace("EVERY", str(EVERY))
+
+
+WRAPPER = wrapper()
 
 
 ASLEEP = 30  # Seconds. Less than this is a clock that was set right.
 
 
-def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20, away=False):
+def whole(data):
+    """Whether an archive reaches its end. In one that was cut off, the missing files would look deleted."""
+    return bytes(data[-1024:]) == bytes(1024)
+
+
+def store(path, data):
+    """Keep what an agent has done so far. Whoever reads it finds the whole of it or the one before."""
+    if not whole(data):
+        return
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    new = path.with_suffix(".new")
+    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+        f.write(data)
+    new.replace(path)
+
+
+def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20, away=False, keep=None):
     """Drain both pipes while writing stdin. Bound logs even if the worker never exits.
 
+    What the agent hands over on its way goes to the file `keep`, so it outlives the agent, this process and the machine.
     With `away` the container is on another machine. It ends when stdin does, so that stays open until the end.
     """
     deadline = budget["expires"]
@@ -49,7 +107,7 @@ def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20, awa
             return Error("agent_timeout")
         return Error("worker_lost" if away else "stale_attempt")
     out, err = bytearray(), bytearray()
-    data = memoryview(payload)
+    data, mark = memoryview(payload), f"\n{name}\n".encode() if name and keep else None
     with subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           stdin=subprocess.PIPE, start_new_session=True) as p, selectors.DefaultSelector() as sel:
         try:
@@ -77,6 +135,9 @@ def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20, awa
                         if chunk:
                             if f is p.stdout:
                                 out.extend(chunk)
+                                if mark and (at := out.find(mark, max(0, len(out) - len(chunk) - len(mark)))) >= 0:
+                                    store(keep, memoryview(out)[:at])
+                                    del out[:at + len(mark)]
                                 require(len(out) < (source_limit + (32 << 20) if name else 4 << 20),
                                         "invalid_output")
                             elif len(err) < 12000:
@@ -119,6 +180,7 @@ def receive(payload, paths, limit, *, source_limit=96 << 20):
     """Copy only plain files to a new private tree. Never unpack archive metadata."""
     answer = None
     total = 0
+    require(whole(payload), "invalid_output")
     try:
         with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
             for index, entry in enumerate(archive):
@@ -130,6 +192,8 @@ def receive(payload, paths, limit, *, source_limit=96 << 20):
                             "invalid_output")
                     answer = archive.extractfile(entry).read()
                     continue
+                if parts == ("work", KNOWN):
+                    continue  # Ours. Only what is handed over at the end comes without it.
                 require(parts[0] == "work" and (len(parts) == 1 or parts[1] in paths), "scope")
                 if entry.isdir():
                     continue

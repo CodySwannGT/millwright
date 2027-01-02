@@ -13,6 +13,7 @@ import guardrail_answers as answers
 import guardrail_look
 import second_look
 import ticket_start
+import upstream
 from core import digest, now
 from guardrail_questions import RESULTS
 
@@ -131,8 +132,8 @@ def _follow(c, p, x):
     if t["state"] in ticket_start.FINISHED:
         changed = c.get("candidate", t.get("candidate") or "", {}).get("changed", {})
         return dict(x, done=now(), repositories=sorted(name for name, paths in changed.items() if paths), seconds=_took(c, t))
-    if t.get("attempt") or t.get("authorized") or t.get("hold"):
-        return x  # Somebody works on it, or a person has said what is to become of it.
+    if t.get("attempt") or t.get("authorized") or t.get("hold") or upstream.waiting(t):
+        return x  # Somebody works on it, or a person has said what is to become of it, or it is finished and has to be sent.
     fill = c.get("ticket_fill", t["id"], {})
     # A finished draft takes no more tries. It only has to move.
     tried = work.counted(t) >= t.get("max_attempts", 4) and not work.drafted(t)

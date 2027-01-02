@@ -24,6 +24,7 @@ import ticket_investigation
 import ticket_refinement
 import ticket_start
 import trackers
+import upstream
 from core import ROOT, Error, canonical, digest, now, require, safe, uid
 from operations import WORK as OPS
 
@@ -675,9 +676,13 @@ def explain(c, t, preview=False, *, reads=None):
         elif reason == "waiting":
             wake.append("matching check callback")
         elif reason == "suspended" and (cut := cut_off.why(c, t)):
-            wake.append("somebody has to look, because it was cut off and " + cut_off.MEANING[cut])
+            wake.append("somebody has to look, because " + cut_off.LEAD[t["cause"] in cut_off.ENDED] + " and " + cut_off.MEANING[cut])
+        elif reason == "suspended" and cut_off.pauses(c, t):
+            wake.append("another try after a pause")
         elif reason == "suspended" and t["cause"] == blind_checks.CAUSE:
             wake.append(blind_checks.wake(c, t))
+        elif reason == "suspended" and t["cause"] == upstream.CAUSE:
+            wake.append(upstream.NEXT)
         elif reason == "suspended" and cut_off.ending(c, t):
             wake.append("its earlier run has to end first")
         else:
@@ -698,7 +703,7 @@ def explain(c, t, preview=False, *, reads=None):
         next_reason=None if reasons else "finished_draft" if drafted(t) else "another_machine" if place else None,
         place=place["id"] if place and not reasons else None,
         waits_until=(rested(c, t) if {"agent_limit", "agent_stuck"} & set(reasons)
-                     else faults.until(c.get("attempt", t.get("attempt") or "", {}))),
+                     else faults.until(c.get("attempt", t.get("attempt") or "", {})) or cut_off.pauses(c, t)),
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
         **ticket_prepare.notes(c, t),
@@ -828,6 +833,7 @@ def finish(c, slot, state, why, **fields):
     seconds = max(0, worked(dict(x, ended=at)))
     route = economy.settle(c, t, x["id"], dict(usage, seconds=seconds, outcome=state))
     c.put("attempt", x["id"], dict(x, state=state, reason=why, ended=at))
+    cut_off.saved(c, x["id"]).unlink(missing_ok=True)
     if t.get("on") and why != "stacked":
         fields.setdefault("on", None)  # Only the attempt that follows at once builds on the other ticket.
     return transition(c, t, state, why, attempt=None, last_attempt=x["id"], route=route, **fields)
@@ -911,6 +917,8 @@ def run(c, a):
             slot = c.put("attempt", slot["id"], dict(slot, faults=dict(slot["faults"], again=None)))
         slot = waited(c, slot["id"])
     else:
+        if a.get("until") and a.get("ticket"):
+            upstream.take(c, c.need("ticket", a["ticket"]))
         slot = claim(c, a, moves=True)
     t = c.need("ticket", slot["ticket"])
     require(t["role"] != "evaluation", "protected_evaluation")
@@ -954,6 +962,7 @@ def _run(c, a, t, slot):
             draft, finished = drafted(t), False
             if t.get("checkpoint") and goes_on(c, t, ws):
                 cp = c.need("checkpoint", t["checkpoint"])
+                slot = c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), continues=cp["id"]))
                 finished = (draft and cp["intent"] == slot["intent"]
                             and c.need("attempt", cp["attempt"])["version"] == slot["version"])
             spared = {}
@@ -1035,6 +1044,8 @@ def _run(c, a, t, slot):
                 c.put("attempt", slot["id"], dict(active, automatic=False))
                 return dict(t, code_review=review)
             settled(c, t, slot)
+            if slot["automatic"] and upstream.missing(c, c.need("candidate", t["candidate"])):
+                return finish(c, slot, "suspended", upstream.CAUSE, checkpoint=left(c, t, slot), spared=spare(c, t, slot["id"]))
             # A release needs the project to stay where its own ticket left it.
             turn(c, t, slot, ("staging",))
             if c.need("proof", t["candidate"]).get("pending_prd"):
@@ -1063,6 +1074,7 @@ def _run(c, a, t, slot):
             raise
         c.event("interrupted", tid, dict(code=e.code, message=str(e)[:450]))
         latest = c.need("ticket", tid)
+        agents.take(c, latest, slot)
         if (e.code == "stale_intent" and latest["state"] == "integrating"
                 or e.code in MOVED and latest["state"] in ("verifying", "integrating")):
             try:
@@ -1086,9 +1098,11 @@ def _run(c, a, t, slot):
                        **({"spared": spare(c, latest, slot["id"])} if again else {}))
             else:
                 saved = {}
-                if e.code in cut_off.CUT and c.get("workspace", slot["id"]):
+                # Whatever ended it, for example another machine that is gone.
+                part = c.need("attempt", slot["id"]).get("unfinished")
+                if (e.code in cut_off.CUT or part) and c.get("workspace", slot["id"]):
                     try:
-                        saved = dict(checkpoint=agents.snapshot(c, latest, slot))
+                        saved = dict(checkpoint=agents.snapshot(c, latest, slot), **({"sent_back": True} if part else {}))
                     except (Error, OSError):
                         pass
                 set_aside(c, latest, slot, e.code, **saved)
@@ -1148,6 +1162,7 @@ def stack(c, t, slot):
     cand, p = c.need("candidate", t["candidate"]), c.need("project", t["project"])
     plain = lambda x: not any(x.get(k) for k in ("release_request", "review_target", "canary", "experiment", "lane_grant"))
     if (cand.get("on") or not plain(t) or p.get("delivery_lane") or delivery_rollout.enabled(p["policy"])
+            or upstream.connected(c, p["id"])  # There the other ticket does not land by itself.
             or delivery.heads(p) != cand["bases"] or not movable(c, t, slot)):
         return
     others = [c.need("ticket", x["ticket"]) for x in c.all("attempt") if x["state"] == "active" and x["ticket"] != t["id"]]
@@ -1352,6 +1367,10 @@ def interrupted(c, t, slot, code, checkpoint):
              and not c.get("pr", t["candidate"]) and not slot.get("launching")
              and slot["version"] == t.get("version", 0)
              and slot["intent"] != knowledge.pins(c, t))
+    if code == "stale_attempt" and checkpoint and t["state"] == "integrating" and upstream.missing(c, c.need("candidate", t["candidate"])):
+        # Nobody sent it in time. It is still finished, and the wait for that was no work.
+        c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=t["updated"]))
+        return finish(c, slot, "suspended", upstream.CAUSE, checkpoint=checkpoint)
     # Something else landed first. The draft is still good and moves to the new base without another session.
     moved = code in MOVED and checkpoint and movable(c, t, slot)
     if not retry and not moved and not slot.get("launching"):
@@ -1395,6 +1414,7 @@ def left(c, t, slot):
 
     if c.get("workspace", slot["id"]):
         try:
+            agents.take(c, t, slot)
             return agents.snapshot(c, t, slot)
         except Exception as e:
             if not faults.alone(c, e):

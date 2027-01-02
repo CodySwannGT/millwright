@@ -41,32 +41,50 @@ Nobody has to name an agent. A ticket that names none goes to one of the [enroll
 A subscription limit, such as the one for five hours or for a week, resets by itself. Nobody has to do anything about it.
 
 - The agent rests for 10 minutes. After that, one ticket tries it. If the limit still holds, the next rest is twice as long, at most an hour. When the agent works again, the others follow.
-- Meanwhile a ticket goes to another agent that may do it. If there is none, it goes to [another machine](other-machines.md) with a login of its own, or else it waits with `agent_limit`. Its draft is kept, and the start does not count as an attempt. `explain` shows in `waits_until` when the agent is tried again, or the other machine if its pause ends first. `status` lists the agents that rest under `agents_at_limit`.
+- Meanwhile a ticket goes to another agent that may do it. If there is none, it goes to [another machine](other-machines.md) with a login of its own, or else it waits with `agent_limit`. Its draft is [kept](#when-work-ends-too-early), and the start does not count as an attempt. `explain` shows in `waits_until` when the agent is tried again, or the other machine if its pause ends first. `status` lists the agents that rest under `agents_at_limit`.
 - Work that already runs with this agent goes on.
 - When you change the agent, for example with another sign-in, it is tried at once.
 - After 8 days the reason is `agent_stuck`. No limit lasts that long, so somebody should look at the agent. It is still tried every hour.
 - Two cases still wait for a person with the state `suspended`: the draft could not be saved, or it was advice that somebody asked for.
 
-## When work is cut off
+## When work ends too early
 
-The machine starts again, a process is killed, or a laptop sleeps past the end of a run. The factory settles such a run at its next look: it removes the container and saves the draft. Then the ticket goes on by itself. Nobody has to do anything.
+An agent's work is saved while it works: every 20 seconds if something changed, outside its container. So it does not matter much what ends a run. The ticket goes on by itself from what was saved, and nobody has to do anything.
 
-The same happens when something the work must keep to changes meanwhile: somebody decides a rule anew, renews the agent, or the project is read again or gets another setting. The run ends, because its result would not fit any more, and the ticket goes on with what counts now. What the change forbids does not start: an agent that was switched off, or a ticket whose rule was withdrawn.
+| What happened | What comes next |
+| --- | --- |
+| The machine starts again, a process is killed, or a laptop sleeps past the end of a run | The factory settles the run at its next look, and the ticket goes on |
+| Something the work must keep to changes: somebody decides a rule anew, renews the agent, or the project is read again or gets another setting | The ticket goes on with what counts now. What the change forbids does not start: an agent that was switched off, or a ticket whose rule was withdrawn |
+| The agent hangs, takes too long, fails, or its answer cannot be read | The ticket goes on, with another agent first if one may do it |
+| The agent reaches its [usage limit](#when-an-agent-reaches-its-limit) | The agent rests, and the ticket goes on with another one or later |
+| [Another machine](other-machines.md) is gone | The ticket goes on elsewhere, and this does not count as an attempt |
 
+- The next agent is told that an earlier one did not get to the end, which files it changed, and that nobody has checked them. Its work is checked like any other. If somebody else has changed the same files since, it starts anew. So it does when the saved work breaks a rule, for example with a file outside of the ticket.
+- **Another run gets its own time.** A ticket for which nobody chose a time asks for 900 seconds, and one run can use all of them. Then it gets 900 more for each further run, up to [`ticket_seconds`](#limits). A time that somebody chose, or a ticket that the owner approved on its own, stays as it is. More time never means more money: the ticket's budget for that does not grow.
+- **When an agent fails,** the next run starts 1, 5 and 30 minutes after the failed one began. So something that is down for a moment does not use up every attempt. `explain` shows the time under `waits_until`. After a run that took longer than that, the ticket goes on at once.
 - A change that was already being checked needs no agent again. Only its checks start anew. If the ticket or a rule has changed since, an agent goes on from the draft.
 - Each cut counts as one of the ticket's attempts, unless only the checks start anew. After three cuts the ticket waits for a person, because it may be the reason for them. Changing the ticket starts the count again.
 - Only the time in which something worked uses up the ticket's budget and the limits for a day. Sleep does not, and neither does the time in which the machine was off. A cost that nobody knows counts with the most it could be.
-- In four cases it waits for a person at once, and `explain` says why: part of the change may already be in place, somebody was working on it step by step, the draft could not be saved, or the run ended more than a week ago. The last one concerns tickets that an older version left lying. The draft also counts as not saved when an older one is still there, because that one lacks the newest work.
+- In these cases it waits for a person, and `explain` says why: its attempts, its time or its money are used up, part of the change may already be in place, somebody was working on it step by step, or the run ended more than a week ago. The last one concerns tickets that an older version left lying. A run that an agent could not finish under a version without this rule waits too, so an update starts nothing that was waiting before it. After a cut it also waits when the draft could not be saved. That holds when an older one is still there, because it lacks the newest work.
 - After waking up, the old run may not have noticed yet that its time is over. The ticket waits until that run has ended, for an hour at most. Nobody has to do anything.
 - To stop a ticket, use `ticket.hold`. Killing its process only interrupts it.
 - A check of the project that [can never pass](delivery.md#a-check-that-can-never-pass) stops a ticket after one try, with `check_never_passes`. It goes on by itself once that check is corrected.
 - An error that nobody expected stays with the ticket it came from. The factory tries again after 1, 5 and 30 minutes. Meanwhile the ticket takes no place from others and uses up neither its time nor its budget. After the pause it waits for a free place like any other ticket. `explain` shows the next try under `waits_until`. `millwright recover` ends the pause. If the last try fails too, the ticket stops with `unexpected_error`, keeps its draft if that can be read, and waits for a person. A ticket that gets a step further starts the count anew. All other tickets and projects go on in the same pass. An error that concerns everybody, such as a full disk or a home folder that is gone, still stops the whole pass until it is over. `health` names the ticket for two hours after the error was last seen.
 
+## When the project lives in a repository elsewhere
+
+The factory works on a copy of the project. If the project is connected to a repository elsewhere, for example on GitHub, a change is only done once it is there. So a ticket that runs by itself does not land its finished change in the copy. It waits with `not_sent`, and its change is kept.
+
+- **Somebody has to send it.** The factory does not do that by itself yet. [Send a finished change](factory-github.md#send-a-finished-change-that-waits) shows the two commands. They need no agent again, and the change is brought onto what is in the project by then.
+- The ticket is not done, in the tracker neither, and tickets that depend on it wait. Others go on.
+- `health` lists such tickets under `not_sent`. It also names finished changes from before this rule that are only in the factory's copy, and says what to do. That is no alert.
+- A project without such a connection lives in the factory alone. There a finished change lands and is released as before.
+
 ## Limits
 
 | Name | Default | Meaning |
 | --- | --- | --- |
-| `ticket_seconds` | 3600 | The most work one ticket may ask for |
+| `ticket_seconds` | 3600 | The most work one ticket may ask for, with all its runs together |
 | `ticket_cash` | 0 | The most money one ticket may ask for |
 | `day_tickets` | 20 | Tickets started in any 24 hours |
 | `day_seconds` | 28800 | Work in any 24 hours, with the time reserved for running work. Work that began earlier counts with the part that falls into them. Time in which a ticket [waits for others](execution.md#several-tickets-at-once) is no work and does not count |

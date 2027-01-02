@@ -12,6 +12,7 @@ import delivery_checks
 import signals
 import ticket_issue
 import ticket_start
+import upstream
 from core import Error, digest, now, require
 
 KIND = "ticket_voice"
@@ -23,10 +24,14 @@ REFUSED = ("The answer seems to hold a password or a key, so it was not taken. P
 ELSEWHERE = "This waits for a decision that the people who run the factory were asked for. There is nothing to do here."
 STOPPED = "An agent began with this and could not finish it (`{}`). Somebody who runs the factory has to look at it."
 CUT_OFF = "Work on this was cut off and does not go on by itself, because {}. Somebody who runs the factory has to look at it."
+ENDED = ("An agent could not finish this, and it does not go on by itself, because {}. Somebody who runs the factory has to look "
+         "at it. A smaller ticket, or more time for this one, may be enough.")
 LOOKED = ("An agent made this change, and another agent found something wrong with it each time, so nothing went out. Somebody "
           "who runs the factory has to look at it. What was found is kept there.")
 UNSEEN = ("An agent made this change, and no other agent could see that as much is checked as before, so nothing went out. Somebody "
           "who runs the factory has to look at it.")
+SEND = ("The change for this is finished and checked. It is not in the project's repository yet, because the factory does not send "
+        "it there by itself. Somebody who runs the factory can send it.")
 CHECK = ("The change for this is ready, but a check of this project can never pass, whatever anybody changes (`{}`). Somebody who "
          "runs the factory has to correct that check. Then this goes on by itself.")
 APPROVAL = "This needs a yes from the people who run the factory before work starts, because {}. There is nothing to do here."
@@ -147,7 +152,8 @@ def _stopped(c, t):
 
     last = c.get("attempt", t.get("last_attempt") or "", {})
     over = t["state"] == "suspended" or t["state"] in work.CLAIMABLE and work.counted(t) >= t.get("max_attempts", 4)
-    return over and not t.get("attempt") and last.get("ended", now()) + SETTLED <= now() and not cut_off.ending(c, t)
+    return (over and not t.get("attempt") and last.get("ended", now()) + SETTLED <= now() and not cut_off.ending(c, t)
+            and not cut_off.pauses(c, t))
 
 
 def _dropped(t):
@@ -283,12 +289,15 @@ def _text(c, t, pending, mine):
     if _stopped(c, t):
         if t["cause"] == blind_checks.CAUSE and (rows := blind_checks.held(c, t)):
             return CHECK.format("`, `".join(row["check"] for row in rows)), {}
+        if t["cause"] == upstream.CAUSE:
+            return SEND, {}
         if t["cause"] == "second_look":
             return LOOKED, {}
         if t["cause"] == "look_required":
             return UNSEEN, {}
         cut = cut_off.why(c, t)
-        return CUT_OFF.format(cut_off.MEANING[cut]) if cut else STOPPED.format(t["cause"]), {}
+        lead = ENDED if t["cause"] in cut_off.ENDED else CUT_OFF
+        return lead.format(cut_off.MEANING[cut]) if cut else STOPPED.format(t["cause"]), {}
     return APPROVAL.format(_too_big(c, t)), {}
 
 

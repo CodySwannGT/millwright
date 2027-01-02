@@ -1,13 +1,16 @@
-"""Work that was cut off goes on by itself, when nothing of it is left and nothing of it went out.
+"""Work that ended before it was finished goes on by itself from what was there, whatever ended it.
 
-The machine starts again, a process is killed, or a laptop sleeps past the end of a run. That is nobody's failure and
-needs nobody's decision. `recover` has settled the run by then: its container is gone, its draft is saved, and a cost
-that nobody knows is counted with the most it could be. Another machine that comes back later is turned away.
+The machine starts again, a process is killed, or a laptop sleeps past the end of a run. What the work must keep to was
+changed meanwhile: a rule, the project or the agent. Or the agent itself hung, took too long or failed. None of it needs
+somebody's decision. While an agent works, the factory keeps what it has done so far (`saved`), so little is lost.
+By the time of the next try the run is settled: its container is gone, its draft is saved, and a cost that nobody knows is
+counted with the most it could be. Another machine that comes back later is turned away.
 
-The same holds when what the work must keep to was changed meanwhile: a rule, the project or the agent. Claiming the
-ticket again asks everything anew, so what the change forbids does not start.
+Claiming the ticket again asks everything anew, so what a change forbids does not start. Each run counts as one of the
+ticket's tries, so it ends. `MEANING` lists the few cases that wait for a person.
 """
 
+from collections import Counter
 from contextlib import contextmanager
 import os
 import threading
@@ -17,6 +20,11 @@ from core import now
 import faults
 
 CUT = ("launch_reconcile", "stale_attempt", "stale_intent", "stale_policy", "profile_changed")
+ENDED = ("agent_timeout", "agent_failed", "agent_error", "invalid_output")  # The agent itself did not get to the end.
+LEAD = ("it was cut off", "an agent could not finish it")
+LEAST = 300  # Seconds. With less than this left, another agent is not worth its start.
+NAMES = 100
+NOTE = "An agent before you did not get to the end. These files hold what it changed, and nobody has checked them."
 BEAT = 10  # Seconds between two signs of life.
 HANGS = 3600  # A program that does not end by then no longer holds up its ticket. Its result is refused anyway.
 RECENT = 7 * 86400  # An older version left such work lying. What is older may have been done by hand since.
@@ -26,28 +34,123 @@ MEANING = dict(
     done_by_hand="somebody was working on it step by step",
     draft_not_saved="its draft could not be saved",
     long_ago="that was more than a week ago, so somebody may have done it since",
-    too_often="it was cut off too often")
+    too_often="it was cut off too often",
+    tries_used_up="its tries are used up",
+    no_time_left="the time it may take is used up",
+    no_money_left="the money it may cost is used up")
+
+
+def saved(c, id):
+    """Where the work of a run is as long as an agent works on it."""
+    return c.home / "saved" / id
+
+
+def _last(c, t):
+    """The run that ended too early, when this ticket waits because of it."""
+    last = c.get("attempt", t.get("last_attempt") or "", {})
+    if t["state"] != "suspended" or t["cause"] not in (*CUT, *ENDED) or t.get("attempt") or last.get("reason") != t["cause"]:
+        return None
+    # Whoever works step by step sees an agent fail and decides what comes next. And what an older version left for a person
+    # stays with that person: an update starts nothing that was waiting before it.
+    return None if t["cause"] in ENDED and (t["role"] != "implementation" or not (last.get("automatic") and last.get("goes_on"))) else last
+
+
+def _finished(c, t, last):
+    """A change that was already being checked is finished work. It needs no agent again, unless what it had to keep to has
+    changed since."""
+    import knowledge
+
+    draft = c.get("checkpoint", t.get("checkpoint") or "", {})
+    return bool(draft.get("candidate") and draft["candidate"] == t.get("candidate")
+                and last["version"] == t.get("version", 0) and last["intent"] == knowledge.pins(c, t))
+
+
+def _price(c, t):
+    """The most that another run costs, with the cheapest agent that may do it. One with a subscription costs nothing."""
+    import economy
+    import ticket_start
+
+    found = ticket_start.workers(c, c.need("project", t["project"]), t)
+    agents = [c.get("profile", name, {}) for name in (economy._options(t) if found is None else found)]
+    return min((p["enforced_cash"] if p.get("metered") else 0 for p in agents if p.get("enabled")), default=0)
+
+
+def _time(c, t, last):
+    """What is missing for another try, and the budget the ticket gets for it when its time is used up.
+
+    A ticket that starts by itself asks for the usual time because nobody said otherwise. The owner has set how much one
+    ticket may take, so another try may use that. A time that somebody chose stays as it is.
+    """
+    import economy
+    import ticket_start
+
+    used = c.need("reservation", last["id"])["limits"]
+    need = 1 if _finished(c, t, last) else min(LEAST, used["seconds"])
+    policy = economy._policy(c, t["project"])
+    left, _, ledger = economy._available(c, t, policy)
+    if left["cash"] < _price(c, t):
+        return "no_money_left", None
+    if min(left["seconds"], left["compute"]) >= need:
+        return None, None
+    rule, budget = ticket_start.active(c, t["project"]), dict(t["budget"])
+    if not rule or t.get("authorized") or not ticket_start.ordinary(c.need("project", t["project"]), t):
+        return "no_time_left", None
+    if budget.get("seconds") in (ticket_start.USUAL, t.get("more_time")):
+        spent = sum(x["debit"]["seconds"] for x in ledger if "ticket:" + t["id"] in x["scopes"])
+        budget["seconds"] = min(int(spent) + ticket_start.USUAL, rule["limits"]["ticket_seconds"])
+    if budget.get("compute") in (None, t.get("more_time")):
+        budget["compute"] = max(budget["seconds"], economy.LIMITS["compute"])  # The same seconds, counted a second time.
+    left = economy._available(c, dict(t, budget=budget), policy)[0]
+    return (None, budget) if min(left["seconds"], left["compute"]) >= need else ("no_time_left", None)
+
+
+def _tries(c, t, causes):
+    """Runs that ended like this. Somebody who changes the ticket has looked at it, so the count starts again."""
+    return [a for a in c.all("attempt") if a["ticket"] == t["id"] and a.get("reason") in causes
+            and a["version"] == t.get("version", 0)]
+
+
+def runs(c, t):
+    """How often each agent could not finish this ticket. Another one that may do it goes first."""
+    return Counter(a["route"]["profile"] for a in _tries(c, t, ENDED)) if t.get("tries") else {}
+
+
+def pauses(c, t):
+    """When the next try begins, if the agent failed and there is a pause. What is down for a moment should not use up every
+    try. A run that took longer than its pause needs none."""
+    last = _last(c, t)
+    if not last or t["cause"] not in ENDED or why(c, t):
+        return None
+    times = min(len(_tries(c, t, ENDED)), len(faults.PAUSES))
+    until = last["started"] + faults.PAUSES[times - 1]
+    return until if until > now() else None
+
+
+def notes(c, x):
+    """What the next agent has to know: these files are not as they are in the project."""
+    draft = c.get("checkpoint", x.get("continues") or "", {})
+    files = c.get("attempt", draft.get("attempt") or "", {}).get("unfinished")
+    return dict(unfinished=dict(note=NOTE, files=files)) if files else {}
 
 
 def why(c, t):
-    """What speaks against going on by itself. None when nothing does, or when this is no work that was cut off."""
+    """What speaks against going on by itself. None when nothing does, or when this is no work that ended too early."""
     import work
 
-    last = c.get("attempt", t.get("last_attempt") or "", {})
-    if t["state"] != "suspended" or t["cause"] not in CUT or t.get("attempt") or last.get("reason") != t["cause"]:
+    last = _last(c, t)
+    if not last:
         return None
     if t.get("review_target") or t.get("review_submission") or c.get("pr", t.get("candidate") or ""):
         return "may_have_landed"  # Its record comes before the first step. Without one nothing went out.
     if last["worker"] == "local" and not last.get("automatic"):
         return "done_by_hand"  # Or it was waiting for somebody's review.
-    if c.get("workspace", last["id"]) and c.get("checkpoint", t.get("checkpoint") or "", {}).get("attempt") != last["id"]:
+    if t["cause"] in CUT and c.get("workspace", last["id"]) and c.get("checkpoint", t.get("checkpoint") or "", {}).get("attempt") != last["id"]:
         return "draft_not_saved"  # Also when the draft of an earlier run is still there. It lacks what this one did.
     if now() - last["ended"] > RECENT:
         return "long_ago"
-    # Somebody who changes the ticket has looked at it, so the count starts again.
-    cuts = [a for a in c.all("attempt") if a["ticket"] == t["id"] and a.get("reason") in CUT
-            and a["version"] == t.get("version", 0)]
-    return "too_often" if len(cuts) >= MOST or work.counted(t) >= t.get("max_attempts", 4) else None
+    if t["cause"] in CUT and len(_tries(c, t, CUT)) >= MOST or work.counted(t) >= t.get("max_attempts", 4):
+        return "too_often" if t["cause"] in CUT else "tries_used_up"
+    return _time(c, t, last)[0]
 
 
 def _there(c, x):
@@ -122,29 +225,40 @@ def idle(c, x, reason, at):
     return work.waited(c, c.put("attempt", x["id"], dict(x, waiting=until))["id"], at) if until < at else x
 
 
+def _sweep(c):
+    """What a run had saved is in its folder by now, or belongs to nobody any more."""
+    for path in (c.home / "saved").glob("*") if (c.home / "saved").is_dir() else ():
+        if c.get("attempt", path.name.partition(".")[0], {}).get("state") != "active":
+            path.unlink(missing_ok=True)
+
+
 def resume(c):
-    import knowledge
     import readiness
     import work
 
+    _sweep(c)
     for t in c.all("ticket"):
         if t["state"] != "suspended":
             continue
         with faults.apart(c, "ticket", t["id"]):
             # An examination and the filling in of a ticket start anew by their own rules. So does a comparison of agents.
-            if (t["cause"] not in CUT or t["role"] != "implementation" or t.get("experiment")
-                    or why(c, t) or readiness.qualification_project(c, c.need("project", t["project"]))):
+            if (t["cause"] not in (*CUT, *ENDED) or t["role"] != "implementation" or t.get("experiment")
+                    or why(c, t) or not _last(c, t) or readiness.qualification_project(c, c.need("project", t["project"]))):
                 continue
             if ending(c, t):
                 c.wake_by(now() + BEAT)
+                continue
+            if until := pauses(c, t):
+                c.wake_by(until)
                 continue
             last = c.need("attempt", t["last_attempt"])
             (c.home / "pulse" / last["id"]).unlink(missing_ok=True)
             if last.get("launching"):
                 c.put("attempt", last["id"], dict(last, launching=False))  # Its container is gone, so its folder is free.
-            # A change that was already being checked is finished work. It needs no agent again, unless what it had to keep to
-            # has changed since.
-            draft = c.get("checkpoint", t.get("checkpoint") or "", {})
-            finished = (draft.get("candidate") and draft["candidate"] == t.get("candidate")
-                        and last["version"] == t.get("version", 0) and last["intent"] == knowledge.pins(c, t))
-            work.transition(c, t, "ready", "it was cut off and goes on", **({"drafted": t["checkpoint"]} if finished else {}))
+            finished, more = _finished(c, t, last), _time(c, t, last)[1]
+            work.transition(c, t, "ready", LEAD[t["cause"] in ENDED] + " and it goes on",
+                            **({"drafted": t["checkpoint"]} if finished else {}),
+                            # If somebody changes the same files meanwhile, the next try starts without this draft.
+                            **({"sent_back": True} if last.get("unfinished") else {}),
+                            **({"budget": more} if more else {}),
+                            **({"more_time": more["seconds"]} if more and more["seconds"] != t["budget"]["seconds"] else {}))

@@ -9,6 +9,7 @@ from functools import cached_property
 
 from core import digest, now, require
 import faults
+import upstream
 from operations import TICKET_START as OPS
 from trackers import link
 
@@ -184,6 +185,7 @@ class Usage:
     def __init__(self, c):
         self.c = c
         self.errors = {}  # The part of it that went to reported errors.
+        self.took = {}  # The seconds of each ticket so far, on any day.
 
     @cached_property
     def reported(self):
@@ -207,6 +209,7 @@ class Usage:
                 for row in rows:
                     row["tickets"].add(a["ticket"])
             end = work.ends(a, at) if a["state"] == "active" else a.get("ended", a["expires"])
+            self.took[a["ticket"]] = self.took.get(a["ticket"], 0) + work.worked(dict(a, ended=end) if a["state"] != "active" else a)
             if end > since:
                 # Of work that began earlier, only the part within these 24 hours counts. When it cost what is not known.
                 # Waiting for others is no work.
@@ -217,6 +220,11 @@ class Usage:
 
     def of(self, project):
         return self.projects.get(project, dict(tickets=set(), seconds=0, cash=0))
+
+    def rest(self, t, seconds):
+        """What this ticket may still take of the time it asks for. Its earlier tries are in the count of their day already."""
+        self.of(t["project"])  # Counts everything once.
+        return max(0, seconds - self.took.get(t["id"], 0))
 
     def full(self, t, limits, seconds, cash, starts=True):
         """Whether the day has no room for this ticket. Some of it is kept for reported errors, which cannot wait until tomorrow.
@@ -316,7 +324,8 @@ def reasons(c, p, t, *, admit=True, usage=None, rule=None):
     if t.get("depth", 0) > limits["chain"]:
         why.append("start_chain")
     if admit and not why:
-        if (usage or Usage(c)).full(t, limits, seconds, cash):
+        usage = usage or Usage(c)
+        if usage.full(t, limits, usage.rest(t, seconds), cash):
             why.append("start_day")
     return ["authorization", *why] if why else []
 
@@ -560,6 +569,8 @@ def configure(c, a):
                      " A ticket that leaves something out waits for somebody to add it.") +
                     (" The factory makes the project's own checks faster by itself, one change at a time, and checks as much as before."
                      if rule.get("faster_checks") else "") +
+                    (" A finished change waits until somebody sends it to the project's repository. The factory does not do that by itself yet."
+                     if upstream.connected(c, p["id"]) else "") +
                     (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else "") +
                     issues(c, rule.get("tell")))
     require(a["approve"] == approval, "approval_changed")
