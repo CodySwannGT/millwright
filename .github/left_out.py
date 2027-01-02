@@ -12,11 +12,15 @@ SLOW = """test_economy test_delivery test_signals test_delivery_completion test_
 test_economy_guardrails test_runtime test_case_evidence test_effectiveness""".split()
 
 
+def listed(checks):
+    """The list of tests in checks.yml."""
+    command = checks[checks.index(".github/smoke.py"):].partition("\n\n")[0]
+    return re.findall(r"\btest_\w+(?:\.\w+)*", command)
+
+
 def left_out(checks, tests):
     """Modules in a steady order."""
-    command = checks[checks.index(".github/smoke.py"):].partition("\n\n")[0]
-    named = re.findall(r"\btest_\w+(?:\.\w+)*", command)
-    whole = {name for name in named if "." not in name}
+    whole = {name for name in listed(checks) if "." not in name}
     if len(whole) < 50:
         raise SystemExit("The list in checks.yml was not understood")
     modules = {path.stem for path in tests.glob("test_*.py")} - whole
