@@ -287,6 +287,41 @@ pub fn rows(c: &Store) -> Value {
     json!({"records": records, "events": events})
 }
 
+/// What a scenario runs before its Python: the engine on the path, and `home`.
+const SCENARIO: &str = "import sys\nsys.path.insert(0, sys.argv[1])\nfrom pathlib import Path\nfrom core import Context, Error, canonical\nhome = Path(sys.argv[2])\n";
+
+/// Run `code` with Python's engine on `twin`'s home, with the comparison clock and the IDs of
+/// `seed` (engine-rs/shadow/python_entry.py), and return what it printed.
+pub fn python(twin: &Twin, code: &str, clock: i64, seed: &str) -> Vec<u8> {
+    let out = twin
+        .command("python3")
+        .env("MW_SHADOW_CLOCK", clock.to_string())
+        .env("MW_SHADOW_SEED", seed)
+        .args(["-I", "-B"])
+        .arg(twin.root.join("engine-rs/shadow/python_entry.py"))
+        .arg(twin.root.join("engine"))
+        .args(["-c", &format!("{SCENARIO}{code}")])
+        .arg(twin.root.join("engine"))
+        .arg(&twin.home)
+        .output()
+        .expect("python3");
+    assert!(
+        out.status.success(),
+        "python failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+}
+
+/// Each line a scenario printed, as JSON, with `<HOME>` in place of this home's path.
+pub fn views(out: &[u8], home: &Path) -> Vec<Value> {
+    let text = String::from_utf8(out.to_vec()).expect("utf-8");
+    let text = text.replace(&*home.to_string_lossy(), "<HOME>");
+    text.lines()
+        .map(|l| serde_json::from_str(l).expect("json line"))
+        .collect()
+}
+
 /// The first place where `a` and `b` differ, as a path and both values.
 pub fn first_difference(a: &Value, b: &Value, at: &str) -> Option<String> {
     match (a, b) {

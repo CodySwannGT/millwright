@@ -30,7 +30,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 OPS = "engine-rs/mw-engine/src/ops/"
-TESTS = "#[cfg(test)]\nmod tests"
+TESTS = re.compile(r"#\[cfg\(test\)\]\n(?:pub(?:\([a-z: ]+\))? )?mod tests\b")
 STAGE = "engine-rs/stage"
 TARGET = 10 * 2**20
 # Requests `dispatch` hands to Python whatever the stage (mw-engine/src/lib.rs): the service poll's operation and
@@ -94,9 +94,10 @@ ITEM = re.compile(r"(?:pub(?:\([a-z]+\))? )?(?:fn|struct|enum|type|const|static|
 
 def without_tests(text, name="file"):
     """The file up to its tests. Code after them would be cut with them, so that fails here, before a build does."""
-    at = text.find(TESTS)
-    if at < 0:
+    found = TESTS.search(text)
+    if not found:
         return text
+    at = found.start()
     lines = text[at:].split("\n")
     for n, line in enumerate(lines[2:], 2):
         if ITEM.match(line):

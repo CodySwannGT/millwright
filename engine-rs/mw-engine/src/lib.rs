@@ -19,10 +19,13 @@ pub mod stage {
     }
 
     /// Whether this build serves anything in Rust. The first group carries the code only.
+    // STAGE is 0 in the foundation's build, where these comparisons are constant.
+    #[allow(clippy::absurd_extreme_comparisons)]
     pub fn any() -> bool {
         STAGE > 0
     }
 
+    #[allow(clippy::absurd_extreme_comparisons)]
     fn on(table: &[(&str, usize)], name: &str) -> bool {
         table.iter().any(|(n, group)| *n == name && *group <= STAGE)
     }
