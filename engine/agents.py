@@ -665,7 +665,7 @@ def remote(c, op, a):
         x = work.claim(c, dict(ticket=t["id"], expected=a["expected"], worker=c.actor))
         ws = c.call("git.prepare", dict(ticket=t["id"], attempt=x["id"]))
         if t.get("checkpoint"):
-            restore(c, t, ws)
+            work.goes_on(c, t, ws)
         workspace_tree(ws)
         files = {
             n + "/" + str(f.relative_to(path)): base64.b64encode(f.read_bytes()).decode()

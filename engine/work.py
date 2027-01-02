@@ -59,6 +59,19 @@ def spare(c, t, id):
     return t.get("spared", 0) + 1
 
 
+def goes_on(c, t, ws):
+    """Put the saved draft into the new folder. Not when somebody else has changed the same file since and the work may start again."""
+    import agents
+
+    try:
+        agents.restore(c, t, ws)
+    except Error as e:
+        if not (drafted(t) or t.get("sent_back")) or e.code != "rebase_required":
+            raise
+        return False
+    return True
+
+
 def drafted(t):
     """Whether the ticket's saved draft is finished work that only has to move to a new base."""
     return bool(t.get("checkpoint")) and t.get("drafted") == t["checkpoint"]
@@ -319,9 +332,11 @@ def goes_out(t, worker="local", moves=None):
 
 def occupied(c, t, worker="local", reads=None):
     """Which limits of this machine leave no place. Work that has begun and needs no agent any more asks only for these."""
+    if standing.judges(t):
+        return []  # It works in the place of the ticket that waits for it.
     reads = reads or _QueueReads(c)
     s, w = c.need("system", "instance"), c.need("worker", worker)
-    here = [a for a in reads.active if not reach.out(a) and not faults.rests(a)]
+    here = [a for a in reads.active if not reach.out(a) and not faults.rests(a) and "judges" not in a.get("start", {})]
     reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
     return [name for name, yes in (
         ("worker_busy", sum(a["worker"] == worker for a in here) >= w["slots"]),
@@ -395,10 +410,15 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
             reasons.append("review_target")
     if t.get("monitor") and not standing.current_advice(c, t):
         reasons.append("outcome_advice_inactive")
+    judges = standing.judges(t)
     if standing.prepares(t):
         import ticket_prepare
         if not ticket_prepare.approved(c, t):
             reasons.append("prepare_not_approved")
+    elif judges:
+        import second_look
+        if not second_look.approved(c, t):
+            reasons.append("look_not_approved")
     elif standing.looks(t) and not standing.look_approved(c, t):
         reasons.append("look_not_approved")
     elif standing.looks(t) and not t.get("attempt") and standing.look_overtaken(c, t):
@@ -480,7 +500,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
             reasons.append(dep + ":" + problem)
     if not admit:
         return reasons
-    if s["paused"]:
+    if s["paused"] and not judges:  # That is part of work which was admitted before.
         reasons.append("paused")
     if t["state"] not in CLAIMABLE:
         reasons.append(t["state"])
@@ -508,9 +528,9 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
     crowded, place = placement(c, p, t, worker, reads, moves)
     if not place:
         reasons.extend(crowded)
-    if sum(not x.get("place") for x in reads.running) >= s["slots"] and not reach.checker(c, p, t, reads.running):
+    if not judges and sum(not x.get("place") for x in reads.running) >= s["slots"] and not reach.checker(c, p, t, reads.running):
         reasons.append("ci_backpressure")  # Nowhere is there room to check one more.
-    for x in active:
+    for x in active if not judges else ():
         o = c.need("ticket", x["ticket"])
         if o["project"] == t["project"] and (
             set(t.get("conflicts", []) + t.get("rules", []))
@@ -660,6 +680,7 @@ def explain(c, t, preview=False, *, reads=None):
             wake.append("its earlier run has to end first")
         else:
             wake.append("ticket or policy change")
+    import second_look
     import ticket_prepare
     return dict(
         ticket=t["id"],
@@ -679,6 +700,7 @@ def explain(c, t, preview=False, *, reads=None):
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
         **ticket_prepare.notes(c, t),
+        **second_look.shown(c, t),
         **({"noticed_in": t["noticed_in"]} if t.get("noticed_in") else {}),
     )
 
@@ -910,6 +932,9 @@ def _run(c, a, t, slot):
             if standing.prepares(t):
                 import ticket_prepare
                 return ticket_prepare.prepare(c, t, slot)
+            if standing.judges(t):
+                import second_look
+                return second_look.judge(c, t, slot)
             if standing.looks(t):
                 import guardrail_look
                 return guardrail_look.examine(c, t, slot)
@@ -925,16 +950,10 @@ def _run(c, a, t, slot):
         elif t["state"] == "planning":
             ws = c.call("git.prepare", params)
             draft, finished = drafted(t), False
-            if t.get("checkpoint"):
-                try:
-                    agents.restore(c, t, ws)
-                    cp = c.need("checkpoint", t["checkpoint"])
-                    finished = (draft and cp["intent"] == slot["intent"]
-                                and c.need("attempt", cp["attempt"])["version"] == slot["version"])
-                except Error as e:
-                    # Both changed the same file. The work starts again from what landed.
-                    if not draft or e.code != "rebase_required":
-                        raise
+            if t.get("checkpoint") and goes_on(c, t, ws):
+                cp = c.need("checkpoint", t["checkpoint"])
+                finished = (draft and cp["intent"] == slot["intent"]
+                            and c.need("attempt", cp["attempt"])["version"] == slot["version"])
             spared = {}
             if draft:
                 spared = {"drafted": None, **({"spared": spare(c, t, slot["id"])} if finished else {})}
@@ -955,7 +974,8 @@ def _run(c, a, t, slot):
             current(c, tid)
             candidate = c.call("git.commit", params)
             t = transition(
-                c, t, "verifying", "candidate committed", candidate=candidate["id"], checkpoint=None
+                c, t, "verifying", "candidate committed", candidate=candidate["id"], checkpoint=None,
+                **({"sent_back": None} if t.get("sent_back") else {})
             )
             c.commit()
             if a.get("until") == "commit":
@@ -983,6 +1003,14 @@ def _run(c, a, t, slot):
                     proof.get("reason", proof["state"]),
                     evidence=proof["evidence"],
                 )
+            import second_look
+            if found := second_look.look(c, t, slot):
+                current(c, tid)  # Time has passed.
+                t = c.need("ticket", tid)
+                if found["state"] == "wrong":
+                    # Ready-made edits are made for the base, not for a change that is there already.
+                    draft = None if t.get("edits") else left(c, t, slot)
+                    return finish(c, slot, "repair", "second_look", checkpoint=draft, sent_back=bool(draft))
             t = transition(c, t, "integrating", "independent proof", evidence=proof["evidence"])
             c.commit()
             if a.get("until") == "verify":
@@ -1749,13 +1777,15 @@ def handle(c, op, a):
             cut_off.resume(c)
             blind_checks.resume(c)
             ticket_start.fill(c)
+            import second_look
             import ticket_prepare
             import ticket_voice
             faults.step(c, ticket_prepare.schedule)
+            faults.step(c, second_look.schedule)
             faults.step(c, ticket_voice.schedule)
             eligible = []
             reads = _QueueReads(c)
-            here = [a for a in reads.active if a["worker"] == "local" and not faults.rests(a)]
+            here = [a for a in reads.active if a["worker"] == "local" and not faults.rests(a) and "judges" not in a.get("start", {})]
             busy = service and any(map(working, here))
             full = (busy and sum(not reach.out(a) for a in here) >= min(s["slots"], c.need("worker", "local")["slots"])
                     and not reach.waiting(c, reads.active))
