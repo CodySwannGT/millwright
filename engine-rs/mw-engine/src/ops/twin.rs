@@ -3,7 +3,7 @@
 //! unit test can compare a ported helper with the Python function it replaces.
 
 use mw_store::{Error, Open, Store};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -200,4 +200,222 @@ pub fn run_python(args: &[&str], stdin: &[u8], cwd: &Path) -> Vec<u8> {
         .write_all(stdin)
         .expect("stdin");
     child.wait_with_output().expect("python3").stdout
+}
+
+/// Run the Python test module `tests` with `engine-rs/shadow/record.py` recording each call of
+/// `functions` (after an optional `--skip FOLDERS`); the directory of the cases. Panics unless the
+/// module passes and records a case.
+pub fn record(tests: &str, functions: &[&str]) -> Scratch {
+    let scratch = Scratch::new("record");
+    let root = root();
+    let out = Command::new("python3")
+        .args(["-I", "-B"])
+        .arg(root.join("engine-rs/shadow/record.py"))
+        .arg(&root)
+        .arg(&scratch.0)
+        .arg(tests)
+        .args(functions)
+        .env_remove("MW_HOME")
+        .output()
+        .expect("python3");
+    let said = String::from_utf8_lossy(&out.stderr);
+    let tail: String = said
+        .lines()
+        .rev()
+        .take(60)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(out.status.success(), "recording failed:\n{tail}");
+    scratch
+}
+
+/// One recorded call, as `replay` passes it: the function's name and its JSON arguments.
+pub type Call<'a> = (&'a str, &'a [Value]);
+
+/// Each record and event as a connection sees it, in the shape `record.py` writes.
+pub fn rows(c: &Store) -> Value {
+    let parse = |s: String| serde_json::from_str::<Value>(&s).expect("stored JSON");
+    let mut records = Vec::new();
+    let mut q = c
+        .db()
+        .prepare("SELECT kind,id,data FROM records ORDER BY kind,id")
+        .expect("records");
+    let found = q
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .expect("records");
+    for row in found {
+        let (kind, id, data) = row.expect("record");
+        records.push(json!([kind, id, parse(data)]));
+    }
+    let mut events = Vec::new();
+    let mut q = c
+        .db()
+        .prepare("SELECT seq,kind,id,actor,at,data,prev,hash FROM events ORDER BY seq")
+        .expect("events");
+    let found = q
+        .query_map([], |r| {
+            Ok(json!([
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(6)?,
+                r.get::<_, Option<String>>(7)?,
+            ]))
+        })
+        .expect("events");
+    for row in found {
+        let mut e = row.expect("event");
+        if let Some(data) = e[5].as_str().filter(|s| !s.is_empty()) {
+            e[5] = parse(data.to_string());
+        } else {
+            e[5] = Value::Null;
+        }
+        events.push(e);
+    }
+    json!({"records": records, "events": events})
+}
+
+/// The first place where `a` and `b` differ, as a path and both values.
+pub fn first_difference(a: &Value, b: &Value, at: &str) -> Option<String> {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            for k in x.keys().chain(y.keys()) {
+                let here = format!("{at}.{k}");
+                match (x.get(k), y.get(k)) {
+                    (Some(p), Some(q)) => {
+                        if let Some(d) = first_difference(p, q, &here) {
+                            return Some(d);
+                        }
+                    }
+                    (p, q) => return Some(format!("{here}: {p:?} != {q:?}")),
+                }
+            }
+            None
+        }
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x
+            .iter()
+            .zip(y)
+            .enumerate()
+            .find_map(|(i, (p, q))| first_difference(p, q, &format!("{at}[{i}]"))),
+        (Value::Array(x), Value::Array(y)) => {
+            let same = x.iter().zip(y).take_while(|(p, q)| p == q).count();
+            Some(format!(
+                "{at}: {} items != {}, first different at {same}: {:?} != {:?}",
+                x.len(),
+                y.len(),
+                x.get(same),
+                y.get(same)
+            ))
+        }
+        _ if a == b => None,
+        _ => Some(format!("{at}: {a} != {b}")),
+    }
+}
+
+/// Make each call `record` recorded, in this process, with the clock and IDs Python had, the
+/// tracker's answers it heard and the home it started from; what differs, one line per case.
+///
+/// Set only in a child process that runs one test on one thread: it sets the comparison clock.
+pub fn replay(
+    dir: &Path,
+    mut call: impl FnMut(&mut Store, Call) -> Result<Value, Error>,
+) -> Vec<String> {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::rc::Rc;
+    let text = std::fs::read_to_string(dir.join("cases.jsonl")).expect("cases");
+    let mut failed = Vec::new();
+    for line in text.lines() {
+        let case: Value = serde_json::from_str(line).expect("case");
+        let n = case["n"].as_i64().expect("n");
+        // SAFETY: this child process runs one test on one thread.
+        unsafe {
+            std::env::set_var("MW_SHADOW_CLOCK", case["clock"].to_string());
+            std::env::set_var("MW_SHADOW_SEED", case["seed"].as_str().expect("seed"));
+        }
+        mw_store::reset_test_ids();
+        let heard: Rc<RefCell<VecDeque<Value>>> = Rc::new(RefCell::new(
+            case["http"]
+                .as_array()
+                .expect("http")
+                .iter()
+                .cloned()
+                .collect(),
+        ));
+        let wrong: Rc<RefCell<Option<String>>> = Rc::default();
+        let (queue, odd) = (heard.clone(), wrong.clone());
+        super::signals::fake::HTTP.with(|h| {
+            *h.borrow_mut() = Some(Box::new(
+                move |path: &str, body: Option<&Value>, method: Option<&str>| {
+                    let asked = json!({"path": path, "body": body, "method": method});
+                    let Some(next) = queue.borrow_mut().pop_front() else {
+                        *odd.borrow_mut() = Some(format!("a request Python did not make: {asked}"));
+                        return Err(Error::new(mw_store::FALLBACK, "unexpected request"));
+                    };
+                    let want = json!({"path": next["path"], "body": next["body"], "method": next["method"]});
+                    if let Some(d) = first_difference(&asked, &want, "request") {
+                        odd.borrow_mut().get_or_insert(d);
+                        return Err(Error::new(mw_store::FALLBACK, "another request"));
+                    }
+                    if let Some(code) = next.get("error") {
+                        return Err(Error::new(code.as_str().expect("code"), ""));
+                    }
+                    if let Some(name) = next.get("raised") {
+                        return Err(Error::raised(name.as_str().expect("name")));
+                    }
+                    Ok(next["ok"].clone())
+                },
+            ))
+        });
+        let home = dir.join(n.to_string()).join("home");
+        let request = case["request"].as_str().expect("request");
+        let mut c = match Store::open(&home, &root(), request, false) {
+            Open::Ready(s) => s,
+            other => panic!("case {n}: store: {other:?}"),
+        };
+        c.lock().expect("lock");
+        let name = case["function"].as_str().expect("function");
+        let args = case["args"].as_array().cloned().unwrap_or_default();
+        let got = match call(&mut c, (name, &args)) {
+            Ok(v) => json!({"ok": v}),
+            Err(e) if e.code == mw_store::FALLBACK => json!({"fallback": e.text()}),
+            Err(e) => match e.exception {
+                Some(name) => json!({"raised": name}),
+                None => json!({"error": e.code}),
+            },
+        };
+        let mut want = Map::new();
+        for k in ["ok", "error", "raised"] {
+            if let Some(v) = case.get(k) {
+                want.insert(k.into(), v.clone());
+            }
+        }
+        let problem = wrong
+            .borrow_mut()
+            .take()
+            .or_else(|| first_difference(&got, &Value::Object(want), "result"))
+            .or_else(|| first_difference(&rows(&c), &case["after"], "after"))
+            .or_else(|| {
+                let left = heard.borrow().len();
+                (left > 0).then(|| format!("{left} requests Python made were not made"))
+            });
+        if let Some(p) = problem {
+            failed.push(format!("case {n} ({name}): {p}"));
+        }
+        c.rollback();
+    }
+    super::signals::fake::HTTP.with(|h| *h.borrow_mut() = None);
+    failed
 }

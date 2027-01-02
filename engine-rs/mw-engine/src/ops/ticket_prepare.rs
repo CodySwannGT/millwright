@@ -224,7 +224,7 @@ const PASSING: [&str; 7] = [
     "budget_exhausted",
     "CREDENTIAL_SCOPE",
 ];
-const RUNS: i64 = 3;
+pub(crate) const RUNS: i64 = 3;
 const QUESTIONS: usize = 3;
 const ASSUMPTIONS: usize = 10;
 const PATHS: usize = 20;
@@ -1761,9 +1761,11 @@ for i, step in enumerate(spec["steps"]):
         let packets: Rc<RefCell<Vec<Value>>> = Rc::default();
         let shown = rows.clone();
         super::super::signals::fake::HTTP.with(|h| {
-            *h.borrow_mut() = Some(Box::new(move |path: &str, _body: Option<&Value>| {
-                reply(&shown.borrow(), path)
-            }))
+            *h.borrow_mut() = Some(Box::new(
+                move |path: &str, _: Option<&Value>, _: Option<&str>| {
+                    Ok(reply(&shown.borrow(), path))
+                },
+            ))
         });
         let (given, written) = (answers.clone(), packets.clone());
         LAUNCH.with(|l| {
