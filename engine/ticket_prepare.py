@@ -232,8 +232,8 @@ def _failed(c, given, why):
 def _start(c, p, rule):
     import work
 
-    agent, used = rule["agent"], ticket_start.Usage(c).of(p["id"])
-    if (used["seconds"] + agent["seconds"] > rule["limits"]["day_seconds"]
+    agent, usage = rule["agent"], ticket_start.Usage(c)
+    if (usage.of(p["id"])["seconds"] + agent["seconds"] > rule["limits"]["day_seconds"]
             or agent_limit.until(c, c.get("profile", agent["profile"], {}))):
         return
     reads = work._QueueReads(c)
@@ -250,6 +250,8 @@ def _start(c, p, rule):
                 # The last answer did not settle it either. Without this, nobody would hear of it.
                 c.put(KIND, t["id"], dict(row, state="failed", why="tries_used_up"))
             continue
+        if usage.full(t, rule["limits"], agent["seconds"], 0, starts=False):
+            continue  # The rest of the day is kept for reported errors. One of them may be next.
         c.consultation = dict(agent, prepares=t["id"], at=t["rev"], key=key)
         try:
             task = work.submit(c, dict(
