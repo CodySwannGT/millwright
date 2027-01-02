@@ -35,6 +35,19 @@ jobs:
         env:
           OLD: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
         run: python3 -IB .github/secret_check.py --seconds 120 commits "$OLD" HEAD
+  kept:
+    name: Kept tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Earlier versions and their tags.
+          persist-credentials: false
+      - name: Prove that a lost test is stopped
+        run: python3 -IB .github/test_kept_tests.py -v
+      - name: Require every test that an earlier version had
+        run: python3 -IB .github/kept_tests.py
   tests:
     # Each part runs its share of the one list below. To get faster, add a number to `part`. Part 1 also runs every
     # step that is needed once. Keep the name's beginning: the release finds the parts by it to measure their time.
@@ -208,20 +221,22 @@ jobs:
           "$RUNNER_TEMP/sdk/bin/python" -m pip check
           cd tests && "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v sdk_requests
   verify:
-    # main requires this name. It must also run, and fail, when a part failed, was cancelled or never ran:
+    # main requires this name. It must also run, and fail, when a job it needs failed, was cancelled or never ran:
     # GitHub counts a required check that was skipped as passed.
     name: Build and smoke test
-    needs: tests
+    needs: [kept, tests]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require that every part has passed
         env:
-          RESULT: ${{ needs.tests.result }}
+          KEPT: ${{ needs.kept.result }}
+          TESTS: ${{ needs.tests.result }}
         run: |
-          echo "All parts together: $RESULT"
-          test "$RESULT" = success
+          echo "Kept tests: $KEPT. All parts together: $TESTS"
+          test "$KEPT" = success
+          test "$TESTS" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
