@@ -80,6 +80,17 @@ millwright ci history --project portal --record
 
 An empty list is not a verdict. A check that always took two hours did not get slower. The examining agent gets the whole summary in `check_history.json` and judges it for this project. No number of minutes is too long everywhere. Only `shipping.keeps-up`, `shipping.acted-on` and a question of your own in the place of one of them can cite it. It does not say whether anything else works, such as undoing a release.
 
+`waiting_for` says what the newest commits really waited for. **The longest check is often not the one to make faster:** while others run beside it, no change lands sooner.
+
+| `waiting_for` | It means |
+| --- | --- |
+| `checks[].saves_minutes` | How much sooner the results would be there if this check took no time, as an average for each commit. Parts of one run, or one test on several versions, count as one check, and `parts` says how many there are. |
+| `checks[].runs_past_half` | The share of commits for which this check still ran after half of the wait. Where several have a high share and save little, only all of them together make a difference. |
+| `nothing_ran_minutes` | Time within the wait in which no check ran at all. |
+| `after_checks_minutes` | The usual time from the last result to the merge. Where this is most of the wait, no faster check helps. |
+
+It looks at the last two weeks with enough changes. A commit that waited more than three times as long as usual, for example for a person's yes, is left out. A check that still ran when the change was merged counts only until then. `repeated_steps` in `check_history.json` lists steps with the same name in several jobs of one run, with the jobs and minutes. An installation may be done again there for nothing. Parts of one test run are not, although their step has one name.
+
 The reader looks at up to ten merged changes and ten commits on the main branch from each week, so it says little about rare events. It sees the last result of a check on each commit, so a failure that was started again until it passed counts as passed. `enough` is false when there is too little to see a trend. `not_read` names what is missing, such as scheduled runs and the wait for a machine when access to Actions is missing. A history that cannot be read, or was read more than 30 days ago, is `unreadable` and says why. The summary keeps names of checks and leaves out names of branches and people and numbers of changes. Reading never starts a check or changes anything on GitHub.
 
 To record one answer, use `guardrail.assess`. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.

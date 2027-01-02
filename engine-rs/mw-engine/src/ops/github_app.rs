@@ -1477,6 +1477,10 @@ static LABEL_PATH: std::sync::LazyLock<crate::pylib::re::Regex> =
     std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r"/issues/(\d+)/labels/([^/?#]+)"));
 static ISSUE_NUMBER: std::sync::LazyLock<crate::pylib::re::Regex> =
     std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r"/issues/(\d+)"));
+static ONE_PULL: std::sync::LazyLock<crate::pylib::re::Regex> =
+    std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r"/pulls/(\d+)"));
+static OWN_MARK: std::sync::LazyLock<crate::pylib::re::Regex> =
+    std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r" mw-([a-f0-9]{64})"));
 static ONE_ISSUE: std::sync::LazyLock<crate::pylib::re::Regex> = std::sync::LazyLock::new(|| {
     crate::pylib::re::Regex::new(r"/issues/\d+(/comments\?per_page=100(&page=\d+)?)?")
 });
@@ -1587,6 +1591,56 @@ pub fn tracker(
             &suffix,
             &json!({"issues": "write"}),
             None,
+        );
+    }
+    if let Some(one) = ONE_PULL.fullmatch(&suffix) {
+        let number = one.get(1).to_string();
+        require(has(actions, "publish")?, "github_denied", "")?;
+        let Some(body) = body else {
+            require(matches!(method, None | Some("GET")), "github_denied", "")?;
+            return api(
+                c,
+                &app,
+                "GET",
+                &suffix,
+                &json!({"pull_requests": "read"}),
+                None,
+            );
+        };
+        // Only a pull request that the factory opened here, and of that only the text.
+        let Value::Object(fields) = body else {
+            return Err(Error::raised("AttributeError"));
+        };
+        let text = py::str(fields.get("body").unwrap_or(&Value::Null));
+        let own = match OWN_MARK.search(&text) {
+            Some(m) => c.get("effect", m.get(1))?.unwrap_or_else(|| json!({})),
+            None => json!({}),
+        };
+        // `int(one[1])`: digits of another script are numbers to Python too.
+        let wanted = if number.bytes().all(|b| b.is_ascii_digit()) {
+            number.parse::<u64>().ok()
+        } else {
+            return Err(Error::new(
+                mw_store::FALLBACK,
+                "a pull request number in other digits",
+            ));
+        };
+        let theirs = get(&own, "number", &Value::Null)?.clone();
+        let ok = method == Some("PATCH")
+            && fields.len() == 1
+            && fields.contains_key("body")
+            && get(&own, "action", &Value::Null)? == "pr"
+            && py::eq(item(&own, "route")?, item(route, "id")?)
+            && item(&own, "state")? == "delivered"
+            && wanted.is_some_and(|n| py::eq(&theirs, &json!(n)));
+        require(ok, "github_denied", "")?;
+        return api(
+            c,
+            &app,
+            "PATCH",
+            &suffix,
+            &json!({"pull_requests": "write"}),
+            Some(body),
         );
     }
     if method == Some("PATCH") {

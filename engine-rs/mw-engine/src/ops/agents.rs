@@ -1357,6 +1357,10 @@ pub fn launch(
     returned: Option<&Value>,
     expected_tree: Option<&Value>,
 ) -> Result<(), Error> {
+    #[cfg(test)]
+    if let Some(done) = fake::launch(t, w) {
+        return done;
+    }
     let route = at(x, "route")?.clone();
     let p = c.need_value("profile", at(&route, "profile")?)?;
     require(
@@ -1991,7 +1995,7 @@ pub fn remote(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
             json!({"ticket": at(&t, "id")?, "attempt": at(&x, "id")?}),
         )?;
         if truthy(get(&t, "checkpoint")?) {
-            restore(c, &t, &ws)?;
+            super::work::goes_on(c, &t, &ws)?;
         }
         workspace_tree(&ws, None)?;
         let files = transfer_files(&ws)?;
@@ -2422,6 +2426,24 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     let shown = root.to_string_lossy().into_owned();
     c.event("diagnostic", &ident(at(&w, "id")?), &json!({"path": shown}))?;
     Ok(json!({"path": shown, "mode": "disposable"}))
+}
+
+/// Tests that compare with Python stand in for every agent, as Python's tests patch
+/// `agents.launch`: `LAUNCH` gets the ticket and the workspace.
+#[cfg(test)]
+pub mod fake {
+    use super::*;
+    use std::cell::RefCell;
+
+    pub type Launch = Box<dyn FnMut(&Value, &Value) -> Result<(), Error>>;
+
+    thread_local! {
+        pub static LAUNCH: RefCell<Option<Launch>> = const { RefCell::new(None) };
+    }
+
+    pub fn launch(t: &Value, w: &Value) -> Option<Result<(), Error>> {
+        LAUNCH.with(|l| l.borrow_mut().as_mut().map(|f| f(t, w)))
+    }
 }
 
 #[cfg(test)]

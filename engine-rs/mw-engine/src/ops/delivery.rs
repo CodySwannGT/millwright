@@ -291,7 +291,14 @@ impl TempDir {
             None => checks::gettempdir()?,
         };
         for _ in 0..100 {
-            let path = base.join(format!("tmp{}", &uid()[..8]));
+            // Python's tempfile draws its own random names, never `core.uid`, so a shadow's IDs
+            // stay in step.
+            let mut bytes = [0u8; 4];
+            std::fs::File::open("/dev/urandom")
+                .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bytes))
+                .map_err(|e| os_err(&e))?;
+            let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            let path = base.join(format!("tmp{name}"));
             let mut builder = std::fs::DirBuilder::new();
             std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
             match builder.create(&path) {

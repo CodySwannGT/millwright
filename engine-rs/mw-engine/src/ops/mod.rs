@@ -132,6 +132,7 @@ pub mod review_protocol;
 pub mod review_study;
 pub mod route_study;
 pub mod scopes;
+pub mod second_look;
 pub mod signals;
 pub mod standing;
 #[cfg(test)]

@@ -1150,6 +1150,98 @@ pub fn tracked(c: &mut Store, r: &Value, facts: bool) -> Result<Vec<Row>, Failed
     Err(Error::new("page_budget", "").into())
 }
 
+/// `reword(c, r, sent, b)`: bring the factory's own part of a pull request's text up to date. What
+/// people wrote around it stays.
+///
+/// It reads before it writes, and the same text twice changes nothing. So a lost answer needs only
+/// another try.
+pub fn reword(c: &mut Store, r: &Value, sent: &Value, b: &Value) -> Result<Value, Error> {
+    if at(sent, "state")? != "delivered" {
+        return Ok(sent.clone()); // Nobody knows yet whether it was opened.
+    }
+    c.checkpoint()?; // The push is settled, whatever becomes of the text.
+    let outcome = (|| -> Result<Value, Error> {
+        let number = get(sent, "number")?.clone();
+        require(number.is_i64() || number.is_u64(), "number_unknown", "")?;
+        let path = format!("/repos/{}/pulls/{number}", text(at(r, "target")?)?);
+        let live = http(c, r, &path, None, None, None).map_err(|f| f.error)?;
+        let body = at(&live, "body")?;
+        let body = if py::truthy(body) {
+            body.clone()
+        } else {
+            json!("")
+        };
+        require(
+            py::eq(at(&live, "number")?, &number) && body.is_string(),
+            "invalid_response",
+            "",
+        )?;
+        let page = text(&body)?;
+        let mark = format!(" mw-{}", text(at(sent, "id")?)?);
+        // `str.find` and `str.rfind` give -1 for nothing; `text[-1:end]` is then empty.
+        let end = page.find(&mark);
+        let start = end.and_then(|e| page[..e].rfind("{\"claims\":"));
+        let (Some(start), Some(end)) = (start, end) else {
+            return Err(Error::new("changed_by_hand", ""));
+        };
+        if matches!(
+            py::json::loads_str(&page[start..end]),
+            Err(py::json::Loads::Invalid(_))
+        ) {
+            return Err(Error::new("changed_by_hand", ""));
+        }
+        let wanted = format!(
+            "{}{}{}",
+            &page[..start],
+            clean(at(b, "body")?, 5000)?,
+            &page[end..]
+        );
+        if wanted != page {
+            http(
+                c,
+                r,
+                &path,
+                Some(&json!({"body": wanted})),
+                None,
+                Some("PATCH"),
+            )
+            .map_err(|f| f.error)?;
+        }
+        let mut kept = Map::new();
+        for (k, v) in sent.as_object().into_iter().flatten() {
+            if k != "reason" {
+                kept.insert(k.clone(), v.clone());
+            }
+        }
+        Ok(with(
+            &Value::Object(kept),
+            json!({"text": "current", "fingerprint": dig(b)?}),
+        ))
+    })();
+    let result = match outcome {
+        Ok(v) => v,
+        Err(e) if py::is_error(&e) || py::raised(&e, "KeyError") || py::raised(&e, "TypeError") => {
+            let code = if py::is_error(&e) {
+                e.code
+            } else {
+                "invalid_response".into()
+            };
+            with(sent, json!({"text": "outdated", "reason": code}))
+        }
+        Err(e) => return Err(e),
+    };
+    if py::eq(&result, sent) {
+        return Ok(sent.clone());
+    }
+    put(
+        c,
+        "effect",
+        text(at(sent, "id")?)?,
+        &result,
+        at(sent, "rev")?.as_i64(),
+    )
+}
+
 pub fn clean(text: &Value, limit: usize) -> Result<String, Error> {
     let ok = match text {
         Value::String(s) => {
@@ -2071,8 +2163,11 @@ pub fn send(
     let fp = dig(b)?;
     let old = c.get("effect", &eid)?.filter(py::truthy);
     if let Some(old) = &old {
+        // A pull request that the provider refused was never opened, so its text may still
+        // change.
         require(
-            py::eq(&json!(fp), at(old, "fingerprint")?),
+            py::eq(&json!(fp), at(old, "fingerprint")?)
+                || (py::eq(action, &json!("pr")) && at(old, "state")? == "retry"),
             "effect_conflict",
             "",
         )?;
@@ -2191,6 +2286,12 @@ pub fn send(
             "",
         )?;
         let mut intent = intent.clone();
+        if action_text == "pr"
+            && let Some(number) = py::get_opt(&result, "number")?
+            && (number.is_i64() || number.is_u64())
+        {
+            intent["number"] = number.clone();
+        }
         if action_text == "issue" {
             // As the list will call it.
             let number = py::get_opt(&result, "number")?.filter(|v| py::truthy(v));

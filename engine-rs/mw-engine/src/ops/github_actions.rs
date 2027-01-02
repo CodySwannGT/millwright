@@ -1035,11 +1035,8 @@ pub fn published(c: &mut Store, app: &Value, pr: &Value, baseline: &Value) -> Re
         "",
     )?;
     let proof = delivery_report(c, at(&candidate, "id")?, &key)?;
-    require(
-        eq(at(&proof, "run")?, at(&effect, "proof")?) && !truthy(get(&proof, "pending_prd")?),
-        "proof_required",
-        "",
-    )?;
+    require(!truthy(get(&proof, "pending_prd")?), "proof_required", "")?;
+    super::publication::same_proof(&proof, &effect)?;
     let gate = super::code_review::gate(c, &project, &candidate)?;
     let mut verified = Map::new();
     verified.insert("ticket".into(), at(&effect, "ticket")?.clone());

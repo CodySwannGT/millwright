@@ -650,7 +650,7 @@ fn start(c: &mut Store, p: &Value, rule: &Value) -> Result<(), Error> {
 
 /// `_request(c, t)`: the ticket as people wrote it, read now. It must be the text the factory
 /// knows.
-fn request(c: &mut Store, t: &Value) -> Result<Value, Error> {
+pub(crate) fn request(c: &mut Store, t: &Value) -> Result<Value, Error> {
     if !truthy(&get(t, "external")?) {
         let text = get(t, "instructions")?;
         let text = if truthy(&text) { text } else { s("") };
@@ -870,13 +870,13 @@ fn packet(
 }
 
 /// `_clean(value)`: nothing in it looks like a credential.
-fn clean(value: &Value) -> Result<bool, Error> {
+pub(crate) fn clean(value: &Value) -> Result<bool, Error> {
     let text = mw_core::canonical(value).map_err(|_| Error::raised("ValueError"))?;
     Ok(!super::delivery_checks::SECRET.is_match(text.as_bytes()))
 }
 
 /// `_decision(c, rule, project, knowledge)`.
-fn decision(c: &Store, rule: &Value, project: &Value) -> Result<Option<Value>, Error> {
+pub(crate) fn decision(c: &Store, rule: &Value, project: &Value) -> Result<Option<Value>, Error> {
     let Some(found) = super::knowledge::governing(c, rule, project, None)?.filter(truthy) else {
         return Ok(None);
     };
@@ -1628,7 +1628,7 @@ for i, step in enumerate(spec["steps"]):
         include_str!("../../vectors/ticket_prepare.json").replace("@TOKEN@", &token)
     }
 
-    fn python(twin: &Twin, code: &str, clock: i64, seed: &str) -> Vec<u8> {
+    pub(crate) fn python(twin: &Twin, code: &str, clock: i64, seed: &str) -> Vec<u8> {
         let out = twin
             .command("python3")
             .env("MW_SHADOW_CLOCK", clock.to_string())
@@ -1658,7 +1658,7 @@ for i, step in enumerate(spec["steps"]):
     }
 
     /// Each step's view, with this home's path in place of `<HOME>`.
-    fn views(out: &[u8], home: &Path) -> Vec<Value> {
+    pub(crate) fn views(out: &[u8], home: &Path) -> Vec<Value> {
         let text = String::from_utf8(out.to_vec()).expect("utf-8");
         let text = text.replace(&*home.to_string_lossy(), "<HOME>");
         text.lines()
@@ -1667,7 +1667,7 @@ for i, step in enumerate(spec["steps"]):
     }
 
     /// The first place where two values differ.
-    fn first_difference(a: &Value, b: &Value, at: &str) -> Option<String> {
+    pub(crate) fn first_difference(a: &Value, b: &Value, at: &str) -> Option<String> {
         match (a, b) {
             (Value::Object(x), Value::Object(y)) => {
                 for k in x.keys().chain(y.keys()) {

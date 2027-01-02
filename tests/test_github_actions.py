@@ -8,10 +8,11 @@ import unittest
 from unittest.mock import patch
 
 from helper import ROOT
-from test_control import repo
+from test_control import git, repo
 
 sys.path.insert(0, str(ROOT / "engine"))
 import github_actions as actions
+import publication
 from core import Context, Error, canonical, digest
 
 PRIVATE = "private issue or review text"
@@ -411,6 +412,38 @@ class GitHubActions(unittest.TestCase):
         self.assertEqual(receipt["receipt"]["commit"], "f" * 40)
         self.assertEqual(receipt, self.invoke("merge", approve=approved))
         self.assertEqual(len(self.writes), 1)
+
+    def test_a_change_that_was_checked_again_merges_with_the_later_check(self):
+        self.verified()
+        c, first, bare, run = self.c, self.effect["proof"], self.root / "web.git", publication.invoke
+        mirror = c.need("project", "shop")["mirrors"]["web"]
+        git(self.root, "init", "-q", "--bare", str(bare))
+        git(mirror, "push", "-q", str(bare), self.pr["base"]["sha"] + ":refs/heads/main", self.head + ":refs/heads/agent/BUG")
+        c.put("git_effect", self.effect["id"], dict(self.effect, prior=""))
+        approved = self.invoke("merge")["plan_sha256"]
+        later = c.call("check.run", dict(candidate=self.effect["candidate"], fresh=True))
+        self.assertTrue(later["passed"] and later["run"] != first)
+        for args in ({}, dict(approve=approved)):
+            with self.assertRaises(Error) as e:
+                self.invoke("merge", **args)
+            self.assertEqual(e.exception.code, "proof_required")
+            self.assertIn("git.publish", e.exception.next)
+
+        def local(c, remote, *args):
+            return run(c, dict(project="shop", repo="web"), *(str(bare) if arg == remote["url"] else arg for arg in args))
+
+        with patch.object(publication, "invoke", local):
+            push = c.call("git.publish", dict(id="website", expected=1, candidate=self.effect["candidate"]))
+        self.assertEqual((push["state"], push["proof"], push["earlier_proofs"]), ("confirmed", later["run"], [first]))
+        # What was approved with the first check is not approved with the later one.
+        with self.assertRaisesRegex(Error, "github_approval"):
+            self.invoke("merge", approve=approved)
+        self.assertEqual(self.writes, [])
+        plan = self.invoke("merge")
+        self.assertEqual(plan["action"]["proof"], later["run"])
+        merged = self.invoke("merge", approve=plan["plan_sha256"])
+        self.assertEqual((merged["state"], merged["receipt"]["commit"]), ("confirmed", "f" * 40))
+        self.assertEqual(self.writes, [dict(sha=self.head, merge_method="merge")])
 
     def test_held_ticket_unverified_or_manually_replaced_source_cannot_merge(self):
         self.verified()

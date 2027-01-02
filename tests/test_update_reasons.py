@@ -1,10 +1,12 @@
 """An update that is held says why, and a check that was only cut off is repeated."""
+from contextlib import closing
 import gzip
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -67,30 +69,51 @@ def check(rows, *, late=False, saved=True):
     return dict(rows=rows, late=late, saved=saved)
 
 
+def judged(rows, *, ended):
+    """What the installer makes of these saved answers after a timeout. None: nothing was saved."""
+    with tempfile.TemporaryDirectory() as home:
+        home = Path(home).resolve()
+        if rows is not None:
+            with closing(sqlite3.connect(home / "state.db")) as db, db:
+                db.executescript((ROOT / "engine/schema.sql").read_text())
+                db.executemany("insert into events(kind,id,data) values('proof',?,?)", [
+                    (str(i), json.dumps(dict(body=dict(id=str(i), state=s, reason=r)))) for i, (s, r) in enumerate(rows)])
+        try:
+            release.unanswered(home, "no result", ended=ended)
+        except release.Held as e:
+            return e.cause
+
+
 class Version(unittest.TestCase):
-    """An installation with one small version, and a feed for the next."""
+    """An installation with one small version, and a feed for the next. Each test gets its own copy of the installation."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.shared = Path(cls.enterClassContext(tempfile.TemporaryDirectory())).resolve() / PRIVATE
+        cls.feed, cls.installed, cls.plan, cls.key, trust = (
+            cls.shared / name for name in ("feed", "platform", "plan.json", "key.pem", "trust.pem"))
+        cls.feed.mkdir(parents=True)
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", cls.key], check=True, capture_output=True)
+        public = subprocess.check_output(["openssl", "pkey", "-in", cls.key, "-pubout"])
+        trust.write_bytes(public)
+        cls.signer = hashlib.sha256(public).hexdigest()
+        cls.f = Factory(cls.shared / "factory")
+        cls.first = cls.offer(1)
+        subprocess.run([sys.executable, "-IB", ROOT / "scripts/release.py", "install", "--prefix", cls.installed,
+                        "--feed", cls.feed, "--trust", trust], check=True, capture_output=True)
 
     def setUp(self):
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / PRIVATE
-        self.feed, self.prefix, self.plan = (self.path / name for name in ("feed", "platform", "plan.json"))
-        self.feed.mkdir(parents=True)
+        self.prefix = self.path / "platform"
+        shutil.copytree(self.installed, self.prefix, symlinks=True)
         # The address only has to look local. The full check of this small version starts no container.
         self.enterContext(patch.dict(os.environ, DOCKER_HOST="unix:///nowhere/docker.sock"))
-        self.key = self.path / "key.pem"
-        subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", self.key], check=True,
-                       capture_output=True)
-        public = subprocess.check_output(["openssl", "pkey", "-in", self.key, "-pubout"])
-        (self.path / "trust.pem").write_bytes(public)
-        self.signer = hashlib.sha256(public).hexdigest()
-        self.f = Factory(self.path / "factory")
-        self.first = self.offer(1)
-        subprocess.run([sys.executable, "-IB", ROOT / "scripts/release.py", "install", "--prefix", self.prefix,
-                        "--feed", self.feed, "--trust", self.path / "trust.pem"], check=True, capture_output=True)
 
-    def offer(self, sequence, *plan, **change):
+    @classmethod
+    def offer(cls, sequence, *plan, **change):
         """Publish a signed version. `plan` has the practice answers of each full check, in order."""
-        self.plan.write_text(json.dumps([step if isinstance(step, dict) else check(step) for step in plan]))
-        files = {"bin/millwright": PROGRAM.format(python=sys.executable, plan=str(self.plan), version=sequence,
+        cls.plan.write_text(json.dumps([step if isinstance(step, dict) else check(step) for step in plan]))
+        files = {"bin/millwright": PROGRAM.format(python=sys.executable, plan=str(cls.plan), version=sequence,
                                                   private=PRIVATE, right=[list(row) for row in RIGHT],
                                                   schema=str(ROOT / "engine/schema.sql")),
                  "scripts/supervise.py": ""}
@@ -102,14 +125,14 @@ class Version(unittest.TestCase):
                 tf.addfile(entry, io.BytesIO(text.encode()))
                 rows[name] = [hashlib.sha256(text.encode()).hexdigest(), name.startswith("bin/")]
         digest = hashlib.sha256(data.getvalue()).hexdigest()
-        (self.feed / (digest + ".tar.gz")).write_bytes(data.getvalue())
+        (cls.feed / (digest + ".tar.gz")).write_bytes(data.getvalue())
         meta = release.encode(dict(dict(
             schema=1, channel="stable", sequence=sequence, host=release.HOST, database=[1, 1], sha256=digest,
-            expires=int(time.time()) + 999, version=f"millwright {sequence}", signer=self.signer,
+            expires=int(time.time()) + 999, version=f"millwright {sequence}", signer=cls.signer,
             files=release.sha(release.encode(rows))), **change))
-        (self.feed / "stable.json").write_bytes(meta)
-        subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", self.key, "-in",
-                        self.feed / "stable.json", "-out", self.feed / "stable.sig"], check=True, capture_output=True)
+        (cls.feed / "stable.json").write_bytes(meta)
+        subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", cls.key, "-in",
+                        cls.feed / "stable.json", "-out", cls.feed / "stable.sig"], check=True, capture_output=True)
         return digest
 
     def held(self, cause, detail, feed=None, readable=True):
@@ -209,13 +232,12 @@ class Reasons(Version):
         self.assertEqual((state["active"], state["validation"][digest]["tries"], self.left()), (digest, 3, 0))
 
     def test_a_timeout_with_an_answer_that_may_be_lost_is_not_repeated(self):
-        for first in (check(RIGHT, late=True, saved=False), check([], late=True), check(RIGHT[:2], late=True),
-                      check([*RIGHT[:2], RUNNING], late=True), check([*RIGHT, RIGHT[2]], late=True)):
-            with self.subTest(first=first):
-                self.offer(2, first, RIGHT)
-                self.held("practice_check_unclear",
-                          "the practice checks were cut off, and what they had answered is not certain")
-                self.assertEqual(self.left(), 1)
+        self.offer(2, check([*RIGHT[:2], RUNNING], late=True), RIGHT)
+        self.held("practice_check_unclear", "the practice checks were cut off, and what they had answered is not certain")
+        self.assertEqual(self.left(), 1)
+        for rows in (None, [], RIGHT[:2], [*RIGHT[:2], RUNNING], [*RIGHT, RIGHT[2]], [*RIGHT, RUNNING]):
+            with self.subTest(rows=rows):
+                self.assertEqual(judged(rows, ended=True), "practice_check_unclear")
 
 
 class TimeLimit(Version):
@@ -224,7 +246,7 @@ class TimeLimit(Version):
     def stopped(self, op, *plan, before=lambda home: None):
         """Let the version do this step to its end, then take its answer away as if the time were over."""
         digest, reached = self.offer(2, *plan), []
-        root = self.path / digest
+        root = self.shared / digest
         if not root.exists():
             with tarfile.open(self.feed / (digest + ".tar.gz")) as tf:
                 tf.extractall(root, filter="data")
@@ -248,23 +270,25 @@ class TimeLimit(Version):
         return caught.exception.cause, str(caught.exception)
 
     def test_a_wrong_answer_before_the_limit_refuses_the_version(self):
-        for rows in ([*WRONG[:2], RUNNING], WRONG):
+        self.assertEqual(self.stopped("commission", [*WRONG[:2], RUNNING]),
+                         ("practice_check_failed", "a failing test: expected failed, got passed"))
+        for rows in (WRONG, [*WRONG, RUNNING], [RUNNING, *RIGHT[1:]]):
             with self.subTest(rows=rows):
-                self.assertEqual(self.stopped("commission", rows),
-                                 ("practice_check_failed", "a failing test: expected failed, got passed"))
+                self.assertEqual(judged(rows, ended=False), "practice_check_failed")
 
     def test_a_check_that_was_still_running_at_the_limit_counts_as_cut_off(self):
-        for rows in ([RUNNING], [RIGHT[0], RUNNING], [*RIGHT[:2], RUNNING], RIGHT, CUT_OFF):
+        self.assertEqual(self.stopped("commission", [*RIGHT[:2], RUNNING]),
+                         ("practice_check_cut_off", "the practice checks gave no result in 120 seconds"))
+        for rows in ([RUNNING], [RIGHT[0], RUNNING], RIGHT, CUT_OFF):
             with self.subTest(rows=rows):
-                self.assertEqual(self.stopped("commission", rows),
-                                 ("practice_check_cut_off", "the practice checks gave no result in 120 seconds"))
+                self.assertEqual(judged(rows, ended=False), "practice_check_cut_off")
 
     def test_answers_that_are_not_certain_at_the_limit_are_not_repeated(self):
         unclear = ("practice_check_unclear",
                    "the practice checks gave no result in 120 seconds, and what they had answered is not certain")
-        for first in (check(RIGHT, saved=False), []):
-            with self.subTest(first=first):
-                self.assertEqual(self.stopped("commission", first), unclear)
+        for rows in (None, [], [*RIGHT, RIGHT[2]], [*RIGHT, RUNNING]):
+            with self.subTest(rows=rows):
+                self.assertEqual(judged(rows, ended=False), unclear[0])
 
         def saving(home):
             db = sqlite3.connect(home / "state.db", isolation_level=None)

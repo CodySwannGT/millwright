@@ -414,6 +414,17 @@ def tracker(c, route, path, body, method):
         ticket = c.get("source", digest([route["project"], route["id"] + "/" + one[1]]), {}).get("ticket")
         require(ticket and unquote(one[2]) in (c.get("ticket_voice", ticket, {}).get("leaving") or ()), "github_denied")
         return api(c, app, "DELETE", suffix, {"issues": "write"})
+    if one := re.fullmatch(r"/pulls/(\d+)", suffix):
+        require("publish" in app["actions"], "github_denied")
+        if body is None:
+            require(method in (None, "GET"), "github_denied")
+            return api(c, app, "GET", suffix, {"pull_requests": "read"})
+        # Only a pull request that the factory opened here, and of that only the text.
+        marker = re.search(" mw-([a-f0-9]{64})", str(body.get("body")))
+        own = c.get("effect", marker[1], {}) if marker else {}
+        require(method == "PATCH" and set(body) == {"body"} and own.get("action") == "pr" and own["route"] == route["id"]
+                and own["state"] == "delivered" and own.get("number") == int(one[1]), "github_denied")
+        return api(c, app, "PATCH", suffix, {"pull_requests": "write"}, body)
     if method == "PATCH":
         # Only an issue that the factory opened, and only once its work is done.
         import ticket_issue

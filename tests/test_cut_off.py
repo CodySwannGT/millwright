@@ -82,6 +82,19 @@ class Brief(worker_io.selectors.SelectSelector):
         return ready
 
 
+class Told(worker_io.selectors.SelectSelector):
+    """Time passes only here, a second at most for each wait in which nothing comes. The machine sleeps at the end of the first.
+
+    So nothing depends on how busy the machine is that runs this. One of these clocks stands still during sleep."""
+    day, awake, nap = 1000.0, 0.0, 0
+
+    def select(self, timeout=None):
+        if not (ready := super().select(0)):
+            step = min(timeout, 1)
+            Told.day, Told.awake, Told.nap = Told.day + step + Told.nap, Told.awake + step, 0
+        return ready
+
+
 class Going(Case):
     def test_a_killed_process_costs_one_start_and_nobodys_time(self):
         self.enterContext(patch.object(agents, "native", lambda *_: ([sys.executable, "-ISc", SLOW, str(self.started)], None)))
@@ -197,15 +210,13 @@ class Going(Case):
 
     def test_an_agent_that_slept_is_cut_off_and_one_that_is_slow_is_not(self):
         quick = [sys.executable, "-c", "import time; time.sleep(30)"]
-        real = time.time
+        # The last one had used up its time when the machine fell asleep. Its half a second is exact in both clocks.
         for jump, left, away, code in ((5000, 20, False, "stale_attempt"), (5000, 20, True, "worker_lost"),
-                                       (0, 1, False, "agent_timeout"), (20, 15, False, "agent_timeout"), (5000, .4, False, "agent_timeout")):
-            with self.subTest(code, jump=jump, left=left):
-                clock = lambda: real() + (jump if Brief.slept else 0)
-                budget = dict(expires=real() + left, remaining_seconds=left)
-                with patch.object(worker_io.time, "time", clock), patch.object(worker_io.selectors, "DefaultSelector", Brief), \
-                        patch.object(Brief, "pause", left if left < 1 else .1), patch.object(Brief, "slept", False), \
-                        self.assertRaises(core.Error) as e:
+                                       (0, 1, False, "agent_timeout"), (20, 15, False, "agent_timeout"), (5000, .5, False, "agent_timeout")):
+            with self.subTest(code, jump=jump, left=left), patch.multiple(Told, day=1000.0, awake=0.0, nap=jump):
+                budget = dict(expires=Told.day + left, remaining_seconds=left)
+                with patch.object(worker_io.time, "time", lambda: Told.day), patch.object(worker_io.time, "monotonic", lambda: Told.awake), \
+                        patch.object(worker_io.selectors, "DefaultSelector", Told), self.assertRaises(core.Error) as e:
                     worker_io.exchange(quick, None, dict(os.environ), ".", b"", budget, away=away)
                 self.assertEqual(e.exception.code, code)
 

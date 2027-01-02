@@ -1,6 +1,6 @@
 # Landing the Rust engine as a series of releases
 
-The port on `rust/scripts` (#337) is one change of about 31 MiB against 1.40.66, measured as the request
+The port on `rust/scripts` (#337) is one change of about 31 MiB against 1.40.70, measured as the request
 `.github/previous.py` sends the published program: `git diff --binary` inside JSON with ASCII escapes.
 The published program refuses a request over 16 MiB (`LIMIT` in src/main.rs), so the port cannot land
 in one release. It lands in nine. Each is under 10 MiB against the release before it and against the
@@ -42,11 +42,11 @@ switches on is a build-time value, not a hand edit:
 
   | Entry point | Where | Group | Before its stage, or with Python chosen |
   |---|---|---|---|
-  | `controller` | `engine::serve`: every controller request, `rpc`, the socket service, its poll, `engine::prepare` | platform | `engine/controller.py`, as 1.40.66 runs it, with nothing recorded |
+  | `controller` | `engine::serve`: every controller request, `rpc`, the socket service, its poll, `engine::prepare` | platform | `engine/controller.py`, as 1.40.70 runs it, with nothing recorded |
   | `embed` | `engine::embedded` (`millwright embed`) | platform | `engine/embedded.py` |
   | `tunnel` | `tunnel::start` and its loopback service (`--host ALIAS preview`) | commands | `engine/ops_tunnel.py` |
   | `metrics_page`, `review`, `quality_gate` | `millwright metrics page`, `review`, `quality-gate` | commands | `scripts/evidence_page.py`, `reviewer.py`, `quality_gate.py`, under the command's name |
-  | `ci`, `enroll`, `session`, `gateway`, `operator` | `ci baseline/observe/collect`, `enroll`, `session`, `gateway`, `factory agent/mcp` | commands | their scripts, as 1.40.66 runs them |
+  | `ci`, `enroll`, `session`, `gateway`, `operator` | `ci baseline/observe/collect`, `enroll`, `session`, `gateway`, `factory agent/mcp` | commands | their scripts, as 1.40.70 runs them |
 
   `millwright engine` reports the stage, the groups and the entry points this build has on.
 
@@ -134,18 +134,18 @@ branches. The jobs go with the Python engine (#234 step 6).
 ## The releases
 
 <!-- landing.py: table -->
-Sizes are MiB of the request previous.py sends, measured at 934d9bbb2592 against e77bc47a and main 02bd02d0.
+Sizes are MiB of the request previous.py sends, measured at c3538a020db3 against 21e75e9f027d and main 21e75e9f027d.
 
 | # | Stage | Over the release before | Over the one before that | Files | Entry points switched on | Operations served from here |
 |---|---|---|---|---|---|---|
-| 1 | foundation | 7.05 | 7.05 | 253 | – | 0 |
-| 2 | platform | 1.49 | 8.53 | 60 | controller, embed | 27 |
+| 1 | foundation | 7.10 | 7.10 | 255 | – | 0 |
+| 2 | platform | 1.49 | 8.58 | 60 | controller, embed | 27 |
 | 3 | delivery | 5.45 | 6.94 | 106 | – | 51 |
 | 4 | economy | 2.64 | 8.09 | 77 | – | 73 |
-| 5 | quality | 6.10 | 8.74 | 130 | – | 77 |
+| 5 | quality | 6.10 | 8.73 | 130 | – | 77 |
 | 6 | commands | 0.00 | 6.10 | 1 | tunnel, metrics_page, review, quality_gate, ci, enroll, session, gateway, operator | 0 |
-| 7 | work | 1.08 | 1.08 | 51 | – | 43 |
-| 8 | operations | 7.31 | 8.39 | 73 | – | 24 |
+| 7 | work | 1.10 | 1.10 | 53 | – | 43 |
+| 8 | operations | 7.31 | 8.41 | 73 | – | 24 |
 | 9 | guardrail_look | 0.00 | 7.31 | 1 | – | 0 |
 <!-- /landing.py -->
 
@@ -167,7 +167,7 @@ differentials and `preview_tunnel`; the docs and README that name the new local 
 the stage runs.
 
 **For operators:** nothing changes. Every request, `embed` and `--host ALIAS preview` run on Python
-exactly as in 1.40.66, with nothing recorded. The new commands `metrics page`, `review` and
+exactly as in 1.40.70, with nothing recorded. The new commands `metrics page`, `review` and
 `quality-gate` run the scripts they will replace. `millwright engine` exists and says that this release
 runs everything on Python.
 

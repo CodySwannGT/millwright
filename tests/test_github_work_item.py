@@ -1,7 +1,9 @@
 """Only the GitHub App's verified issue link may label a commit and its published PR."""
 
+import contextlib
 import json
 import os
+import sqlite3
 import subprocess
 import unittest
 from unittest import mock
@@ -11,6 +13,7 @@ from helper import BIN
 from test_control import git, patch
 
 import economy_routes
+import github_actions
 import github_app
 import work
 import publication
@@ -96,6 +99,245 @@ class GitHubWorkItem(unittest.TestCase):
         self.assertEqual(c.call("git.publish", args), sent)
         self.assertEqual(request.call_count, calls)
         return sent
+
+    def again(self):
+        """The change is published with a pull request, and then checked once more."""
+        sent = self.publish(self.sync(), "\n\nWork-Item: Shop/web#42")
+        c, cid = self.c, sent["push"]["candidate"]
+        self.request = self.app.provider.return_value.request
+        posted = json.loads(self.request.call_args.kwargs["body"])
+        self.live = dict(number=43, state="open", body=posted["body"],
+                         head=dict(ref=posted["head"], sha=sent["push"]["sha"], repo=dict(id=1234)),
+                         base=dict(ref="main", sha=c.need("candidate", cid)["bases"]["web"]))
+        self.request.reset_mock()
+        self.lost = False
+
+        def reply(*_):
+            method, body = self.request.call_args.args[0], self.request.call_args.kwargs["body"]
+            if method == "PATCH":
+                self.live.update(json.loads(body))
+                if self.lost:
+                    raise OSError("The answer got lost")
+            return json.dumps(self.live).encode()
+
+        self.app.response.read.side_effect = reply
+        proof = c.call("check.run", dict(candidate=cid, fresh=True))
+        self.assertTrue(proof["passed"])
+        self.assertNotEqual(proof["run"], sent["push"]["proof"])
+        return sent, proof["run"], dict(id="source", expected=1, candidate=cid)
+
+    def asked(self):
+        return [call.args[0] + " " + call.args[1].removeprefix("/repos/Shop/web") for call in self.request.call_args_list]
+
+    def mergeable(self):
+        """What guards the merge, for this pull request as it is now."""
+        return github_actions.published(self.c, self.c.need("github_app", "source"), self.live)
+
+    def refused(self, code, call, *args):
+        with self.assertRaises(Error) as e:
+            call(*args)
+        self.assertEqual(e.exception.code, code)
+        return e.exception.next or ""
+
+    def test_a_change_that_is_checked_again_can_still_be_merged(self):
+        sent, proof, args = self.again()
+        c, first, before = self.c, sent["push"]["proof"], self.live["body"]
+        for guard in (self.mergeable, lambda: publication.check_pull_request(c, sent["push"])):
+            self.assertIn("git.publish", self.refused("proof_required", guard))
+        # Without the route, the text would go on naming the first check.
+        self.assertIn("route", self.refused("route_required", c.call, "git.publish", args))
+        self.assertEqual((c.need("git_effect", sent["push"]["id"]), self.asked()), (sent["push"], []))
+
+        args["route"] = "source"
+        result = c.call("git.publish", args)
+        self.assertEqual((result["push"]["proof"], result["push"]["earlier_proofs"]), (proof, [first]))
+        self.assertEqual((result["pull_request"]["state"], result["pull_request"]["text"]), ("delivered", "current"))
+        self.assertEqual(self.live["body"], before.replace(first, proof))
+        self.assertEqual(self.asked(), ["GET /pulls/43", "PATCH /pulls/43"])
+        self.assertEqual(self.app.grant.call_args.args[1]["permissions"], {"pull_requests": "write"})
+        self.assertEqual(self.mergeable()["proof"], proof)
+        publication.check_pull_request(c, c.need("git_effect", sent["push"]["id"]))
+
+        # Once more changes nothing, and there is still one pull request.
+        self.assertEqual(c.call("git.publish", args), result)
+        self.assertEqual(self.asked()[2:], ["GET /pulls/43"])
+        self.assertEqual(len([e for e in c.all("effect") if e["action"] == "pr"]), 1)
+
+        # A third check goes the same way, and the record keeps all three.
+        third = c.call("check.run", dict(candidate=args["candidate"], fresh=True))["run"]
+        self.refused("proof_required", self.mergeable)
+        self.assertEqual(c.call("git.publish", args)["push"]["earlier_proofs"], [first, proof])
+        self.assertEqual((self.live["body"], self.mergeable()["proof"]), (before.replace(first, third), third))
+
+    def test_a_second_check_that_fails_blocks_the_merge(self):
+        sent, _, args = self.again()
+        c, args["route"] = self.c, "source"
+        c.call("git.publish", args)
+        self.mergeable()
+        good = c.need("proof", args["candidate"])
+        c.put("proof", good["id"], dict(good, run="e" * 32, passed=False, state="failed"))
+        text, calls = self.live["body"], len(self.asked())
+        self.refused("proof_required", self.mergeable)
+        self.refused("proof_required", c.call, "git.publish", args)
+        # Sending it again would not help here, so nobody is told to.
+        push = c.need("git_effect", sent["push"]["id"])
+        self.assertEqual(self.refused("proof_required", publication.check_pull_request, c, push), "")
+        self.assertEqual((self.live["body"], len(self.asked())), (text, calls))
+        self.assertEqual(c.need("git_effect", sent["push"]["id"])["proof"], good["run"])
+
+    def test_what_people_wrote_in_a_pull_request_stays(self):
+        sent, proof, args = self.again()
+        c, first, ours, args["route"] = self.c, sent["push"]["proof"], self.live["body"], "source"
+        self.live["body"] = 'Please read {"claims": [1]} first.\r\n\r\n' + ours + "\r\n\r\n- [x] Tried on a phone"
+        c.call("git.publish", args)
+        self.assertEqual(self.live["body"], 'Please read {"claims": [1]} first.\r\n\r\n' + ours.replace(first, proof)
+                         + "\r\n\r\n- [x] Tried on a phone")
+        # A part of ours that somebody wrote into, or took out, is theirs now. The merge does not depend on it.
+        for theirs in (ours.replace(" mw-", " and my note mw-"), "Only my words", "", None):
+            with self.subTest(theirs=theirs):
+                self.live["body"] = theirs
+                pull = c.call("git.publish", args)["pull_request"]
+                self.assertEqual((pull["state"], pull["text"], pull["reason"]), ("delivered", "outdated", "changed_by_hand"))
+                self.assertEqual(self.live["body"], theirs)
+                self.assertEqual(self.mergeable()["proof"], proof)
+        # An older version did not write down the number of every pull request.
+        effect = c.need("effect", sent["pull_request"]["id"])
+        c.put("effect", effect["id"], {k: v for k, v in effect.items() if k != "number"})
+        self.assertEqual(c.call("git.publish", args)["pull_request"]["reason"], "number_unknown")
+        c.put("effect", effect["id"], effect)
+        self.live["body"] = ours
+        pull = c.call("git.publish", args)["pull_request"]
+        self.assertEqual((pull["text"], "reason" in pull, self.live["body"]), ("current", False, ours.replace(first, proof)))
+
+    def test_a_text_that_could_not_be_changed_is_tried_again(self):
+        sent, proof, args = self.again()
+        c, first, ours, args["route"] = self.c, sent["push"]["proof"], self.live["body"], "source"
+        self.app.response.status = 502
+        seen, grant = [], self.app.grant.return_value
+
+        def token(*_):  # Another process already reads the new push, before anything is asked of GitHub.
+            with contextlib.closing(sqlite3.connect(next(r[2] for r in c.db.execute("pragma database_list") if r[1] == "main"))) as db:
+                seen.append(json.loads(db.execute("select data from records where kind='git_effect' and id=?",
+                                                  (sent["push"]["id"],)).fetchone()[0])["proof"])
+            return grant
+
+        self.app.grant.side_effect = token
+        pull = c.call("git.publish", args)["pull_request"]
+        self.assertEqual(seen, [proof])
+        self.app.grant.side_effect = None
+        self.assertEqual((pull["state"], pull["text"], pull["reason"], self.live["body"]), ("delivered", "outdated", "http_502", ours))
+        self.assertEqual(self.mergeable()["proof"], proof, "The push is settled already.")
+        self.app.response.status, self.lost = 200, True
+        self.assertEqual(c.call("git.publish", args)["pull_request"]["text"], "outdated")
+        self.lost = False
+        self.assertEqual(c.call("git.publish", args)["pull_request"]["text"], "current")
+        self.assertEqual(self.live["body"], ours.replace(first, proof))
+        self.assertEqual(self.asked().count("PATCH /pulls/43"), 1, "The one whose answer got lost had arrived.")
+
+    def test_a_pull_request_that_was_refused_or_not_heard_of(self):
+        sent, proof, args = self.again()
+        c, pull, args["route"] = self.c, sent["pull_request"], "source"
+        # Nobody knows whether it was opened. It is not opened for a second time.
+        unheard = c.put("effect", pull["id"], dict(pull, state="uncertain"))
+        result = c.call("git.publish", args)
+        self.assertEqual((result["push"]["proof"], result["pull_request"], self.asked()), (proof, unheard, []))
+        # The provider refused it, so there is none yet. It is opened with the check that counts.
+        self.live["id"] = 911
+        c.put("effect", pull["id"], dict(pull, state="retry", after=0))
+        result = c.call("git.publish", args)
+        self.assertEqual((result["pull_request"]["state"], self.asked()), ("delivered", ["POST /pulls"]))
+        self.assertIn(proof, json.loads(self.request.call_args.kwargs["body"])["body"])
+
+    def test_what_was_sent_is_not_sent_with_another_text(self):
+        sent = self.publish(self.sync(), "\n\nWork-Item: Shop/web#42")
+        c, pull = self.c, sent["pull_request"]
+        def send(action, key, **body):
+            return lambda: c.call("integrations.send", dict(route="source", action=action, key=key, body=body))
+        self.refused("effect_conflict", send("pr", sent["push"]["id"], title="Other", body="Other", head="agent/x", base="main"))
+        self.assertEqual(c.need("effect", pull["id"]), pull)
+        self.app.response.status = 401
+        self.assertEqual(send("issue", "one", title="First")()["state"], "retry")
+        self.refused("effect_conflict", send("issue", "one", title="Second"))
+
+    def test_only_the_text_of_an_own_pull_request_can_be_changed(self):
+        sent, _, _ = self.again()
+        c, route = self.c, self.c.need("route", "source")
+        text = "x mw-" + sent["pull_request"]["id"]
+        for number, body in ((44, dict(body=text)), (43, dict(body="x")), (43, dict(body="x mw-" + "a" * 64)),
+                             (43, dict(body=text, state="closed")), (43, dict(state="closed")), (43, dict(body=text, base="other"))):
+            with self.subTest(number=number, body=body):
+                self.refused("github_denied", github_app.tracker, c, route, f"/repos/Shop/web/pulls/{number}", body, "PATCH")
+        # Sent through another route, not known to have arrived, or no pull request at all.
+        for other in (dict(route="other"), dict(state="uncertain"), dict(state="retry"), dict(action="issue")):
+            with self.subTest(other=other):
+                effect = c.need("effect", sent["pull_request"]["id"])
+                c.put("effect", effect["id"], dict(effect, **other))
+                self.refused("github_denied", github_app.tracker, c, route, "/repos/Shop/web/pulls/43", dict(body=text), "PATCH")
+                c.put("effect", effect["id"], effect)
+        # Without a body it can only be read.
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            with self.subTest(method=method):
+                self.refused("github_denied", github_app.tracker, c, route, "/repos/Shop/web/pulls/43", None, method)
+        self.assertEqual(self.asked(), [])
+        github_app.tracker(c, route, "/repos/Shop/web/pulls/43", dict(body=text), "PATCH")
+        self.assertEqual(self.asked(), ["PATCH /pulls/43"])
+
+    def test_the_answer_about_another_pull_request_changes_nothing(self):
+        _, _, args = self.again()
+        self.live["number"] = 44
+        pull = self.c.call("git.publish", dict(args, route="source"))["pull_request"]
+        self.assertEqual((pull["text"], pull["reason"], self.asked()), ("outdated", "invalid_response", ["GET /pulls/43"]))
+
+    def test_a_pull_request_sent_through_any_route_is_not_forgotten(self):
+        sent, proof, args = self.again()
+        c, pull, route = self.c, sent["pull_request"], self.c.need("route", "source")
+        c.put("route", "another", {**{k: v for k, v in route.items() if k != "rev"}, "id": "another"})
+        c.put("effect", digest([c.instance, "another", "pr", sent["push"]["id"]]), {k: v for k, v in dict(pull, route="another").items() if k != "rev"})
+        c.delete("effect", pull["id"])
+        self.refused("route_required", c.call, "git.publish", args)
+        self.assertEqual(c.need("git_effect", sent["push"]["id"])["proof"], sent["push"]["proof"])
+
+    def test_what_a_person_approved_needs_a_new_approval(self):
+        t, args = self.handoff()
+        c, old, push = self.c, self.plan, publication.invoke
+
+        def down(context, remote, *command):
+            if command[0] == "push":
+                raise Error("unavailable")
+            return push(context, remote, *command)
+
+        with mock.patch.object(publication, "invoke", down):
+            self.refused("unavailable", c.call, "git.publish", args)
+        proof = c.call("check.run", dict(candidate=t["candidate"], fresh=True))["run"]
+        self.assertIn("approve", self.refused("review_approval", c.call, "git.publish", args))
+        plan = c.call("git.publish", {k: v for k, v in args.items() if k != "approve"})
+        self.assertEqual((plan["proof"], old["proof"] != proof), (proof, True))
+        self.assertEqual(c.need("ticket", t["id"])["review_submission"], old, "Asking changes nothing.")
+        approved = self.live["body"].replace(old["proof"], proof)
+        # Somebody writes into the text before it is read back. That is not what was approved, and it is not put right by itself.
+        self.live["body"] = approved.replace("Clarify the guide", "Anything else")
+        for _ in range(2):
+            self.refused("review_disclosure", c.call, "git.publish", dict(args, approve=plan["plan_sha256"]))
+        self.assertEqual(self.asked().count("POST /pulls"), 1)
+        self.assertFalse([call for call in self.asked() if call.startswith("PATCH")])
+        self.live["body"] = approved
+        sent = c.call("git.publish", dict(args, approve=plan["plan_sha256"]))
+        self.assertEqual((sent["push"]["proof"], sent["push"]["earlier_proofs"]), (proof, [old["proof"]]))
+        self.assertEqual(sent["review_handoff"], dict(plan, item=911, number=43))
+
+    def test_an_approved_pull_request_that_may_be_out_is_not_approved_again(self):
+        t, args = self.handoff()
+        self.live["draft"] = True  # So it was sent, and is not confirmed.
+        self.refused("review_request", self.c.call, "git.publish", args)
+        self.c.call("check.run", dict(candidate=t["candidate"], fresh=True))
+        calls = len(self.request.call_args_list)
+        effect, = self.c.all("effect")
+        for state in ("delivered", "uncertain", "dispatching"):
+            effect = self.c.put("effect", effect["id"], dict(effect, state=state))
+            for given in (args, {k: v for k, v in args.items() if k != "approve"}):
+                with self.subTest(state=state, approve="approve" in given):
+                    self.assertIn("by hand", self.refused("review_changed", self.c.call, "git.publish", given))
+        self.assertEqual(len(self.request.call_args_list), calls)
 
     def handoff(self, *, upstream=False):
         t, args = self.publish(self.sync(), upstream=upstream, review=True)

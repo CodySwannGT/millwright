@@ -185,17 +185,22 @@ def granted(c, project, a):
 
 
 def examines(t):
-    """Whether this advisory work only reads the project and reports: guardrail_look or ticket_prepare."""
+    """Whether this advisory work only reads the project and reports: guardrail_look, ticket_prepare or second_look."""
     return isinstance(t.get("consultation"), dict)
 
 
 def prepares(t):
     """Whether this advisory work gets one ticket ready. See ticket_prepare."""
-    return examines(t) and "prepares" in t["consultation"]
+    return examines(t) and "prepares" in t["consultation"] and "judges" not in t["consultation"]
+
+
+def judges(t):
+    """Whether this advisory work looks at one finished change. See second_look."""
+    return examines(t) and "judges" in t["consultation"]
 
 
 def looks(t):
-    return examines(t) and not prepares(t)
+    return examines(t) and not prepares(t) and not judges(t)
 
 
 def look_approved(c, t):

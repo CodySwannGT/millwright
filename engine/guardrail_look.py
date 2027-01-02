@@ -129,9 +129,15 @@ question:
   general terms where credentials are kept. Never write down one, its name or its address.
 - `check_history.json` says how this project's own checks really ran in recent weeks: for each check how often it ran
   and failed, how long it took and what share of a change's wait that was, and whether changes were merged while it
-  failed. It is based on a few changes from each week, and on the last result a check gave on each commit, so one that
-  failed and was started again until it passed counts as passed. `noticed` is what stands out. An empty list is not a verdict,
-  `enough` is false when there is too little to see a trend, and `not_read` names what is not in it.
+  failed. `waiting_for` says what the newest commits really waited for. A check that runs beside a longer one can get
+  as fast as it likes, and no change lands sooner. `saves_minutes` is how much sooner it would be if that check, with
+  all its `parts`, took no time. Where several have a high `runs_past_half` and save little, they help only together.
+  `after_checks_minutes` is the time from the last result to the merge. Where that is most of the wait, no faster
+  check helps. `repeated_steps` have the same name in several jobs of one run. An installation may be done again there
+  for nothing, while parts of one test run are not. The file is based on a few changes from each week, and on the last
+  result a check gave on each commit, so one that failed and was started again until it passed counts as passed.
+  `noticed` is what stands out. An empty list is not a verdict, `enough` is false when there is too little to see a
+  trend, and `not_read` names what is not in it.
 - Answer `shipping.keeps-up` and `shipping.acted-on` from that file, or from runs you read yourself. The source shows
   only which checks exist. For a repository whose `state` is not `read`, say `unknown` and give its `why`. To cite the
   file, use `{"kind": "run", "ref": "..."}` with the `ref` in it. No other question can cite it: it does not say, for

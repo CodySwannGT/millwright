@@ -1709,7 +1709,8 @@ pub fn brief(c: &mut Store, t: &Value, role: &Value) -> Result<Value, Error> {
         return Err(Error::raised("TypeError"));
     };
     let assumed = super::ticket_prepare::notes(c, t)?;
-    for extra in [waiting, assumed] {
+    let looked = super::second_look::notes(c, t)?;
+    for extra in [waiting, assumed, looked] {
         for (k, v) in extra {
             if out.contains_key(&k)
                 || ["knowledge", "quality", "constraints"].contains(&k.as_str())

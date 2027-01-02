@@ -650,12 +650,18 @@ pub fn examines(t: &Value) -> bool {
 
 /// `prepares(t)`: whether this advisory work gets one ticket ready (ticket_prepare).
 pub fn prepares(t: &Value) -> bool {
-    matches!(t.get("consultation"), Some(Value::Object(m)) if m.contains_key("prepares"))
+    matches!(t.get("consultation"), Some(Value::Object(m))
+        if m.contains_key("prepares") && !m.contains_key("judges"))
+}
+
+/// `judges(t)`: whether this advisory work looks at one finished change (second_look).
+pub fn judges(t: &Value) -> bool {
+    matches!(t.get("consultation"), Some(Value::Object(m)) if m.contains_key("judges"))
 }
 
 /// `looks(t)`.
 pub fn looks(t: &Value) -> bool {
-    examines(t) && !prepares(t)
+    examines(t) && !prepares(t) && !judges(t)
 }
 
 /// `look_approved(c, t)`: the approval an examination started under must still stand, unchanged.

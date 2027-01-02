@@ -205,6 +205,7 @@
    "modules": [
     "work",
     "signals",
+    "second_look",
     "standing",
     "ticket_investigation",
     "ticket_issue",

@@ -151,7 +151,7 @@
   "test_trackers": 5.8,
   "test_transfer": 106.8,
   "test_update_holds": 4.0,
-  "test_update_reasons": 12.0,
+  "test_update_reasons": 20.0,
   "test_update_windows": 1.5,
   "test_ushr_host": 0.1,
   "test_verification_browser": 0.9,
